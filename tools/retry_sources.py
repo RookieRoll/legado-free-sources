@@ -14,8 +14,8 @@ from legado_audit.compat import adapt
 
 CACHE = Path("cache")
 META = Path("dist/legado-free-text-sources.meta.json")
-JOBS = CACHE / "retry-jobs-v2.json"
-LOG = CACHE / "retry-results-v2.jsonl"
+JOBS = CACHE / "retry-jobs-v3.json"
+LOG = CACHE / "retry-results-v3.jsonl"
 
 
 def read_json(p):
@@ -38,6 +38,11 @@ def prepare(root):
     blocked = set(Path("tools/excluded_sites.txt").read_text("utf8").splitlines())
     stats, jobs = Counter(), defaultdict(list)
     selected_ids = []
+    old_log = CACHE / "retry-results-v2.jsonl"
+    prior = {row["id"]:row["code"] for row in map(json.loads,old_log.read_bytes().splitlines())} if old_log.exists() else {}
+    previous = CACHE / "retry-jobs-v2.json"
+    old = dict(read_json(previous)["decisions"]) if previous.exists() else {}
+    routes = Counter()
     for cid, rec in batch.items():
         original = rec["source"]
         src, reason = adapt(original)
@@ -54,13 +59,23 @@ def prepare(root):
             elif re.search(r'(?i)authorization|cookie:|access_token|api[_-]?key=|password=|bearer\s', json.dumps(src)):
                 reason = "non_anonymous"
             else:
-                jobs[host].append(dict(rec,source=src))
+                path = ("expanded" if old.get(cid) not in (None, "queue") else
+                        "retest" if cid in prior else "alternate" if old else "fresh")
+                routes[path] += 1
+                jobs[host].append(dict(rec,source=src,round_group=path))
         selected_ids.append((cid, reason or "queue"))
         stats[reason or "queue"] += 1
-    plan = dict(before=dict(Counter(selected.values())), decisions=dict(stats), sites=len(jobs))
+    plan = dict(before=dict(Counter(selected.values())), decisions=dict(stats), sites=len(jobs), routes=dict(routes))
+    for group in jobs.values():
+        group.sort(key=lambda r: (r["round_group"]=="retest", r["round_group"]=="alternate"))
     print(plan,flush=True)
     CACHE.mkdir(exist_ok=True)
     JOBS.write_text(json.dumps(dict(plan=plan,jobs=jobs,decisions=selected_ids),ensure_ascii=False),"utf8")
+
+
+def route_key(rec):
+    fields = ("bookSourceUrl", "searchUrl", "exploreUrl", "header")
+    return json.dumps([rec["source"].get(k) for k in fields], sort_keys=True)
 
 
 def verify(workers, timeout, only_sites=None):
@@ -83,15 +98,16 @@ def verify(workers, timeout, only_sites=None):
         for line in LOG.read_text("utf8").splitlines():
             v = json.loads(line)
             outcomes[v["id"]] = v
-    cfg = VerifyConfig(timeout=timeout,max_retries=0,host_min_interval=0.7)
-    engine = Verifier(cfg,Reader(timeout=timeout,max_retries=0,min_interval=0.7))
+    cfg = VerifyConfig(timeout=timeout,max_retries=0,host_min_interval=0.8,
+                       keywords=("斗破苍穹","三国演义","凡人修仙传"), max_search_keywords=3)
+    engine = Verifier(cfg,Reader(timeout=timeout,max_retries=0,min_interval=0.8))
     lock = threading.Lock()
     blocked = set(Path("tools/excluded_sites.txt").read_text("utf8").splitlines())
     def run(group):
         unreachable = set()
         for rec in group:
             cid = rec["candidate_id"]
-            route = json.dumps([rec["source"].get(k) for k in ("bookSourceUrl","searchUrl","exploreUrl","header")],sort_keys=True)
+            route = route_key(rec)
             if cid in outcomes:
                 prior = outcomes[cid]
                 if prior["status"] == "passed":
@@ -101,7 +117,7 @@ def verify(workers, timeout, only_sites=None):
                 continue
             if route in unreachable:
                 continue
-            row = {"id":cid}
+            row = {"id":cid,"round_group":rec["round_group"]}
             try:
                 v = engine.verify(rec["source"], cid)
                 row.update(status=v["status"], code=v["reason_code"])

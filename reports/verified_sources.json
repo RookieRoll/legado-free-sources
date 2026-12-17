@@ -1,5 +1,5 @@
 {
-  "sha256": "c9ecf67fcb0aff75a7ec5c5c4e45697c02f6c6b9a031df7d2a3ba543afae164e",
+  "sha256": "18a2e5406b3f2e792e9aebc7869a38f332e1ccb6166338bf7ae695f68cb7f4b3",
   "results": [
     {
       "candidate_id": "c_89658b23d4611db4",
@@ -345,6 +345,31 @@
       "candidate_id": "retry_c_fde34d2c95baf89f",
       "status": "passed",
       "access_path": "search"
+    },
+    {
+      "candidate_id": "retry_c_265b5f1d7624ab58",
+      "status": "passed",
+      "access_path": "search"
+    },
+    {
+      "candidate_id": "retry_c_d427a831dcdfe067",
+      "status": "passed",
+      "access_path": "explore"
+    },
+    {
+      "candidate_id": "retry_c_e4bbce4a4b7a6d88",
+      "status": "passed",
+      "access_path": "explore"
+    },
+    {
+      "candidate_id": "retry_c_ea52881266076da1",
+      "status": "passed",
+      "access_path": "explore"
+    },
+    {
+      "candidate_id": "retry_c_f28b8055964c977f",
+      "status": "passed",
+      "access_path": "explore"
     }
   ]
 }

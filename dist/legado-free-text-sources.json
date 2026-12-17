@@ -4161,5 +4161,223 @@
     },
     "enabled": true,
     "enabledExplore": false
+  },
+  {
+    "bookSourceName": "笔趣阁58",
+    "bookSourceUrl": "http://www.qbiqus.com",
+    "bookSourceType": 0,
+    "bookSourceGroup": "笔趣阁类",
+    "bookUrlPattern": "",
+    "header": "",
+    "ruleSearch": {
+      "author": "td:nth-of-type(3)@text",
+      "bookList": "tr:nth-of-type(n+2)",
+      "bookUrl": ".odd a@href",
+      "intro": "",
+      "kind": "td.5:4@text",
+      "lastChapter": ".even a@text",
+      "name": ".odd a@text",
+      "wordCount": "td:nth-of-type(4)@text"
+    },
+    "searchUrl": "modules/article/search.php?searchkey={{key}},{\n  \"charset\": \"gbk\"\n}",
+    "ruleBookInfo": {
+      "author": "[property=\"og:novel:author\"]@content",
+      "coverUrl": "img@src",
+      "init": "",
+      "intro": "id.intro@p.0@text",
+      "kind": "[property=\"og:novel:category\"]@content&&[property=\"og:novel:status\"]@content&&[property=\"og:novel:update_time\"]@content",
+      "lastChapter": "[property=\"og:novel:latest_chapter_name\"]@content",
+      "name": "[property=\"og:novel:book_name\"]@content",
+      "tocUrl": "",
+      "wordCount": ""
+    },
+    "ruleToc": {
+      "chapterList": "dd a",
+      "chapterName": "text",
+      "chapterUrl": "href",
+      "isVip": "",
+      "nextTocUrl": "",
+      "updateTime": ""
+    },
+    "ruleContent": {
+      "content": "div#content@html##千千小说网.*$",
+      "imageStyle": "",
+      "nextContentUrl": "",
+      "replaceRegex": "",
+      "sourceRegex": "",
+      "webJs": ""
+    },
+    "enabled": true,
+    "enabledExplore": false
+  },
+  {
+    "bookSourceName": "cdemc🇨🇳",
+    "bookSourceUrl": "https://www.cdemc.org##",
+    "bookSourceType": 0,
+    "bookSourceGroup": "📃论坛",
+    "bookUrlPattern": "",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 9; MIX 2 Build/PKQ1.190118.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/80.0.3987.99 Mobile Safari/537.36\"}",
+    "ruleExplore": {
+      "author": ".author.0@text##作者：",
+      "bookList": ".bookbox",
+      "bookUrl": "a.0@href",
+      "coverUrl": "",
+      "intro": ".update@text##简介：",
+      "kind": "",
+      "lastChapter": ".cat@text##更新到：",
+      "name": "a.0@text",
+      "wordCount": ".author.1@text##字数："
+    },
+    "exploreUrl": "书库::/sort/{{page}}.html\n玄幻魔法::/sort/1/{{page}}.html\n武侠修真::/sort/2/{{page}}.html\n都市言情::/sort/3/{{page}}.html\n历史军事::/sort/4/{{page}}.html\n侦探推理::/sort/5/{{page}}.html\n网游动漫::/sort/6/{{page}}.html\n科幻小说::/sort/7/{{page}}.html\n其他类型::/sort/8/{{page}}.html\n\n全本::/quanben/sort/{{page}}.html\n玄幻魔法::/quanben/sort/1/{{page}}.html\n武侠修真::/quanben/sort/2/{{page}}.html\n都市言情::/quanben/sort/3/{{page}}.html\n历史军事::/quanben/sort/4/{{page}}.html\n侦探推理::/quanben/sort/5/{{page}}.html\n网游动漫::/quanben/sort/6/{{page}}.html\n科幻小说::/quanben/sort/7/{{page}}.html\n其他类型::/quanben/sort/8/{{page}}.html",
+    "ruleBookInfo": {
+      "author": ".booktag@a@text",
+      "coverUrl": "img@src",
+      "init": "",
+      "intro": ".bookintro@text",
+      "kind": "",
+      "lastChapter": ".bookchapter@text",
+      "name": ".booktitle@text",
+      "tocUrl": "",
+      "wordCount": ".booktag@class.blue@text"
+    },
+    "ruleToc": {
+      "chapterList": "#list-chapterAll dd a",
+      "chapterName": "text",
+      "chapterUrl": "href",
+      "nextTocUrl": "",
+      "preUpdateJs": ""
+    },
+    "ruleContent": {
+      "content": ".readcontent@html",
+      "nextContentUrl": "text.下一页@href",
+      "replaceRegex": "##↑返回顶部↑"
+    },
+    "enabled": true,
+    "enabledExplore": true
+  },
+  {
+    "bookSourceName": "笔趣阁7",
+    "bookSourceUrl": "https://www.biquge7.com",
+    "bookSourceType": 0,
+    "bookSourceGroup": "",
+    "bookUrlPattern": "",
+    "header": "",
+    "ruleSearch": {
+      "author": ".author@text",
+      "bookList": ".bookbox .box[0:19]",
+      "bookUrl": "a.0@href",
+      "coverUrl": "img@src",
+      "intro": "uptime@text",
+      "name": ".bookname@text"
+    },
+    "ruleExplore": {
+      "author": "span@text",
+      "bookList": ".item",
+      "bookUrl": "a.0@href",
+      "coverUrl": "img@src",
+      "intro": "dd@text",
+      "name": "a.1@text"
+    },
+    "searchUrl": "https://www.biquge7.com/s?q={{key}}",
+    "exploreUrl": "[\n{\n\"title\":\"玄幻\",\n\"url\":\"/xuanhuan/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"武侠\",\n\"url\":\"/wuxia/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"都市\",\n\"url\":\"/dushi/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"历史\",\n\"url\":\"/lishi/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"网游\",\n\"url\":\"/wangyou/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"科幻\",\n\"url\":\"/kehuan/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"女生\",\n\"url\":\"/mm/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}},\n{\n\"title\":\"完本\",\n\"url\":\"/finish/{{page}}.html\",\n\"style\":{\"layout_flexBasisPercent\":0.2}}\n]",
+    "ruleBookInfo": {
+      "author": "meta[property$=author]@content",
+      "coverUrl": "meta[property~=image]@content",
+      "name": "meta[property~=book_name]@content",
+      "tocUrl": "text.章节目录@href"
+    },
+    "ruleToc": {
+      "chapterList": "tag.dl.1@tag.dd@tag.a",
+      "chapterName": "text##<<---展开全部章节--->>",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": "id.chaptercontent@html##『点此报错』.*",
+      "imageStyle": "",
+      "replaceRegex": "##：，，\\s*.*"
+    },
+    "enabled": true,
+    "enabledExplore": true
+  },
+  {
+    "bookSourceName": "🍁笔趣阁㊸",
+    "bookSourceUrl": "https://www.bqg999.cc/",
+    "bookSourceType": 0,
+    "bookSourceGroup": "🍁 笔趣 🍁",
+    "bookUrlPattern": "https://www.bqg99.cc/book/\\d+/",
+    "ruleSearch": {
+      "author": "class.author@text##作者：",
+      "bookList": "class.bookbox",
+      "bookUrl": "tag.a.1@href",
+      "coverUrl": "class.bookimg@tag.img@src",
+      "intro": "class.bookinfo@p@text",
+      "kind": "class.cat@text##分类：",
+      "lastChapter": "tag.a.2@text##免费章节 |正文卷 |正文 |VIP章节 ",
+      "name": "tag.a.1@text"
+    },
+    "ruleExplore": {
+      "author": "class.s4@text",
+      "bookList": "class.l@li",
+      "bookUrl": "class.s2@a@href",
+      "kind": "class.s5@text",
+      "lastChapter": "class.s3@a@text",
+      "name": "class.s2@a@text##\\（.*|\\(.*|免费阅读|全文.*阅读|最新章节|笔趣阁|小说"
+    },
+    "searchUrl": "https://www.bqg99.cc/s.php?q={{key}}",
+    "exploreUrl": "玄幻小说::/xuanhuan/\n武侠小说::/wuxia/\n都市小说::/dushi/\n历史小说::/lishi/\n网游小说::/wangyou/\n科幻小说::/kehuan/\n女生小说::/nvsheng/",
+    "ruleBookInfo": {
+      "author": "class.small@tag.span.0@text##作者：",
+      "coverUrl": "class.cover@tag.img@src",
+      "intro": "class.intro@text##简介：",
+      "kind": "class.small@tag.span.1@text&&\nclass.small@tag.span.2@text&&\nclass.small@tag.span.4@text##分类：|状态：|更新时间：",
+      "lastChapter": "class.last@a@text##免费章节 |正文卷 |正文 |VIP章节 ",
+      "name": "class.info@h1@text"
+    },
+    "ruleToc": {
+      "chapterList": "class.listmain@tag.a",
+      "chapterName": "text",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": "id.content@html##请记住.*cc"
+    },
+    "enabled": true,
+    "enabledExplore": true
+  },
+  {
+    "bookSourceName": "🌀笔趣阁DO",
+    "bookSourceUrl": "http://www.downcg.org/",
+    "bookSourceType": 0,
+    "bookSourceGroup": "",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 9) Mobile Safari/537.36\"}",
+    "ruleExplore": {
+      "author": "i@text",
+      "bookList": "class.flex@li",
+      "bookUrl": "a.0@href",
+      "coverUrl": "img@data-original",
+      "intro": ".indent@text",
+      "kind": "{{@@span.0@text##\\/.*}}\n{{@@span.0@text##.*\\/}}\n{{@@em.-1@text}}",
+      "name": "h2@text",
+      "wordCount": "em.-2@text"
+    },
+    "exploreUrl": "[\n\n{\"title\":\"༺ˇ»`ʚ书库ɞ´«ˇ༻\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},\n{\"title\":\"全部分类\",\"url\":\"list/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"玄幻魔法\",\"url\":\"list/1_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"武侠修真\",\"url\":\"list/2_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"都市言情\",\"url\":\"list/3_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"历史军事\",\"url\":\"list/4_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"科幻灵异\",\"url\":\"list/5_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"游戏竞技\",\"url\":\"list/6_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"其他类型\",\"url\":\"list/7_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"————\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n\n{\"title\":\"༺ˇ»`ʚ全本ɞ´«ˇ༻\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},\n{\"title\":\"全部分类\",\"url\":\"quanben/list/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"玄幻魔法\",\"url\":\"quanben/list/1_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"武侠修真\",\"url\":\"quanben/list/2_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"都市言情\",\"url\":\"quanben/list/3_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"历史军事\",\"url\":\"quanben/list/4_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"科幻灵异\",\"url\":\"quanben/list/5_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"游戏竞技\",\"url\":\"quanben/list/6_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"其他类型\",\"url\":\"quanben/list/7_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"————\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}}\n\n]",
+    "ruleBookInfo": {
+      "author": "[property$=author]@content",
+      "coverUrl": "class.novel_info_main@img@src",
+      "kind": "[property~=category|status|update_time]@content##\\s.*",
+      "name": "[property$=book_name]@content",
+      "wordCount": "class.novel_info_title@span.1@text"
+    },
+    "ruleToc": {
+      "chapterList": "#ul_all_chapters@li@a",
+      "chapterName": "text",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": "#article@p@html",
+      "nextContentUrl": "#next_url@href"
+    },
+    "enabled": true,
+    "enabledExplore": true
   }
 ]

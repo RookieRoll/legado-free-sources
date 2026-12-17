@@ -1,0 +1,101 @@
+{
+  "before": {
+    "js_unsupported": 25953,
+    "unsupported_rule": 3792
+  },
+  "decisions": {
+    "dynamic_reading_path": 4813,
+    "no_static_route": 8264,
+    "variable_or_runtime": 4721,
+    "excluded": 2196,
+    "queue": 9321,
+    "already_listed": 214,
+    "unsupported_rule": 70,
+    "missing_rule": 131,
+    "non_anonymous": 11,
+    "invalid_url": 4
+  },
+  "sites": 2612,
+  "routes": {
+    "retest": 6278,
+    "expanded": 850,
+    "alternate": 2193
+  },
+  "generated_at": "2026-12-17T09:27:16.910680+00:00",
+  "assessed": 29745,
+  "verification": {
+    "failed": 6613,
+    "excluded": 25,
+    "passed": 38,
+    "unsupported": 127
+  },
+  "tested": 6803,
+  "tested_groups": {
+    "retest": 4808,
+    "alternate": 1387,
+    "expanded": 608
+  },
+  "skipped_groups": {
+    "same_unreachable_route": 2357,
+    "prior_pass": 161
+  },
+  "added_groups": {
+    "retest": 2,
+    "expanded": 3
+  },
+  "alternate_not_run": 2518,
+  "reasons": {
+    "network": 2410,
+    "http_403": 1067,
+    "search_empty": 1116,
+    "endpoint_or_content": 25,
+    "http_404": 303,
+    "timeout": 1250,
+    "passed": 38,
+    "unsupported_rule": 104,
+    "http_405": 35,
+    "http_429": 23,
+    "detail_missing_author": 27,
+    "toc_too_few_chapters": 63,
+    "fields_empty": 65,
+    "rule_error": 29,
+    "js_unsupported": 23,
+    "toc_parse_error": 8,
+    "http_521": 79,
+    "http_456": 3,
+    "http_503": 35,
+    "empty_shell": 29,
+    "http_410": 3,
+    "http_451": 11,
+    "content_fetch_error": 2,
+    "http_301": 5,
+    "http_520": 5,
+    "http_414": 4,
+    "http_307": 9,
+    "http_502": 7,
+    "http_444": 9,
+    "http_525": 3,
+    "http_401": 2,
+    "content_paywall": 4,
+    "http_466": 2,
+    "http_400": 1,
+    "http_500": 2,
+    "content_non_text": 1,
+    "content_too_short": 1
+  },
+  "review": {
+    "homepage_flagged": 9,
+    "duplicate": 20,
+    "eligible": 5,
+    "homepage_unavailable": 4
+  },
+  "added": [
+    "retry_c_265b5f1d7624ab58",
+    "retry_c_d427a831dcdfe067",
+    "retry_c_e4bbce4a4b7a6d88",
+    "retry_c_ea52881266076da1",
+    "retry_c_f28b8055964c977f"
+  ],
+  "previous": 69,
+  "total": 74
+}

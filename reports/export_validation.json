@@ -1,9 +1,9 @@
 {
   "ok": true,
-  "checked_at_utc": "2026-12-17T08:33:55Z",
+  "checked_at_utc": "2026-12-17T09:27:17Z",
   "export_path": "dist/legado-free-text-sources.json",
-  "count": 69,
-  "unique_normalized_sites": 69,
+  "count": 74,
+  "unique_normalized_sites": 74,
   "duplicates": {},
   "errors": [],
   "warnings": []

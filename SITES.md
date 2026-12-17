@@ -1,10 +1,11 @@
 # 阅读书源网站清单
 
-共 69 条。入口取自阅读 App 配置，正文域名取自实际抽查章节。搜索和发现表示本次验证走通的路径。
+共 74 条。入口取自阅读 App 配置，正文域名取自实际抽查章节。搜索和发现表示本次验证走通的路径。
 
 | 书源名 | 配置入口 | 正文域名 | 验证路径 | 上游仓库 |
 | --- | --- | --- | --- | --- |
 | 88小说网 | m.88xiaoshuo.net | m.88xiaoshuo.net | 发现 | www.yck2026.fun |
+| cdemc🇨🇳 | www.cdemc.org | www.cdemc.cc | 发现 | ZGQ-inc/source_repo |
 | ⚡📂八零小说 | wap.80ge.info | wap.80ge.info | 搜索 | WEP-56/Tlegado |
 | 东滩小说 | www.dongtanxs.com | www.dongtanxs.com | 搜索 | tickmao/Novel |
 | 东阳小说 | www.77shuku.la | www.77shuku.info | 搜索 | liufuyou/read |
@@ -49,7 +50,9 @@
 | 笔趣阁 | www.bqquge.com | www.bqquge.org | 搜索 | gxjxzhoo/legado-sources |
 | 笔趣阁180 | www.xxbiqu.com | www.xxbiqu.com | 发现 | luanmuc/legado-book-sources |
 | 笔趣阁4 | m.abcbiquge.com | www.bqg9.xyz | 搜索 | OrphyWang/personal-legado-ios |
+| 笔趣阁58 | www.qbiqus.com | www.aibqu.com | 搜索 | luanmuc/legado-book-sources |
 | 笔趣阁64 | www.xinbqg.com | www.iinbqg.com | 搜索 | luanmuc/legado-book-sources |
+| 笔趣阁7 | www.biquge7.com | www.biquge7.com | 发现 | Liunian06/Legado_BookSource |
 | 笔趣阁95 | www.biqusan.com | www.biqusan.com | 搜索 | Liunian06/Legado_BookSource |
 | 笔趣阁🎃#58 | www.biquge365.net | www.biquge365.net | 搜索 | daichangya/legado |
 | 笔迷读 | www.bimidu.com | m.bimidu.com | 搜索 | Liunian06/Legado_BookSource |
@@ -64,6 +67,8 @@
 | 速读谷书1 | www.sudugu.cc | www.sudugu.cc | 发现 | luanmuc/legado-book-sources |
 | 错层小说网 | m.cuoceng.org | www.cuoceng.org | 搜索 | cjj200011222/legado-booksource |
 | 饿狼小说2 | m.elkoparts.info | m.elkoparts.info | 搜索 | OrphyWang/personal-legado-ios |
+| 🌀笔趣阁DO | www.downcg.org | www.downcg.org | 发现 | adminguesta/legado-sources |
+| 🍁笔趣阁㊸ | www.bqg999.cc | www.bgq99.cc | 发现 | ZGQ-inc/source_repo |
 | 🍊 格格党 | www.rdqsdy.net | www.rdqsdy.cc | 发现 | qq4284377/legado-sources |
 | 🍺 快眼看书 | www.booksky.cc | www.xbotaodz.info | 搜索 | daiaji/LegadoBookSource |
 | 🍺 爱看小说 | www.aikantxt.co | www.xtxtaikan.com | 发现 | ZGQ-inc/source_repo |

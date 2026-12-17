@@ -663,9 +663,21 @@ def eval_url_value(rule: str, resource: Resource, item=None,
     """Extract a URL-valued rule and resolve relative references."""
     if not rule:
         return ""
-    vals = eval_rule_values(rule, resource, item=item,
-                            base_url=resource.url)
-    val = next((v.strip() for v in vals if v and v.strip()), "")
+    if "{{" in rule and rule.startswith(("https://", "http://", "/")):
+        # A literal URL with simple item IDs. Never evaluate embedded expressions.
+        def field(match):
+            path = match[1].strip()
+            if not re.fullmatch(r"\$(?:\.\w+)+|@@[\w.-]+(?:@[\w.-]+)*", path):
+                raise UnsupportedRule("unsupported item URL field")
+            values = eval_rule_values(path.removeprefix("@@"), resource, item=item)
+            if len(values) != 1 or not re.fullmatch(r"[\w-]+", values[0]):
+                raise UnsupportedRule("expected a single item identifier")
+            return values[0]
+        val = _TEMPLATE_RE.sub(field,rule)
+    else:
+        vals = eval_rule_values(rule, resource, item=item,
+                                base_url=resource.url)
+        val = next((v.strip() for v in vals if v and v.strip()), "")
     if not val:
         return ""
     _split_js_guard(val)

@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-17T08:33:39.684191+00:00",
-  "count": 69,
+  "generated_at": "2026-12-17T09:27:16.910680+00:00",
+  "count": 74,
   "items": [
     {
       "canonical_site_key": "04xiaoshuo.com",
@@ -5347,6 +5347,410 @@
             "chapter_total": 367,
             "chapter_name": "242、九牛二虎，十一条龙",
             "chapter_url": "https://www.biqusan.com/63_63946/1707344.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "repo": "luanmuc/legado-book-sources",
+      "file": "books.json",
+      "source_url": "https://raw.githubusercontent.com/luanmuc/legado-book-sources/main/books.json",
+      "license": "MIT (repository README)",
+      "retrieved_at": "2026-12-16T09:30:13Z",
+      "candidate_id": "retry_c_265b5f1d7624ab58",
+      "canonical_site_key": "aibqu.com",
+      "original_site_keys": [
+        "qbiqus.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "笔趣阁58",
+      "bookSourceUrl": "http://www.qbiqus.com",
+      "verified_at": "2026-12-17T08:56:19Z",
+      "sanitization": [
+        "Script-free retry of c_265b5f1d7624ab58",
+        "Checked public homepage and distinct samples"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "斗破苍穹之雷霆震碎",
+        "author": "一贫如洗羊羊",
+        "book_url": "https://www.aibqu.com/82_82945/",
+        "toc_url": "https://www.aibqu.com/82_82945/",
+        "chapter_count": 96,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          76
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.aibqu.com/82_82945/44783610.html",
+            "pages": 1,
+            "chars": 2372,
+            "cjk": 2099,
+            "alnum": 3,
+            "text_ratio": 0.886,
+            "sha256": "9262c6e498aa5cacc369c4c922657cfac959c6cf73bd85c5fad7cac7325e7882",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 96,
+            "chapter_name": "第96章 岩枭，蓝娜？",
+            "chapter_url": "https://www.aibqu.com/82_82945/44783610.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.aibqu.com/82_82945/44783582.html",
+            "pages": 1,
+            "chars": 2033,
+            "cjk": 1786,
+            "alnum": 0,
+            "text_ratio": 0.879,
+            "sha256": "af1e9b5d780e3910a106e8279bdf7d177499d2a294e30f11787a617cfe18a156",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 76,
+            "chapter_total": 96,
+            "chapter_name": "第68章 离去",
+            "chapter_url": "https://www.aibqu.com/82_82945/44783582.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.qbiqus.com",
+            "to_host": "www.aibqu.com",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_1.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_1.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:35Z",
+      "candidate_id": "retry_c_d427a831dcdfe067",
+      "canonical_site_key": "cdemc.cc",
+      "original_site_keys": [
+        "cdemc.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "cdemc🇨🇳",
+      "bookSourceUrl": "https://www.cdemc.org##",
+      "verified_at": "2026-12-17T09:11:52Z",
+      "sanitization": [
+        "Script-free retry of c_d427a831dcdfe067",
+        "Checked public homepage and distinct samples"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "末日求生：我在海上建堡垒",
+        "author": "喜乐一夏",
+        "book_url": "https://www.cdemc.cc/txt/979880.html",
+        "toc_url": "https://www.cdemc.cc/txt/979880.html",
+        "chapter_count": 523,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          417
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.cdemc.cc/txt/979880/288379388.html",
+            "pages": 2,
+            "chars": 2422,
+            "cjk": 1982,
+            "alnum": 87,
+            "text_ratio": 0.854,
+            "sha256": "a2cacd45a1f4317f2603e26036a1dffdec34f9aa03955ed616219811a5c3b53d",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 523,
+            "chapter_name": "第1章 她重生了",
+            "chapter_url": "https://www.cdemc.cc/txt/979880/288379388.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.cdemc.cc/txt/979880/288397736.html",
+            "pages": 2,
+            "chars": 2333,
+            "cjk": 2040,
+            "alnum": 9,
+            "text_ratio": 0.878,
+            "sha256": "ec27e41e66fbc2ae4b039543a2bde7407fa2716612160fe0bcca875d9c7f069a",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 417,
+            "chapter_total": 523,
+            "chapter_name": "第418章 新奖励—铂金宝箱",
+            "chapter_url": "https://www.cdemc.cc/txt/979880/288397736.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.cdemc.org",
+            "to_host": "www.cdemc.cc",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "repo": "Liunian06/Legado_BookSource",
+      "file": "BookSource/BookSource_20240323_Full.json",
+      "source_url": "https://raw.githubusercontent.com/Liunian06/Legado_BookSource/master/BookSource/BookSource_20240323_Full.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T23:25:23Z",
+      "candidate_id": "retry_c_e4bbce4a4b7a6d88",
+      "canonical_site_key": "biquge7.com",
+      "original_site_keys": [
+        "biquge7.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁7",
+      "bookSourceUrl": "https://www.biquge7.com",
+      "verified_at": "2026-12-17T09:13:46Z",
+      "sanitization": [
+        "Script-free retry of c_e4bbce4a4b7a6d88",
+        "Checked public homepage and distinct samples"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "小说混沌剑神",
+        "author": "剑尘",
+        "book_url": "https://www.biquge7.com/book/166018/",
+        "toc_url": "https://www.biquge7.com/book/166018/",
+        "chapter_count": 4283,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          3425
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge7.com/book/166018/1.html",
+            "pages": 1,
+            "chars": 1059,
+            "cjk": 922,
+            "alnum": 34,
+            "text_ratio": 0.903,
+            "sha256": "4e609bf64b1cd17f9f65b18f4c19537f58e620ee4827707353b51257b44ad512",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 4283,
+            "chapter_name": "第一章 剑尘",
+            "chapter_url": "https://www.biquge7.com/book/166018/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge7.com/book/166018/3426.html",
+            "pages": 1,
+            "chars": 1050,
+            "cjk": 904,
+            "alnum": 34,
+            "text_ratio": 0.893,
+            "sha256": "58a60fe245e28738de8fc4f7371f780d0eeced551e7e4ef1f489a2ed7da264b5",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 3425,
+            "chapter_total": 4283,
+            "chapter_name": "第三千四百零九章 圣山之秘（三）",
+            "chapter_url": "https://www.biquge7.com/book/166018/3426.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.biquge7.com",
+            "to_host": "www.bqg360.cc",
+            "status": 301
+          },
+          {
+            "from_host": "www.biquge7.com",
+            "to_host": "www.bqg847.cc",
+            "status": 301
+          },
+          {
+            "from_host": "www.biquge7.com",
+            "to_host": "www.bqg847.cc",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_5.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_5.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:03Z",
+      "candidate_id": "retry_c_ea52881266076da1",
+      "canonical_site_key": "bgq99.cc",
+      "original_site_keys": [
+        "bqg999.cc"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "🍁笔趣阁㊸",
+      "bookSourceUrl": "https://www.bqg999.cc/",
+      "verified_at": "2026-12-17T09:20:28Z",
+      "sanitization": [
+        "Script-free retry of c_ea52881266076da1",
+        "Checked public homepage and distinct samples"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "寰宇之证",
+        "author": "变了",
+        "book_url": "https://www.bgq99.cc/book/1733848427/",
+        "toc_url": "https://www.bgq99.cc/book/1733848427/",
+        "chapter_count": 39,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          30
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.bgq99.cc/book/1733848427/971501898.html",
+            "pages": 1,
+            "chars": 2167,
+            "cjk": 1873,
+            "alnum": 0,
+            "text_ratio": 0.864,
+            "sha256": "5a50ba4187dc57f5a4f38bcd6abde7d9bd3bba73745962f62b1bd49bf4c46df2",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 39,
+            "chapter_name": "第一章 天上掉下个........",
+            "chapter_url": "https://www.bgq99.cc/book/1733848427/971501898.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.bgq99.cc/book/1733848427/971443403.html",
+            "pages": 1,
+            "chars": 2000,
+            "cjk": 1816,
+            "alnum": 0,
+            "text_ratio": 0.908,
+            "sha256": "a4c580ea304a29554c14f68d274988de188bf1d9690837bca2a22ebf9c26eb66",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 30,
+            "chapter_total": 39,
+            "chapter_name": "第三十一章 拜访",
+            "chapter_url": "https://www.bgq99.cc/book/1733848427/971443403.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.bqg999.cc",
+            "to_host": "www.bgq99.cc",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "repo": "adminguesta/legado-sources",
+      "file": "legado1003.json",
+      "source_url": "https://raw.githubusercontent.com/adminguesta/legado-sources/main/legado1003.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:01:55Z",
+      "candidate_id": "retry_c_f28b8055964c977f",
+      "canonical_site_key": "downcg.org",
+      "original_site_keys": [
+        "downcg.org"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "🌀笔趣阁DO",
+      "bookSourceUrl": "http://www.downcg.org/",
+      "verified_at": "2026-12-17T09:21:19Z",
+      "sanitization": [
+        "Script-free retry of c_f28b8055964c977f",
+        "Checked public homepage and distinct samples"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "大美人带球死遁，但球留下了",
+        "author": "醉中真",
+        "book_url": "http://www.downcg.org/zt/451125.html",
+        "toc_url": "http://www.downcg.org/zt/451125.html",
+        "chapter_count": 73,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          57
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.downcg.org/zt/451125/121653630.html",
+            "pages": 3,
+            "chars": 5502,
+            "cjk": 4695,
+            "alnum": 5,
+            "text_ratio": 0.854,
+            "sha256": "d6bb9ed1debfae6b072b0dba708de54f2bfed980117e317d6033e3c7f1c9a32e",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 73,
+            "chapter_name": "第1章",
+            "chapter_url": "http://www.downcg.org/zt/451125/121653630.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.downcg.org/zt/451125/121654485.html",
+            "pages": 3,
+            "chars": 5387,
+            "cjk": 4574,
+            "alnum": 36,
+            "text_ratio": 0.856,
+            "sha256": "b2b3ebe536c85625f76431abb6915756733d34fe63cd8f703d2d85bea8e365ca",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 57,
+            "chapter_total": 73,
+            "chapter_name": "第58章",
+            "chapter_url": "http://www.downcg.org/zt/451125/121654485.html"
           }
         ],
         "redirects": []

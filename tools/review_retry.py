@@ -14,10 +14,10 @@ from legado_audit.dom import parse_html
 from legado_audit.publication import endpoints, excluded, flagged
 from legado_audit.sites import site_key
 from legado_audit.verifier import HttpClient
-from retry_sources import JOBS, LOG, read_json
+from retry_sources import JOBS, LOG, read_json, route_key
 from prepare_release import EXPORT, META, REPORT, write, sites
 
-HOME = Path("cache/retry-home.json")
+HOME = Path("cache/retry-home-v3.json")
 
 
 def origin(e):
@@ -89,6 +89,30 @@ def classify(src, ev, home, seen, blocked, aliases):
     return "eligible"
 
 
+def coverage(batch, records):
+    """Every untested candidate needs a prior success or an identical failed route."""
+    groups = Counter()
+    skips = Counter()
+    for group in batch["jobs"].values():
+        winner = False
+        unreachable = set()
+        for rec in group:
+            cid = rec["candidate_id"]
+            if cid in records:
+                groups[rec["round_group"]] += 1
+                if records[cid]["status"] == "passed":
+                    winner = True
+                elif records[cid]["code"] in ("network","timeout","invalid_url") or records[cid]["code"].startswith("http_"):
+                    unreachable.add(route_key(rec))
+            elif winner:
+                skips["prior_pass"] += 1
+            elif route_key(rec) in unreachable:
+                skips["same_unreachable_route"] += 1
+            else:
+                raise ValueError("untested route " + cid)
+    return groups, skips
+
+
 def review(merge=False):
     data = read_json(EXPORT)
     meta = read_json(META)
@@ -137,29 +161,32 @@ def review(merge=False):
         return
     if any(origin(v["evidence"]) not in home for v in passed):
         raise ValueError("run homepage checks before merging")
-    if not added:
-        raise ValueError("nothing to merge")
+
     if not all(any(rec["candidate_id"] in records for rec in group) for group in batch["jobs"].values()):
         raise ValueError("unfinished site queue")
+    groups, skips = coverage(batch, records)
     now = datetime.now(timezone.utc).isoformat()
-    meta.update(generated_at=now,count=len(data))
-    write(EXPORT,data)
-    write(META,meta)
-    verified["sha256"] = hashlib.sha256(EXPORT.read_bytes()).hexdigest()
-    write(snapshot,verified)
-    Path("SITES.md").write_text(sites(meta["items"]),"utf8",newline="\n")
+    if added:
+        meta.update(generated_at=now,count=len(data))
+        write(EXPORT,data)
+        write(META,meta)
+        verified["sha256"] = hashlib.sha256(EXPORT.read_bytes()).hexdigest()
+        write(snapshot,verified)
+        Path("SITES.md").write_text(sites(meta["items"]),"utf8",newline="\n")
     stats = dict(batch["plan"],generated_at=now, assessed=sum(batch["plan"]["before"].values()),
                  verification=dict(counts), tested=sum(counts.values()),
+                 tested_groups=dict(groups), skipped_groups=dict(skips),
+                 added_groups=dict(Counter(by_id[k]["round_group"] for k,v in verdicts.items() if v=="eligible")),
                  alternate_not_run=len(by_id)-sum(counts.values()),
                  reasons=dict(Counter(v["code"] for k,v in records.items() if k in by_id)),
                  review=dict(Counter(verdicts.values())),added=added,previous=before,total=len(data))
-    write(Path("reports/retry_summary.json"),stats)
-    summary = REPORT.read_text("utf8").split("## 未支持规则复验")[0].rstrip()
-    summary += (f"\n\n## 未支持规则复验\n\n原批 {stats['assessed']:,} 条逐条复评，其中 {len(by_id):,} 条进入联网队列，"
+    write(Path("reports/retry_expanded.json"),stats)
+    summary = REPORT.read_text("utf8").split("## 扩展解析与二次复验")[0].rstrip()
+    summary += (f"\n\n## 扩展解析与二次复验\n\n原批 {stats['assessed']:,} 条逐条复评，其中 {len(by_id):,} 条进入联网队列，"
                 f"覆盖 {stats['sites']:,} 个候选站点。按站验证 {stats['tested']:,} 条，"
                 f"同站已通过或同一入口无法访问的 {stats['alternate_not_run']:,} 条备选未重复请求。"
                 f"通过阅读路径并经筛选、首页复核和去重后新增 {len(added)} 站，由 {before} 站增至 {len(data)} 站。"
-                "详见[复验统计](retry_summary.json)。未支持的动态脚本没有执行，网络失败不代表永久失效。"
+                "详见[复验统计](retry_expanded.json)。未支持的动态脚本没有执行，网络失败不代表永久失效。"
                 "仅匿名 HTTP 抽样，未在安卓真机导入。\n")
     REPORT.write_text(summary,"utf8",newline="\n")
 

@@ -666,6 +666,8 @@ class Verifier:
                     if not fr.ok:
                         cat, code = record_fetch_failure("search", fr)
                         search_failures.append((cat, code, fr.error))
+                        if code in ("network","timeout","http_403","http_429","http_503"):
+                            break
                         continue
                     res = fr.resource(charset_hint=req.get("charset"))
                     item, err = parse_book_items(res, rule_search, "search")

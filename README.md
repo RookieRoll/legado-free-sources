@@ -10,15 +10,21 @@ https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/legad
 
 ## 复验旧版未支持的规则
 
-本次对照 2026-12-17 的冻结批次，以原候选 ID 找回 29,745 条规则。查看[分项统计](reports/retry_summary.json)和[新增站点的验证记录](dist/legado-free-text-sources.meta.json)。新增记录的 ID 前缀是 `retry_`，后面保留原始 ID。每周更新时会把已收录的适配规则重新加入验证队列。
+本次对照 2026-12-17 的冻结批次，以原候选 ID 找回 29,745 条规则。查看[首轮统计](reports/retry_summary.json)、[第二轮统计](reports/retry_expanded.json)和[新增站点的验证记录](dist/legado-free-text-sources.meta.json)。新增记录的 ID 前缀是 `retry_`，后面保留原始 ID。每周更新时会把已收录的适配规则重新加入验证队列。
 
 本次增加详情页作用域、组合规则、部分 XPath 条件及静态字段替换。遇到无关的登录、封面或未使用入口的脚本，可以生成只含声明式规则的候选。仅有 WebView 开关的请求会尝试普通 HTTP 版本。仍需动态签名、浏览器交互或脚本解码的路径不予放行。程序未执行外来书源脚本，也未保存章节正文。
+
+第二轮共新增 5 站，其中 3 站来自新适配规则，2 站来自旧规则复测。阅读清单从 69 站增至 74 站，1 站通过搜索验证，另 4 站通过发现验证。香色闺阁文件独立维护。
+
+第二轮增加了局部变量简化、单次选择器读取、分页链接筛选和书籍 ID 网址模板。复验时改用完整书名搜索。同站优先尝试新适配规则和上轮没有单独验证的备选，搜索结果为空时继续尝试其他规则。仅在同站已有成功样本或相同入口网络请求失败时跳过后续同类请求。确认能读到至少两个不同章节后，还要核对题材、首页和实际正文站点。
+
+报告里的 `expanded` 指上轮未进入验证队列、本轮可以验证的规则，`alternate` 指上轮在队列中但未单独验证的规则，`retest` 指上轮已经尝试过、此次再度排队的规则。按站点去重，每站保留一条。缺少上轮队列记录时，新队列标为 `fresh`。
 
 在有原验证数据的独立发布副本中运行以下命令。第一步参数应指向包含原始 `reports/verification_results.json` 和完整 `cache` 的冻结项目。公开仓库不含原始大缓存。中断后仅在同一批次、同一规则和配置下续跑第二步。新批次使用新的工作副本。
 
 ```sh
 python -B tools/retry_sources.py --prepare /path/to/frozen-project
-python -B tools/retry_sources.py --verify --workers 12 --timeout 5
+python -B tools/retry_sources.py --verify --workers 36 --timeout 7
 python -B tools/review_retry.py
 ```
 

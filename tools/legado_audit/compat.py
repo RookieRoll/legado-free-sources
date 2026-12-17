@@ -63,10 +63,71 @@ def basic_fields(data):
                 group[field] = re.sub(r"##\$##,\s*\{\s*['\"]webView['\"]\s*:\s*true\s*\}\s*$", "", value)
 
 
+
+RUNTIME = re.compile(r"@(?:put|get):|java\.|cookie\.|source\.get|<script|<webview|@webview:|\{\{[^}]*[;=]", re.I)
+
+
+def plain_selector(value):
+    """Recognise a single literal selector lookup. Do not evaluate expressions."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    match = re.fullmatch(
+        r"""(?:@js:\s*|<js>\s*)java\.getString\(\s*(['"])([^'"\\\n]+)\1\s*\)\s*;?\s*(?:</js>)?""",
+        text, re.I)
+    if match and not dynamic(match[2]) and not RUNTIME.search(match[2]):
+        return match[2]
+    match = re.fullmatch(r"(.+?)\s*@js:\s*result\.trim\(\)\s*;?", text, re.I)
+    if match and not dynamic(match[1]):
+        return match[1].strip()
+    return value
+
+
+def expand_static(data):
+    search = data.get("searchUrl")
+    if isinstance(search,str):
+        # The normal URL builder already encodes the search term.
+        data["searchUrl"] = re.sub(
+            r"""\{\{\s*(?:java\.)?encodeURI(?:Component)?\(\s*key\s*\)\s*\}\}""",
+            "{{key}}", search)
+    for name in ("ruleSearch","ruleExplore","ruleBookInfo","ruleToc","ruleContent"):
+        group = data.get(name)
+        if not isinstance(group, dict):
+            continue
+        for field, value in list(group.items()):
+            if not isinstance(value,str):
+                continue
+            value = plain_selector(value)
+            if field in OPTIONAL.get(name,()) and RUNTIME.search(value):
+                del group[field]
+                continue
+
+            if field == "nextContentUrl" and "@js:" in value:
+                selector, script = value.split("@js:",1)
+                compact = re.sub(r"\s+","",script).replace("'",'"')
+                # These three common forms only keep a numbered continuation URL.
+                test = re.fullmatch(
+                    r'(?:varnext=)?/_(\\d(?:\+|\{1,2\}))\\?\.html/\.test\(result\)\?result:"";?(?:next;?)?',compact)
+                if test and selector.strip() and not dynamic(selector):
+                    value = selector.strip() + r"##^(?!.*_" + test[1] + r"\.html).*$"
+                elif compact == 'if(result){result=result[0].includes("_")?result:"";}' and selector.strip():
+                    value = selector.strip() + r"##^[^_]+$"
+            if field in ("name","author","chapterName","bookUrl","chapterUrl"):
+                # Unused local assignments are discarded. Remaining @get references reject the route.
+                value = re.sub(r"(?i)(?<=\S)\s*@put:\s*\{[\w\s:,'\".$@#\[\]-]+\}\s*$", "", value)
+            if field == "replaceRegex" and name == "ruleContent" and "{{" in value:
+                # Optional decoration must not use the book or chapter context.
+                if not dynamic(value) and not RUNTIME.search(value):
+                    del group[field]
+                    continue
+            group[field] = value
+
+
 def adapt(source):
     """Keep complete book/TOC/content steps. Remove only optional metadata and unused routes."""
     data, _ = sanitize_source({k: source[k] for k in BASIC if k in source})
     basic_fields(data)
+    expand_static(data)
     # Try plain HTTP only when WebView is a request option with no scripted setup.
     if isinstance(data.get("searchUrl"), str):
         url, opts = split_rule_options(data["searchUrl"])
@@ -83,13 +144,14 @@ def adapt(source):
         url, rules = mode.lower()+"Url", "rule"+mode
         group = data.get(rules)
         if (not data.get(url) or not isinstance(group, dict) or not group.get("bookList")
-                or dynamic(group) or dynamic(data[url])):
+                or dynamic(group) or dynamic(data[url])
+                or RUNTIME.search(json.dumps([group,data[url]],ensure_ascii=False))):
             data.pop(url, None)
             data.pop(rules, None)
     data["enabledExplore"] = bool(data.get("exploreUrl"))
     if not data.get("searchUrl") and not data.get("exploreUrl"):
         return None, "no_static_route"
-    if re.search(r"@(?:put|get):|java\.|cookie\.|source\.get|<script|<webview|@webview:|\{\{[^}]*[;=]", json.dumps(data, ensure_ascii=False), re.I):
+    if RUNTIME.search(json.dumps(data,ensure_ascii=False)):
         return None, "variable_or_runtime"
     if dynamic(data) or detect_js_unsupported(data):
         return None, "dynamic_reading_path"
