@@ -9,7 +9,7 @@ from .sites import site_key
 EXCLUDED = re.compile(
     r"耽[美腐]|纯爱|男男|男同(?:性|志|小说)|腐女|腐文|腐书|腐宅|腐小说|同志小说|双男主|断袖|主[攻受]|"
     r"耽[文書书]|丹美|danmei|yaoi|(?<![a-z])bl(?![a-z])|boys.?love|blnovel|blxsw|blshuge|blxs|po18bl|鲤鱼乡|"
-    r"🔞|🈲|18\s*(?:禁|[+＋]|岁|限|成年|以下|以上|未满)|R[- ]?18|成人|情色|色情|限制[級级]|黃文|黄文|小黄书|"
+    r"🔞|🈲|18\s*(?:禁|[+＋]|岁|限|成年|以下|以上|未满)|R[- ]?18(?!\d)|成人|情色|色情|限制[級级]|黃文|黄文|小黄书|"
     r"肉[文书色肉欲]|辣文|高[HＨ]|[HＨ](?:文|小说|漫画)|NPH|(?<![a-z])NSFW|sex(?:book|novel)|erotic|porn|"
     r"御[书書宅]|海棠|PO[-_ ]?18|PO文|版主|欲望社|脸红心跳|涩涩|狼人小说|琼明神女录|御女天下|被清冷剑尊灌满|"
     r"haitang|yushuwu|yuzhaiwu|rouwen|roushu|banzhu|yuwangshe|blbook|腐向|耽\s*美",

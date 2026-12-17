@@ -16,7 +16,7 @@ https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/legad
 https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/xiangse-text.xbs
 ```
 
-这是单独适配的原生站点快照，只收录通过搜索或分类发现、详情、目录和两次章节抽样的 XPath 模板。速读谷520 和速读谷·双U 可用搜索，速读谷·CC 和 88 小说网请从发现页的玄幻分类进入。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
+本批覆盖阅读 56 站中的 **49 站**，其中 27 站走搜索，22 站走发现。见[逐站入口和未收录原因](reports/xiangse_coverage.md)。原生站点快照只收录通过搜索或分类发现、详情、目录和两次章节抽样的 XPath 模板。速读谷520 和速读谷·双U 可用搜索，速读谷·CC 和 88 小说网请从发现页的玄幻分类进入。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
 
 ### 复现 XBS
 

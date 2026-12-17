@@ -20,6 +20,11 @@ def row(host, target="reader.example", name="Reader"):
 
 
 class PublicationTests(unittest.TestCase):
+    def test_timeout_is_not_an_age_rating(self):
+        self.assertFalse(flagged("Error: Timed out waiting for 180000 ms"))
+        self.assertTrue(flagged("R18"))
+        self.assertTrue(flagged("r 18小说"))
+
     def test_genre_flags(self):
         for label in ("🔞", "🈲", "１８禁", "R-18", "BL小说", "耽 美", "高H", "男男", "成人"):
             with self.subTest(label=label):
