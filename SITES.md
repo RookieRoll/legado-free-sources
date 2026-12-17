@@ -1,6 +1,6 @@
 # 阅读书源网站清单
 
-共 56 条。入口取自阅读 App 配置，正文域名取自实际抽查章节。搜索和发现表示本次验证走通的路径。
+共 69 条。入口取自阅读 App 配置，正文域名取自实际抽查章节。搜索和发现表示本次验证走通的路径。
 
 | 书源名 | 配置入口 | 正文域名 | 验证路径 | 上游仓库 |
 | --- | --- | --- | --- | --- |
@@ -9,7 +9,9 @@
 | 东滩小说 | www.dongtanxs.com | www.dongtanxs.com | 搜索 | tickmao/Novel |
 | 东阳小说 | www.77shuku.la | www.77shuku.info | 搜索 | liufuyou/read |
 | 乐文小说 | www.lwshuku.info | www.lwshuku.org | 搜索 | adminguesta/legado-sources |
+| 书坊文学 | www.sfwx.com | www.sfwx.com | 搜索 | luanmuc/legado-book-sources |
 | 书满屋网 | mip.shumw.com | mip.shumw.com | 搜索 | tickmao/Novel |
+| 五六中文 | m.56zw.com | m.isu8.com | 发现 | ZGQ-inc/source_repo |
 | 元网小说（发现） | metanetnovel.com | metanetnovel.com | 发现 | Liunian06/Legado_BookSource |
 | 免费小说 | cn.zhys.tw | cn.zhys.tw | 搜索 | adminguesta/legado-sources |
 | 全本同人 | qbtr.cc | qbtr.cc | 搜索 | daichangya/legado |
@@ -18,6 +20,7 @@
 | 哎呦文学网 AUWXW.COM（天天） | www.auwxw.com | www.auwxw.com | 搜索 | qq4284377/legado-sources |
 | 啃书网(kenshuwx) | www.kenshuzw.la | www.kenshuzw.la | 搜索 | 3195701996-bit/webnovel-rules |
 | 国学典籍（优+） | ab.newdu.com | ab.newdu.com | 发现 | liufuyou/read |
+| 圣墟小说 | www.shengxuxu.info | www.shengxuxu.info | 搜索 | luanmuc/legado-book-sources |
 | 夜天连看 | www.yetianlian.cc | www.xyetianlian.com | 搜索 | ZGQ-inc/source_repo |
 | 大帝书阁 | www.bbqsk.net | www.bbqsk.info | 搜索 | ZGQ-inc/source_repo |
 | 天堂深圳 | tiantangxiangzuoshenzhenwangyou.qwyd.net | tiantangxiangzuoshenzhenwangyou.qwyd.net | 搜索 | leey1994/shuangyuebook |
@@ -25,7 +28,10 @@
 | 奇书网包 | www.xqishuta.com | www.xqishuta.org | 搜索 | ZGQ-inc/source_repo |
 | 小说书城2 | wap.shukuge.com | wap.shukuge.info | 搜索 | OrphyWang/personal-legado-ios |
 | 得奇小说5 | www.deqixs.org | www.deqixs.org | 发现 | luanmuc/legado-book-sources |
+| 手机小说网 | m.shoujix.com | m.shoujix.com | 发现 | Liunian06/Legado_BookSource |
 | 手机版平板电子书网 | wap.qiqixs.info | wap.qiqixs.la | 发现 | huanqingsha/legado-book-sources |
+| 抖音小说 | m.douxsw.com | m.douxsw.com | 发现 | qunquanrui-coder/LegadoReader-iOS |
+| 新暖才文学网 | m.xncwxw.net | m.xncwxw.net | 搜索 | gxjxzhoo/legado-sources |
 | 无极书院 | m.wjzxchina.com | m.wjzxchina.com | 搜索 | tickmao/Novel |
 | 梦想家文学 | www.mxjtedu.com | www.mxjtedu.com | 搜索 | tickmao/Novel |
 | 森林文学 | 23.224.242.55 | 23.224.242.55 | 搜索 | Magiicccc/quiet-reader-ios |
@@ -41,12 +47,18 @@
 | 笔趣阁 | www.biquge345.com | www.biquge345.com | 搜索 | adminguesta/legado-sources |
 | 笔趣阁 | www.biquge7.xyz | www.biquge7.xyz | 搜索 | ZGQ-inc/source_repo |
 | 笔趣阁 | www.bqquge.com | www.bqquge.org | 搜索 | gxjxzhoo/legado-sources |
+| 笔趣阁180 | www.xxbiqu.com | www.xxbiqu.com | 发现 | luanmuc/legado-book-sources |
 | 笔趣阁4 | m.abcbiquge.com | www.bqg9.xyz | 搜索 | OrphyWang/personal-legado-ios |
+| 笔趣阁64 | www.xinbqg.com | www.iinbqg.com | 搜索 | luanmuc/legado-book-sources |
+| 笔趣阁95 | www.biqusan.com | www.biqusan.com | 搜索 | Liunian06/Legado_BookSource |
 | 笔趣阁🎃#58 | www.biquge365.net | www.biquge365.net | 搜索 | daichangya/legado |
+| 笔迷读 | www.bimidu.com | m.bimidu.com | 搜索 | Liunian06/Legado_BookSource |
 | 第四小说网🎃 | www.04xiaoshuo.com | www.04xiaoshuo.com | 搜索 | ZGQ-inc/source_repo |
 | 精品小说 | jpxs123.top | jpxs123.top | 发现 | adminguesta/legado-sources |
+| 精选小说书🎃 | www.jxxss.com | www.jxxss.com | 发现 | ZGQ-inc/source_repo |
 | 经典书库 jingdianbook.com | www.jingdianbook.com | www.jingdianbook.com | 发现 | ZGQ-inc/source_repo |
 | 言情小说#3 | m.xianqihaotianmi.org | m.xianqihaotianmi.org | 搜索 | feyakit/idj-booksource |
+| 言情小说5 | m.bgnovel.com | m.bgnovel.com | 发现 | luanmuc/legado-book-sources |
 | 速读谷 | www.suduguu.com | www.suduguu.com | 搜索 | leey1994/shuangyuebook |
 | 速读谷520 | www.sudugu520.com | www.sudugu520.com | 搜索 | MyHeart133/legu |
 | 速读谷书1 | www.sudugu.cc | www.sudugu.cc | 发现 | luanmuc/legado-book-sources |
@@ -54,6 +66,7 @@
 | 饿狼小说2 | m.elkoparts.info | m.elkoparts.info | 搜索 | OrphyWang/personal-legado-ios |
 | 🍊 格格党 | www.rdqsdy.net | www.rdqsdy.cc | 发现 | qq4284377/legado-sources |
 | 🍺 快眼看书 | www.booksky.cc | www.xbotaodz.info | 搜索 | daiaji/LegadoBookSource |
+| 🍺 爱看小说 | www.aikantxt.co | www.xtxtaikan.com | 发现 | ZGQ-inc/source_repo |
 | 🍺 顶点小说㉑ | www.32us.com | www.leshugu.info | 搜索 | Liunian06/Legado_BookSource |
 | 🎉 无影小说网 | www.seying.cc | www.seying.cc | 发现 | ZGQ-inc/source_repo |
 | 📖 爱下书网 | www.aixiashu.com | www.aixiashu.la | 搜索 | Liunian06/Legado_BookSource |

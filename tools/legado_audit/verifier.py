@@ -509,7 +509,9 @@ def pre_screen_source(source: dict) -> dict | None:
         return {"status": "failed", "category": "other", "reason_code": "missing_rule",
                 "reason": "ruleContent.content is missing"}
     rule_info = source.get("ruleBookInfo") if isinstance(source.get("ruleBookInfo"), dict) else {}
-    if rule_info.get("init"):
+    init = rule_info.get("init")
+    if init and (not isinstance(init, str) or not re.fullmatch(
+            r"(?:@?(?:css|json|xpath):)?[\w$./#\-\[\] @]+", init, re.I)):
         return {"status": "unsupported", "category": "unsupported",
                 "reason_code": "unsupported_rule", "reason": "ruleBookInfo.init is unsupported"}
     if not source.get("searchUrl") and not source.get("exploreUrl"):
@@ -775,14 +777,6 @@ class Verifier:
 
         # -------- Step 2: book detail --------
         rule_info = source.get("ruleBookInfo") if isinstance(source.get("ruleBookInfo"), dict) else {}
-        if rule_info.get("init"):
-            # Legado init/@put preprocessing is not safely executable here.
-            try:
-                detect = detect_js_unsupported({"ruleBookInfo": {"init": rule_info.get("init")}})
-            except Exception:
-                detect = None
-            return finish("unsupported", "unsupported", "unsupported_rule", "ruleBookInfo.init is unsupported")
-
         try:
             fr = self.http.fetch(book_url, headers=base_header, timeout=self.config.timeout,
                                  max_retries=self.config.max_retries)
@@ -793,8 +787,17 @@ class Verifier:
                 cat, code = record_fetch_failure("detail", fr)
                 return finish("failed", cat, code, fr.error or "detail fetch failed")
             detail_res = fr.resource()
-            detail_name = eval_rule_text(rule_info.get("name") or "", detail_res, first=True) if rule_info.get("name") else ""
-            detail_author = eval_rule_text(rule_info.get("author") or "", detail_res, first=True) if rule_info.get("author") else ""
+            detail_item = None
+            if rule_info.get("init"):
+                init = rule_info["init"].strip()
+                if detail_res.looks_json() and re.fullmatch(r"[\w.]+", init):
+                    init = "$." + init
+                nodes = eval_rule_list(init, detail_res)
+                if not nodes:
+                    return finish("failed", "parse", "empty_init", "empty book detail selector")
+                detail_item = nodes[0]
+            detail_name = eval_rule_text(rule_info.get("name") or "", detail_res, item=detail_item, first=True) if rule_info.get("name") else ""
+            detail_author = eval_rule_text(rule_info.get("author") or "", detail_res, item=detail_item, first=True) if rule_info.get("author") else ""
             if not detail_name:
                 detail_name = book.get("title", "")
             if not detail_author:
@@ -806,7 +809,7 @@ class Verifier:
                 _attach_step(result, "detail", {"status": "failed", "url": fr.final_url, "http_status": fr.status})
                 return finish("failed", "parse", "detail_missing_author", "book detail author is empty")
             toc_rule = rule_info.get("tocUrl") or ""
-            toc_url = eval_url_value(toc_rule, detail_res, absolute_base=detail_res.url) if toc_rule else ""
+            toc_url = eval_url_value(toc_rule, detail_res, item=detail_item, absolute_base=detail_res.url) if toc_rule else ""
             if not toc_url:
                 toc_url = book_url
             result["evidence"]["book_title"] = detail_name[:200]
@@ -957,8 +960,8 @@ class Verifier:
                     text = _apply_content_replace(text, str(replace_regex))
                 except UnsupportedRule:
                     raise
-                except Exception:
-                    pass
+                except re.error as ex:
+                    raise UnsupportedRule("invalid replacement pattern") from ex
             verdict = classify_content(text, self.config.min_content_chars, self.config.min_content_cjk)
             verdict["pages"] = pages
             return text, {"status": "ok" if verdict["ok"] else "invalid",
@@ -1012,6 +1015,10 @@ class Verifier:
 def _apply_content_replace(text: str, rule: str) -> str:
     # Legado replaceRegex style: regex##replacement, or a plain regex removal.
     from .dom import split_top_level
+    if rule.startswith("##"):
+        rule = rule[2:]
+        if not rule:
+            return text
     if "##" in rule:
         parts = split_top_level(rule, "##")
         pattern = parts[0]

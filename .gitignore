@@ -16,3 +16,5 @@ __pycache__/
 /system-commandline-sentinel-files/
 /codec.log
 !/reports/public_feeds.json
+
+!/reports/retry_summary.json

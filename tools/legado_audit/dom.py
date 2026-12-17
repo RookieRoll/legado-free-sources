@@ -856,6 +856,14 @@ def _xpath_axis(node: Node, descendant: bool, tag: str | None):
 
 
 def _xpath_filter(nodes, pred):
+    m = re.fullmatch(r"not\(\s*@([\w:-]+)\s*\)", pred)
+    if m:
+        return [n for n in nodes if m[1].lower() not in n.attrs]
+    m = re.fullmatch(r"position\(\)\s*(>=|<=|>|<)\s*(\d+)", pred)
+    if m:
+        import operator
+        compare = {">": operator.gt, "<": operator.lt, ">=": operator.ge, "<=": operator.le}[m[1]]
+        return [n for i, n in enumerate(nodes, 1) if compare(i, int(m[2]))]
     if re.fullmatch(r"\d+", pred):
         pos = int(pred)
         return [nodes[pos - 1]] if 1 <= pos <= len(nodes) else []

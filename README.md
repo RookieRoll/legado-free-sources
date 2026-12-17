@@ -8,6 +8,22 @@ https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/legad
 
 [网站清单](SITES.md) 列出每条书源的配置入口、正文域名和验证路径。例如，「速读谷520」已配置为直接访问 `www.sudugu520.com`。入口和正文域名可能随网站改版而变化。
 
+## 复验旧版未支持的规则
+
+本次对照 2026-12-17 的冻结批次，以原候选 ID 找回 29,745 条规则。查看[分项统计](reports/retry_summary.json)和[新增站点的验证记录](dist/legado-free-text-sources.meta.json)。新增记录的 ID 前缀是 `retry_`，后面保留原始 ID。每周更新时会把已收录的适配规则重新加入验证队列。
+
+本次增加详情页作用域、组合规则、部分 XPath 条件及静态字段替换。遇到无关的登录、封面或未使用入口的脚本，可以生成只含声明式规则的候选。仅有 WebView 开关的请求会尝试普通 HTTP 版本。仍需动态签名、浏览器交互或脚本解码的路径不予放行。程序未执行外来书源脚本，也未保存章节正文。
+
+在有原验证数据的独立发布副本中运行以下命令。第一步参数应指向包含原始 `reports/verification_results.json` 和完整 `cache` 的冻结项目。公开仓库不含原始大缓存。中断后仅在同一批次、同一规则和配置下续跑第二步。新批次使用新的工作副本。
+
+```sh
+python -B tools/retry_sources.py --prepare /path/to/frozen-project
+python -B tools/retry_sources.py --verify --workers 12 --timeout 5
+python -B tools/review_retry.py
+```
+
+初审会按正文域名及同名站路径去重，再核首页、题材和两份正文摘要。确认清单后运行 `python -B tools/review_retry.py --merge`，再运行 `python -B tools/check_output.py --write` 与 `python -B -m unittest discover -s tests`。若网络异常或首页无法确认，该站会暂缓收录。抽查只覆盖指定时刻和样本，不能保证全站内容及后续更新。
+
 ## 香色闺阁
 
 在站点管理的导入入口粘贴 XBS 直链，也可以先下载文件再导入。
@@ -16,7 +32,7 @@ https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/legad
 https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/xiangse-text.xbs
 ```
 
-本批覆盖阅读 56 站中的 **49 站**，其中 27 站走搜索，22 站走发现。见[逐站入口和未收录原因](reports/xiangse_coverage.md)。原生站点快照只收录通过搜索或分类发现、详情、目录和两次章节抽样的 XPath 模板。速读谷520 和速读谷·双U 可用搜索，速读谷·CC 和 88 小说网请从发现页的玄幻分类进入。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
+按上一批阅读 56 站制作，覆盖其中的 **49 站**，其中 27 站走搜索，22 站走发现。见[逐站入口和未收录原因](reports/xiangse_coverage.md)。原生站点快照只收录通过搜索或分类发现、详情、目录和两次章节抽样的 XPath 模板。速读谷520 和速读谷·双U 可用搜索，速读谷·CC 和 88 小说网请从发现页的玄幻分类进入。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
 
 ### 复现 XBS
 

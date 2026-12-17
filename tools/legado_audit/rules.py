@@ -605,11 +605,14 @@ def _eval_rule(rule: str, resource: Resource, item=None, list_mode: bool = False
             vals = _apply_replacements(base_vals, rest)
             all_results.extend(vals)
             continue
-        if "&&" in main:
-            raise UnsupportedRule("&& rule composition is unsupported")
+        parts = split_top_level(main, "&&")
+        if any(not part.strip() for part in parts):
+            raise UnsupportedRule("incomplete rule composition")
         try:
-            res = _apply_rule_core(main, resource, item=item, list_mode=list_mode,
-                                   base_url=base_url)
+            res = []
+            for part in parts:
+                res.extend(_apply_rule_core(part, resource, item=item, list_mode=list_mode,
+                                            base_url=base_url))
         except (UnsupportedSelector, UnsupportedXPath) as e:
             raise UnsupportedRule(str(e))
         if list_mode:

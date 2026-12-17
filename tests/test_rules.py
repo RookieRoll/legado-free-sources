@@ -63,8 +63,9 @@ class RuleEngineTests(unittest.TestCase):
         self.assertEqual(eval_rule_values("//li[1]/a/text()", res), ["One"])
         self.assertEqual(eval_rule_values("//li[last()]/a/@href", res), ["/2"])
         self.assertEqual(len(eval_rule_list("//li", res)), 2)
+        self.assertEqual(eval_rule_values("//li[not(@x)]/a/@href", res), ["/1", "/2"])
         with self.assertRaises(UnsupportedRule):
-            eval_rule_values("//li[not(@x)]", res)
+            eval_rule_values("//li[unknown(@x)]", res)
 
     def test_unsupported_selector_converted(self):
         with self.assertRaises(UnsupportedRule):

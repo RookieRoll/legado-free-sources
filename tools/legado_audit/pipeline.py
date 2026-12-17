@@ -131,13 +131,13 @@ def load_raw_candidates(base_dir: str = ".", include_discovered: bool = True) ->
                 })
         except Exception as e:
             errors.append({"key": "discovered_extracted", "error": f"parse error: {e}"})
-    # Reverify reviewed public-feed sources in the next regular build.
+    # Reverify reviewed public-feed and adapted sources in the next regular build.
     catalogue = root / "dist/legado-free-text-sources.json"
     metadata = catalogue.with_suffix(".meta.json")
     if include_discovered and catalogue.exists() and metadata.exists():
         entries = json.loads(metadata.read_bytes())["items"]
         for source, item in zip(json.loads(catalogue.read_bytes()), entries, strict=True):
-            if item["candidate_id"].startswith("web_"):
+            if item["candidate_id"].startswith(("web_", "retry_")):
                 record = {key: item.get(key) for key in ("candidate_id", "repo", "file",
                            "source_url", "retrieved_at", "license")}
                 raw.append(dict(record, source=source, raw_index=None, dedup_new=True))
