@@ -16,7 +16,7 @@ https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/legad
 https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/xiangse-text.xbs
 ```
 
-这是单独适配的原生站点快照，只收录通过搜索、详情、目录和两次章节抽样的 XPath 模板。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
+这是单独适配的原生站点快照，只收录通过搜索或分类发现、详情、目录和两次章节抽样的 XPath 模板。速读谷520 和速读谷·双U 可用搜索，速读谷·CC 和 88 小说网请从发现页的玄幻分类进入。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
 
 ### 复现 XBS
 
@@ -35,9 +35,15 @@ python -B tools/xiangse.py --codec codec.log
 
 [验证统计](reports/verification_report.md) · [上游来源和抽样证据](dist/legado-free-text-sources.meta.json) · [导出校验](reports/export_validation.json)
 
+## 站外公开合集
+
+本轮额外核对了[喵公子](https://yuedu.miaogongzi.net/gx.html)、[源仓库](https://www.yck2026.fun/yuedu/shuyuans/index.html)、[XIU2](https://yuedu.xiu2.xyz/)、Bitbucket 和其他公开分享地址。[采集明细](reports/public_feeds.json) 记录各入口、响应和合并结果。书源分享地址会失效，内容也会变化。第三方原始合集未经本项目过滤，请使用上面的导入地址。
+
+在工作副本手动运行 `python -B tools/web_sources.py` 获取公开合集并验证新站。先排除非文字、已知站点、被排除的域名、含登录或不支持脚本的候选，再做规则去重。每站找到可用规则后跳过其余备选。核对 `cache/web/review.json` 的站点、分类和抽查结果后，使用 `python -B tools/web_sources.py --merge 候选ID` 选择合入的站点，再运行导出校验与测试。中断后可加 `--reuse-cache` 继续同一轮。原始合集和过程缓存仅在本地保存。
+
 ## 自动更新
 
-每次向 main 推送或提交拉取请求时，GitHub Actions 执行离线单测和导出校验。每周六北京时间 03:17 计划重新采集，也可在 **Actions → Verify and refresh sources → Run workflow** 选择 main 手动运行。
+每次向 main 推送或提交拉取请求时，GitHub Actions 执行离线单测和导出校验。阅读的周更会重新验证已采纳的站外规则，新的站外合集由人工确认后合入。每周六北京时间 03:17 计划重新采集，也可在 **Actions → Verify and refresh sources → Run workflow** 选择 main 手动运行。
 
 更新任务只提交书源、网站清单和精简报告。遇到全部搜索失败、导出为空、数量比上次减少超过 20% 或校验失败时，保留原版。缓存、完整候选和本地日志不提交。
 

@@ -1,5 +1,5 @@
 """Publish only sources that satisfy the reading list's genre and site criteria."""
-import json
+from pathlib import Path
 import re
 import unicodedata
 from urllib.parse import unquote
@@ -38,7 +38,7 @@ def excluded(source, meta):
 
 
 def select(rows, results):
-    blocked = set()
+    blocked = set((Path(__file__).resolve().parents[1] / 'excluded_sites.txt').read_text('utf8').splitlines())
     for record in results:
         if flagged(record.get("name")):
             blocked.update((record.get("canonical_site_key"), record.get("site_key")))

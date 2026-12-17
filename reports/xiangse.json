@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-12-17T06:54:04.163960+00:00",
-  "sha256": "6ae377578f58c3d6839a6d9691c0f3280b222ac5633a2cef89fba0c9ac1bce89",
-  "count": 8,
+  "generated_at": "2026-12-17T07:10:05.762104+00:00",
+  "sha256": "c6671bf81030b8ec61ab8a051b6937524aa02b7d34f6ee33d9fa447468c5268f",
+  "count": 13,
   "ios_device_verified": false,
   "sites": {
     "速读谷520": {
@@ -21,7 +21,8 @@
           "next_page": true,
           "sha256": "75b2dd224883d3707734e8367c3d2f4d9ab94c754412d4c2daaf29bcaea42367"
         }
-      ]
+      ],
+      "route": "search"
     },
     "速读谷·双U": {
       "domain": "www.suduguu.com",
@@ -40,7 +41,8 @@
           "next_page": true,
           "sha256": "22ca2f30cf5b38253a389bf95dc02c15bbcca456af061e21c237b5749763ad4c"
         }
-      ]
+      ],
+      "route": "search"
     },
     "笔趣阁·7": {
       "domain": "www.biquge7.xyz",
@@ -59,7 +61,8 @@
           "next_page": false,
           "sha256": "c0b49a5c6e5aea35d93e74871317447c887cb1387ddfc643ee7b3169aa07f0bb"
         }
-      ]
+      ],
+      "route": "search"
     },
     "笔趣阁·9": {
       "domain": "www.bqg9.xyz",
@@ -78,26 +81,8 @@
           "next_page": false,
           "sha256": "9322ee63738f700310937f8ffee34ed8581b79974abdfe4d6af51e9d1a70a0b7"
         }
-      ]
-    },
-    "开心文学网": {
-      "domain": "www.kxdu.net",
-      "matches": 13,
-      "chapters": 84,
-      "samples": [
-        {
-          "index": 1,
-          "characters": 1950,
-          "next_page": false,
-          "sha256": "6e96b19530fb5040a688910b505de7cc70d0dd8099422e1ebcba437fc8f24990"
-        },
-        {
-          "index": 67,
-          "characters": 2652,
-          "next_page": false,
-          "sha256": "3ad933d805f249155765f0b2c932bfdacf097297eb971a99104757ce9988d529"
-        }
-      ]
+      ],
+      "route": "search"
     },
     "爱下书网": {
       "domain": "www.aixiashu.la",
@@ -116,7 +101,8 @@
           "next_page": false,
           "sha256": "218334b145ec18d85677c36d2a9c6fbbafada03b32790de494ef55156965a98f"
         }
-      ]
+      ],
+      "route": "search"
     },
     "空白小说": {
       "domain": "www.35ge.info",
@@ -135,7 +121,8 @@
           "next_page": false,
           "sha256": "aba487aa05a17a4b87f2668cc467ca6a58028d70197f21851ccd4ad81896ed1f"
         }
-      ]
+      ],
+      "route": "search"
     },
     "东阳小说": {
       "domain": "www.77shuku.info",
@@ -153,6 +140,127 @@
           "characters": 2780,
           "next_page": false,
           "sha256": "f693e4d474245078ea8cde0ec0413c8920b651dcc9bfb2d6823a0c2e88fd98d2"
+        }
+      ],
+      "route": "search"
+    },
+    "笔趣阁·BQQ": {
+      "domain": "www.bqquge.org",
+      "matches": 7,
+      "chapters": 510,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 688,
+          "next_page": true,
+          "sha256": "4fab620513e4e5b0f41cce51b02e06323cc3b3594ce3b1daee0d1307fab9a40a"
+        },
+        {
+          "index": 408,
+          "characters": 812,
+          "next_page": true,
+          "sha256": "e7ec047aaccbc2ad5291f412d7e29ccae385c72cb9ff877b3cbfe7b076b58ad4"
+        }
+      ],
+      "route": "search"
+    },
+    "东滩小说": {
+      "domain": "www.dongtanxs.com",
+      "matches": 50,
+      "chapters": 17,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 1768,
+          "next_page": false,
+          "sha256": "91472a8ad35a1a13b7de5d2c9db650a8b20a858cc9e86ef1e81769a79f0350b8"
+        },
+        {
+          "index": 13,
+          "characters": 2634,
+          "next_page": false,
+          "sha256": "3b9335b224e0234303e0e993259e3829c86818ffbe7b464155ae2a90eefbfe7f"
+        }
+      ],
+      "route": "search"
+    },
+    "关于小说": {
+      "domain": "www.rulianshi.cc",
+      "matches": 100,
+      "chapters": 29,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 3068,
+          "next_page": false,
+          "sha256": "029c5a88f1e56e1aac593bd555832f427ee1e9795b13d6dc981614a7d8452dc0"
+        },
+        {
+          "index": 23,
+          "characters": 2418,
+          "next_page": false,
+          "sha256": "20f485f75c0801ef8534960be4fa03cd1971fcf2c315f970edd4d1be3e7b17c0"
+        }
+      ],
+      "route": "search"
+    },
+    "夜天连看": {
+      "domain": "www.xyetianlian.com",
+      "matches": 50,
+      "chapters": 17,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 1773,
+          "next_page": false,
+          "sha256": "a2d6296f4505bf618165215d0be2bfbcb5d38402a899869a12af0ecf504f7d7c"
+        },
+        {
+          "index": 13,
+          "characters": 2639,
+          "next_page": false,
+          "sha256": "bdc561f69df0b00ad4bf238dd589e9f343d737e558718fca144de869e32fac72"
+        }
+      ],
+      "route": "search"
+    },
+    "速读谷·CC": {
+      "domain": "www.sudugu.cc",
+      "route": "discovery",
+      "matches": 10,
+      "chapters": 260,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 716,
+          "next_page": true,
+          "sha256": "6fb326eb023f7adc3da66c0479b06cea375b1c7ff9a919882ea3c01f5a349788"
+        },
+        {
+          "index": 208,
+          "characters": 741,
+          "next_page": true,
+          "sha256": "25abfda1f7e6d26570bf7e2d39bca652726eb712982988ea27e701a914253e3d"
+        }
+      ]
+    },
+    "88小说网": {
+      "domain": "m.88xiaoshuo.net",
+      "route": "discovery",
+      "matches": 20,
+      "chapters": 50,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 2590,
+          "next_page": false,
+          "sha256": "a4282922accab921f1b148421c3f542b839a2cc9e26fb58987ef1f6c1842a13a"
+        },
+        {
+          "index": 40,
+          "characters": 2456,
+          "next_page": false,
+          "sha256": "140c851e1988516853e40e7ef3481870e1f2c0899430ea26a67309c05500d03d"
         }
       ]
     }

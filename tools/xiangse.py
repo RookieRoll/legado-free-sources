@@ -26,11 +26,11 @@ SEARCH = "/s.php?ie=utf-8&q=%@keyWord"
 SITES = {
     "www.sudugu520.com": ("速读谷520", "/i/sor.aspx?key=%@keyWord", ITEM, BOOK, DIR, CON),
     "www.suduguu.com": ("速读谷·双U", "/i/sor.aspx?key=%@keyWord", ITEM, BOOK, DIR, CON),
-    "www.sudugu.cc": ("速读谷·CC", MODULE+"&searchtype=articlename", ITEM, BOOK, DIR, CON),
+    "www.sudugu.cc": ("速读谷·CC", "/fenlei/1/%@pageIndex/", ITEM, BOOK, DIR, CON),
     "www.bqquge.org": ("笔趣阁·BQQ", "/so/%@keyWord", ITEM, BOOK, DIR, CON),
     "www.biquge7.xyz": ("笔趣阁·7", "/search?keyword=%@keyWord&page=%@pageIndex", "//*[@class='tui_1_item']", "//*[@class='title']//a", "//*[@class='list']//li[a]", "//*[@class='text']"),
     "www.bqg9.xyz": ("笔趣阁·9", MODULE, GRID, "//td[1]/a", "//*[@id='list']//dd[a][position()>9]", BODY),
-    "www.kxdu.net": ("开心文学网", "/search/%@keyWord.html", GRID, "//td[1]/a", "//*[@class='chapterNum']//li[a]", "//*[@class='mainContenr']"),
+    "m.88xiaoshuo.net": ("88小说网", "/fenlei/1/%@pageIndex.html", "//ul[contains(@class,'list')]/li[.//p[@class='bookname']/a]", "//p[@class='bookname']/a", "//ul[@class='read']/li[a]", "//*[@class='content']"),
     "www.deqixs.org": ("得奇小说", MODULE+"&searchtype=articlename", ITEM, BOOK, DIR, CON),
     "www.dongtanxs.com": ("东滩小说", SEARCH, BOX, "//h4/a", "//dl/dt[last()]/following-sibling::dd[a]", BODY),
     "www.rulianshi.cc": ("关于小说", SEARCH, BOX, "//h4/a", "//*[@class='listmain']//dd[a]", BODY),
@@ -69,6 +69,17 @@ def template(host, stamp):
         info["bookDetail"]["bookName"] = "//h1/a"
         info["chapterList"].update(nextPageUrl="//*[@id='pages']//a[@class='gr']/@href",
                                    moreKeys={"maxPage": 40})
+    if host == "www.bqquge.org":
+        info["bookDetail"]["bookName"] = "//h1"
+    if rows == BOX:
+        info["bookDetail"]["bookName"] = "//meta[@property='og:novel:book_name']/@content"
+    if host in {"www.sudugu.cc", "m.88xiaoshuo.net"}:
+        world = info.pop("searchBook")
+        world.update(actionID="bookWorld", _sIndex=0)
+        info["bookWorld"] = {"玄幻": world}
+    if host == "m.88xiaoshuo.net":
+        info["chapterList"].update(nextPageUrl="//a[normalize-space(.)='下一页']/@href",
+                                   moreKeys={"maxPage": 60})
     return info
 
 def verify(host, rule, client):
@@ -89,13 +100,13 @@ def verify(host, rule, client):
         value = values[0]
         return (value if isinstance(value, str) else value.text_content()).strip()
 
-    search = rule["searchBook"]
+    search = rule.get("searchBook") or rule["bookWorld"]["玄幻"]
     url, root = load(search["requestInfo"].replace("%@pageIndex", "1").replace("%@keyWord", "剑"))
     matches = []
     for row in root.xpath(search["list"]):
         name = first(row, search["bookName"])
         link = first(row, search["detailUrl"])
-        if link and "剑" in name and not flagged(name):
+        if link and name and ("bookWorld" in rule or "剑" in name) and not flagged(name):
             matches.append((name, urljoin(url, link)))
     if not matches:
         raise ValueError("no relevant results")
@@ -128,7 +139,7 @@ def verify(host, rule, client):
                             sha256=hashlib.sha256(body.encode()).hexdigest()))
     if samples[0]["sha256"] == samples[1]["sha256"]:
         raise ValueError("duplicate samples")
-    return dict(domain=host, matches=len(matches), chapters=len(chapters), samples=samples)
+    return dict(domain=host, route="discovery" if "bookWorld" in rule else "search", matches=len(matches), chapters=len(chapters), samples=samples)
 
 
 def check_sites():

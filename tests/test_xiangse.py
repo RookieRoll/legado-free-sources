@@ -21,7 +21,10 @@ class XiangseTests(unittest.TestCase):
             rule = template(details["domain"], "0")
             self.assertEqual(rule["sourceName"], name)
             self.assertEqual(rule["sourceType"], "text")
-            self.assertIn("%@keyWord", rule["searchBook"]["requestInfo"])
+            if "searchBook" in rule:
+                self.assertIn("%@keyWord", rule["searchBook"]["requestInfo"])
+            else:
+                self.assertIn("%@pageIndex", rule["bookWorld"]["玄幻"]["requestInfo"])
             self.assertGreater(details["matches"], 0)
             samples = details["samples"]
             self.assertEqual(len(set(s["sha256"] for s in samples)), 2)

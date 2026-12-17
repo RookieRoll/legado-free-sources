@@ -15,3 +15,4 @@ __pycache__/
 !/reports/xiangse.json
 /system-commandline-sentinel-files/
 /codec.log
+!/reports/public_feeds.json
