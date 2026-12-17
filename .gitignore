@@ -1,0 +1,14 @@
+/.tmp/
+/cache/
+/reports/*
+!/reports/verified_sources.json
+!/reports/verification_report.md
+!/reports/export_validation.json
+*.log
+*.py[cod]
+__pycache__/
+.venv/
+.env*
+.pi/
+.orca/
+.codegraph/

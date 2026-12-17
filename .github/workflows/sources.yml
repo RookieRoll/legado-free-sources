@@ -1,0 +1,69 @@
+name: Verify and refresh sources
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 19 * * 5' # Saturday 03:17 in China
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - run: python -B -m unittest discover -s tests -v
+      - run: python -B tools/check_output.py
+
+  refresh:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    concurrency: refresh-main
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Discover public sources and verify chapters
+        run: |
+          set -euo pipefail
+          previous=$(python -c 'import json; print(len(json.load(open("dist/legado-free-text-sources.json"))))')
+          python -B tools/discover.py --refresh > "$RUNNER_TEMP/discover.log"
+          python -B -c 'import json,sys; sys.exit(not json.load(open("reports/upstream_manifest.json"))["discovery_summary"]["search_queries_ok"])'
+          python -B tools/build.py --refresh --workers 32 --timeout 6 --max-retries 1 --host-min-interval 0.5 > "$RUNNER_TEMP/build.log"
+          python -B tools/prepare_release.py --previous-count "$previous"
+          python -B tools/check_output.py --base-dir . --write
+          python -B -m unittest discover -s tests
+      - name: Check out the same revision for publishing
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: .publish
+      - name: Publish only verified files
+        run: |
+          set -euo pipefail
+          files=(dist/legado-free-text-sources.json dist/legado-free-text-sources.meta.json SITES.md reports/verified_sources.json reports/verification_report.md reports/export_validation.json)
+          cp --parents "${files[@]}" .publish/
+          cd .publish
+          python -B tools/check_output.py
+          git add -- "${files[@]}"
+          if git diff --cached --quiet -- dist/legado-free-text-sources.json SITES.md; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh verified text sources'
+          git push origin HEAD:refs/heads/main

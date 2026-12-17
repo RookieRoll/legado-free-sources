@@ -1,0 +1,5187 @@
+{
+  "generated_at": "2026-12-17T03:21:09Z",
+  "count": 67,
+  "items": [
+    {
+      "canonical_site_key": "04xiaoshuo.com",
+      "original_site_keys": [
+        "04xiaoshuo.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "第四小说网🎃",
+      "bookSourceUrl": "https://www.04xiaoshuo.com#🎃",
+      "candidate_id": "c_89658b23d4611db4",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_2.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_2.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:00Z",
+      "verified_at": "2026-12-17T00:11:40Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑与魔法：和血姬环游世界",
+        "author": "蹲家的阿雪",
+        "book_url": "https://www.04xiaoshuo.com/shu/235385/",
+        "toc_url": "https://www.04xiaoshuo.com/indexlist/235385/",
+        "chapter_count": 100,
+        "toc_extra_pages": 1,
+        "sampled_indices": [
+          0,
+          79
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.04xiaoshuo.com/zj/235385/88498540.html",
+            "pages": 2,
+            "chars": 2403,
+            "cjk": 2111,
+            "alnum": 0,
+            "text_ratio": 0.878,
+            "sha256": "01b7006ef74a9356955f982011ed66372076b125854d9e2c9363490ca8088bd5",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 100,
+            "chapter_name": "第1章 冒险家",
+            "chapter_url": "https://www.04xiaoshuo.com/zj/235385/88498540.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.04xiaoshuo.com/zj/235385/88498698.html",
+            "pages": 2,
+            "chars": 2254,
+            "cjk": 1943,
+            "alnum": 0,
+            "text_ratio": 0.862,
+            "sha256": "432026f2fae260b7781454317e7d60500a4b22d8853227548e2fddd724d7d005",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 79,
+            "chapter_total": 100,
+            "chapter_name": "第80章 观感",
+            "chapter_url": "https://www.04xiaoshuo.com/zj/235385/88498698.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "23.224.242.55",
+      "original_site_keys": [
+        "23.224.242.55"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "森林文学",
+      "bookSourceUrl": "http://23.224.242.55",
+      "candidate_id": "c_a0433f681b68de99",
+      "repo": "Magiicccc/quiet-reader-ios",
+      "file": "App/Resources/community-sources.json",
+      "source_url": "https://raw.githubusercontent.com/Magiicccc/quiet-reader-ios/main/App/Resources/community-sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:56:48Z",
+      "verified_at": "2026-12-17T02:45:59Z",
+      "stability_score": 70.75,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "森林文学 > 心剑辛剑星剑最新章节列表",
+        "author": "引北方",
+        "book_url": "http://23.224.242.55/book/94688/",
+        "toc_url": "http://23.224.242.55/book/94688/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://23.224.242.55/book/94688/38577615.html",
+            "pages": 2,
+            "chars": 109938,
+            "cjk": 31581,
+            "alnum": 10272,
+            "text_ratio": 0.381,
+            "sha256": "4615d28d86843b4f7302a6fa964d8d32624cde54c8cb4b6149fcd97d2d265e67",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://23.224.242.55/book/94688/38577615.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://23.224.242.55/book/94688/38577627.html",
+            "pages": 2,
+            "chars": 146306,
+            "cjk": 41881,
+            "alnum": 13696,
+            "text_ratio": 0.38,
+            "sha256": "c17d8f52b5d22821dd21abc0123b2458196fa407400cba6340d12fe0ac7c2296",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://23.224.242.55/book/94688/38577627.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "2kk.la",
+      "original_site_keys": [
+        "2kk.la"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "爱看小说",
+      "bookSourceUrl": "http://m.2kk.la#",
+      "candidate_id": "c_000bbed80efd053d",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T02:53:59Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑来",
+        "author": "作者：烽火戏诸侯",
+        "book_url": "http://m.2kk.la/ks2984/",
+        "toc_url": "http://m.2kk.la/ks2984/all.html",
+        "chapter_count": 1315,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          1051
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.2kk.la/ks2984/825130.html",
+            "pages": 3,
+            "chars": 154170,
+            "cjk": 41301,
+            "alnum": 46606,
+            "text_ratio": 0.57,
+            "sha256": "e9f556fb9d95a30947c566cb8c736e0ec46ef8347cd5a0ce1dea2255fedabb51",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 1315,
+            "chapter_name": "第一卷 笼中雀 第一章 惊蛰",
+            "chapter_url": "http://m.2kk.la/ks2984/825130.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.2kk.la/ks2984/40179643.html",
+            "pages": 3,
+            "chars": 774003,
+            "cjk": 206833,
+            "alnum": 234170,
+            "text_ratio": 0.57,
+            "sha256": "39f16eecc5bf0cce120baec94a3310033553e17942ca491c61d19ff528f0fff2",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 1051,
+            "chapter_total": 1315,
+            "chapter_name": "第一千零四十八章 此间山水如贼窟",
+            "chapter_url": "http://m.2kk.la/ks2984/40179643.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "2l3xs.cc",
+      "original_site_keys": [
+        "2l3.net"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "🪔️ 看书小说▫️",
+      "bookSourceUrl": "https://www.2l3.net/##@遇知",
+      "candidate_id": "c_77d084e1ffe82a2a",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_2.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_2.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:00Z",
+      "verified_at": "2026-12-17T00:13:51Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "重生八五，靠购物返现系统赢麻了",
+        "author": "君子谦道",
+        "book_url": "https://www.2l3xs.cc/book/752384/",
+        "toc_url": "https://www.2l3xs.cc/book/752384/",
+        "chapter_count": 248,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          197
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.2l3xs.cc/book/752384/203693988.html",
+            "pages": 1,
+            "chars": 2144,
+            "cjk": 1919,
+            "alnum": 4,
+            "text_ratio": 0.897,
+            "sha256": "79fb3e993a0b7a01f43d55f1e7ccdcca081b465cdfef1c293d89040e9dce6107",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 248,
+            "chapter_name": "第1章 喜当爹",
+            "chapter_url": "https://www.2l3xs.cc/book/752384/203693988.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.2l3xs.cc/book/752384/203694185.html",
+            "pages": 1,
+            "chars": 2046,
+            "cjk": 1819,
+            "alnum": 27,
+            "text_ratio": 0.902,
+            "sha256": "30ab372dc93de779abde24855e64a9c5323cfe04fa7e37090ba98bbc178b2592",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 197,
+            "chapter_total": 248,
+            "chapter_name": "第198章 人不全。",
+            "chapter_url": "https://www.2l3xs.cc/book/752384/203694185.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.2l3.net",
+            "to_host": "www.2l3xs.cc",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "35ge.info",
+      "original_site_keys": [
+        "35ge.info",
+        "swsk.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "空白小说",
+      "bookSourceUrl": "http://www.swsk.org#",
+      "candidate_id": "c_116e2863cb8c1068",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_1.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_1.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:35Z",
+      "verified_at": "2026-12-17T02:48:46Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "我门我派我江湖",
+        "author": "关外大状",
+        "book_url": "http://www.35ge.info/298/298069/",
+        "toc_url": "http://www.35ge.info/298/298069/",
+        "chapter_count": 125,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          99
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.35ge.info/xs/298/298069/76263518.html",
+            "pages": 1,
+            "chars": 2133,
+            "cjk": 1911,
+            "alnum": 0,
+            "text_ratio": 0.896,
+            "sha256": "6623b99bf8910ace71a5fa7514075f5c114441ba122613a665d2dddfac884ae7",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 125,
+            "chapter_name": "第一百二十四章 忠君爱国",
+            "chapter_url": "http://www.35ge.info/xs/298/298069/76263518.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.35ge.info/xs/298/298069/68240387.html",
+            "pages": 1,
+            "chars": 2171,
+            "cjk": 1932,
+            "alnum": 5,
+            "text_ratio": 0.892,
+            "sha256": "67b0bc550b9361f8e610e677171ed610d7addbde1edd589fd800e9ef46000cfc",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 99,
+            "chapter_total": 125,
+            "chapter_name": "第九十章 比武博彩",
+            "chapter_url": "http://www.35ge.info/xs/298/298069/68240387.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.swsk.org",
+            "to_host": "www.35ge.info",
+            "status": 301
+          },
+          {
+            "from_host": "www.swsk.org",
+            "to_host": "www.35ge.info",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "77shuku.info",
+      "original_site_keys": [
+        "77shuku.info",
+        "77shuku.la"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "东阳小说",
+      "bookSourceUrl": "http://www.77shuku.la",
+      "candidate_id": "c_57ce66209b797934",
+      "repo": "liufuyou/read",
+      "file": "sources/yiove-novel.json",
+      "source_url": "https://raw.githubusercontent.com/liufuyou/read/main/sources/yiove-novel.json",
+      "license": "CC-BY-SA-4.0",
+      "retrieved_at": "2026-12-16T10:46:36Z",
+      "verified_at": "2026-12-16T10:50:49Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "作者：引北方",
+        "book_url": "http://www.77shuku.info/novel/152536/",
+        "toc_url": "http://www.77shuku.info/novel/152536/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.77shuku.info/chapter/152536/60844183.html",
+            "pages": 1,
+            "chars": 1679,
+            "cjk": 1479,
+            "alnum": 14,
+            "text_ratio": 0.889,
+            "sha256": "b5649234a6b91826e4038061f60d2a89ff0d50860098281310e65264d31a6318",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.77shuku.info/chapter/152536/60844183.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.77shuku.info/chapter/152536/60844195.html",
+            "pages": 1,
+            "chars": 2174,
+            "cjk": 1821,
+            "alnum": 14,
+            "text_ratio": 0.844,
+            "sha256": "b1f74f2ebdfc0afafb4de4ce1a268902cb21f8f54df601f6d6c121b9c363f204",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.77shuku.info/chapter/152536/60844195.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.77shuku.la",
+            "to_host": "www.77shuku.info",
+            "status": 301
+          },
+          {
+            "from_host": "www.77shuku.la",
+            "to_host": "www.77shuku.info",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "80ge.info",
+      "original_site_keys": [
+        "80ge.info"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "⚡📂八零小说",
+      "bookSourceUrl": "http://wap.80ge.info/",
+      "candidate_id": "c_db67fe2860cce37a",
+      "repo": "WEP-56/Tlegado",
+      "file": "booksourcesmost.json",
+      "source_url": "https://raw.githubusercontent.com/WEP-56/Tlegado/master/booksourcesmost.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:11:20Z",
+      "verified_at": "2026-12-16T23:47:59Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "首页",
+        "author": "剑可剑最新章节目录_剑可剑全文阅读,无弹窗_八零电子书(80ge.info)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n \n返回\n\n \n剑可剑\n\n \n首页\n\n\n\n\n\n\n \n\n \n\n\n \n\n \n\n剑可剑\n\n\n \n张浩古\n\n \n分类：虚拟网游\n\n \n状态：连载中\n\n \n更新：2013-05-29T05:14:21\n\n \n最新：第204章 冒充刀五毒\n\n \n\n \n\n \n\n\n \n \n\n 开始阅读\n 加入书",
+        "book_url": "http://wap.80ge.info/13770/",
+        "toc_url": "http://wap.80ge.info/13770/page-1.html",
+        "chapter_count": 40,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          31
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.80ge.info/13770/5087406.html",
+            "pages": 3,
+            "chars": 41985,
+            "cjk": 17420,
+            "alnum": 9133,
+            "text_ratio": 0.632,
+            "sha256": "07c465642085a03bfdc0b5629419a9640c2ca377612200963c6b89b5e314a92c",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 40,
+            "chapter_name": "1、第一章 零启动",
+            "chapter_url": "http://wap.80ge.info/13770/5087406.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.80ge.info/13770/5087460.html",
+            "pages": 3,
+            "chars": 38613,
+            "cjk": 15686,
+            "alnum": 8521,
+            "text_ratio": 0.627,
+            "sha256": "56d01b3c9c9ed4cadf7cf2a6e2d6b509e3993ed676dec10d9ead57a0272de3f7",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 31,
+            "chapter_total": 40,
+            "chapter_name": "32、第三十二章 玲丫",
+            "chapter_url": "http://wap.80ge.info/13770/5087460.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "82zg.com",
+      "original_site_keys": [
+        "82zg.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "📖82中文网【无搜索】@任尚仁",
+      "bookSourceUrl": "https://m.82zg.com/",
+      "candidate_id": "c_657a1a589b87b03c",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_1.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_1.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:35Z",
+      "verified_at": "2026-12-16T23:48:07Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "退婚后，宗门大师姐主动要与我洞房！",
+        "author": "宫紫",
+        "book_url": "https://m.82zg.com/book/127172/",
+        "toc_url": "https://m.82zg.com/2/127172/",
+        "chapter_count": 258,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          205
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://m.82zg.com/book/127172/68560150.html",
+            "pages": 2,
+            "chars": 2531,
+            "cjk": 2231,
+            "alnum": 3,
+            "text_ratio": 0.883,
+            "sha256": "a3e271c40048c8744bd30273eb04a8dfac90ec67f7d0bd5031b21ac1966ebcc4",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 258,
+            "chapter_name": "第1章 男婚女嫁，各不相干！",
+            "chapter_url": "https://m.82zg.com/book/127172/68560150.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://m.82zg.com/book/127172/68560355.html",
+            "pages": 2,
+            "chars": 2085,
+            "cjk": 1823,
+            "alnum": 5,
+            "text_ratio": 0.877,
+            "sha256": "a1503a437c16f98d20b96bf046a491f6bda83543075691088074fb6a00fad187",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 205,
+            "chapter_total": 258,
+            "chapter_name": "第206章 好事被打断，没想到竟是……",
+            "chapter_url": "https://m.82zg.com/book/127172/68560355.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "8tsw.com",
+      "original_site_keys": [
+        "8tsw.com",
+        "biquge.tv"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "笔趣阁",
+      "bookSourceUrl": "https://www.biquge.tv",
+      "candidate_id": "c_1bd7c0cbd3d134d2",
+      "repo": "huanqingsha/legado-book-sources",
+      "file": "legado-book-sources.json",
+      "source_url": "https://raw.githubusercontent.com/huanqingsha/legado-book-sources/main/legado-book-sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:24:17Z",
+      "verified_at": "2026-12-17T02:43:09Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "寒门枭士",
+        "author": "作    者：高月",
+        "book_url": "https://www.8tsw.com/7_7289/",
+        "toc_url": "https://www.8tsw.com/7_7289/",
+        "chapter_count": 1084,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          866
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.8tsw.com/7_7289/2847482.html",
+            "pages": 1,
+            "chars": 3051,
+            "cjk": 2734,
+            "alnum": 4,
+            "text_ratio": 0.897,
+            "sha256": "9dc1c5a49ea3cb7b933c8e9ce6284f6a5c5ff3f976db5cd883b4cdc2d3f7e274",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 1084,
+            "chapter_name": "第一章 秋风秋雨",
+            "chapter_url": "https://www.8tsw.com/7_7289/2847482.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.8tsw.com/7_7289/6846503.html",
+            "pages": 1,
+            "chars": 2600,
+            "cjk": 2263,
+            "alnum": 0,
+            "text_ratio": 0.87,
+            "sha256": "36563b2a0e83ce007acbb29696e1b4bbbfbd83d614ed3f3c851ca7b913b6ed48",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 866,
+            "chapter_total": 1084,
+            "chapter_name": "第八百四十八章 临危受命",
+            "chapter_url": "https://www.8tsw.com/7_7289/6846503.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.biquge.tv",
+            "to_host": "www.8tsw.com",
+            "status": 301
+          },
+          {
+            "from_host": "www.biquge.tv",
+            "to_host": "www.8tsw.com",
+            "status": 301
+          },
+          {
+            "from_host": "www.biquge.tv",
+            "to_host": "www.8tsw.com",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "ab.newdu.com",
+      "original_site_keys": [
+        "ab.newdu.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "国学典籍（优+）",
+      "bookSourceUrl": "http://ab.newdu.com",
+      "candidate_id": "c_07f3036cbe717b92",
+      "repo": "liufuyou/read",
+      "file": "sources/yck-novel.json",
+      "source_url": "https://raw.githubusercontent.com/liufuyou/read/main/sources/yck-novel.json",
+      "license": "CC-BY-SA-4.0",
+      "retrieved_at": "2026-12-16T10:46:36Z",
+      "verified_at": "2026-12-16T10:49:47Z",
+      "stability_score": 57.84,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "春秋左氏传説",
+        "author": "[宋]吕祖谦",
+        "book_url": "http://ab.newdu.com/book/mb23623.html",
+        "toc_url": "http://ab.newdu.com/book/mb23623.html",
+        "chapter_count": 23,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          17
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://ab.newdu.com/book/ms331668.html",
+            "pages": 1,
+            "chars": 392,
+            "cjk": 381,
+            "alnum": 0,
+            "text_ratio": 0.972,
+            "sha256": "783f5b17477987755183190e04a0fc62877a20a96ca8bd4e43f491f8e38ddb55",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 23,
+            "chapter_name": "提要",
+            "chapter_url": "http://ab.newdu.com/book/ms331668.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://ab.newdu.com/book/ms331685.html",
+            "pages": 1,
+            "chars": 3344,
+            "cjk": 3332,
+            "alnum": 0,
+            "text_ratio": 0.996,
+            "sha256": "558017bd2fa81eab6ff1a71cea5cc68fbb9966e677377bb144480523d14f3039",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 17,
+            "chapter_total": 23,
+            "chapter_name": "卷十五",
+            "chapter_url": "http://ab.newdu.com/book/ms331685.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "abcbiquge.com",
+      "original_site_keys": [
+        "abcbiquge.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁4",
+      "bookSourceUrl": "http://m.abcbiquge.com/",
+      "candidate_id": "c_1da6a2b5da7ff4e6",
+      "repo": "OrphyWang/personal-legado-ios",
+      "file": "App/Resources/bookSources.json",
+      "source_url": "https://raw.githubusercontent.com/OrphyWang/personal-legado-ios/main/App/Resources/bookSources.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T13:18:04Z",
+      "verified_at": "2026-12-17T00:18:51Z",
+      "stability_score": 57.81,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑爻",
+        "author": "剑箬尘",
+        "book_url": "https://www.bqg9.xyz/138_138895/",
+        "toc_url": "https://www.bqg9.xyz/138_138895/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.bqg9.xyz/138_138895/174330364.html",
+            "pages": 1,
+            "chars": 353,
+            "cjk": 307,
+            "alnum": 0,
+            "text_ratio": 0.87,
+            "sha256": "b4c689f207005c49de0f9efcf266060da0e49c1911d410110ff3d84a20f1f4b2",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "剑爻·刃葬",
+            "chapter_url": "https://www.bqg9.xyz/138_138895/174330364.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.bqg9.xyz/138_138895/174313999.html",
+            "pages": 1,
+            "chars": 2083,
+            "cjk": 1779,
+            "alnum": 0,
+            "text_ratio": 0.854,
+            "sha256": "c511505e17105af7b9ab8578ad0bd61fa113b5b05de75726e42dea302b900e8a",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "第一章 伏爻·刃葬（上）",
+            "chapter_url": "https://www.bqg9.xyz/138_138895/174313999.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.biquge5200.cc",
+            "to_host": "www.bqg9.xyz",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "aixiashu.la",
+      "original_site_keys": [
+        "aixiashu.com",
+        "aixiashu.info",
+        "aixiashu.la",
+        "aixiashu.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "📖 爱下书网",
+      "bookSourceUrl": "http://www.aixiashu.com/",
+      "candidate_id": "c_445d6a9842700c11",
+      "repo": "Liunian06/Legado_BookSource",
+      "file": "BookSource/BookSource_20240323_Full.json",
+      "source_url": "https://raw.githubusercontent.com/Liunian06/Legado_BookSource/master/BookSource/BookSource_20240323_Full.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T23:25:23Z",
+      "verified_at": "2026-12-17T02:37:05Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "引北方",
+        "book_url": "http://www.aixiashu.la/138/138982/",
+        "toc_url": "http://www.aixiashu.la/138/138982/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.aixiashu.la/138/138982/52667015.html",
+            "pages": 1,
+            "chars": 1658,
+            "cjk": 1475,
+            "alnum": 0,
+            "text_ratio": 0.89,
+            "sha256": "21fd8a9c3f5bd024787326f71c8a089e161cbeab1ccc0fcc36e461318ad3b8f0",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.aixiashu.la/138/138982/52667015.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.aixiashu.la/138/138982/52667027.html",
+            "pages": 1,
+            "chars": 2153,
+            "cjk": 1817,
+            "alnum": 0,
+            "text_ratio": 0.844,
+            "sha256": "681571e4e0d79b3d63e67afaa9c8a5c082a2268f406c514f854c41cc3ff822ff",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.aixiashu.la/138/138982/52667027.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.aixiashu.com",
+            "to_host": "www.aixiashu.la",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "auwxw.com",
+      "original_site_keys": [
+        "auwxw.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "哎呦文学网  AUWXW.COM（天天）",
+      "bookSourceUrl": "https://www.auwxw.com",
+      "candidate_id": "c_7d9531463838acf8",
+      "repo": "qq4284377/legado-sources",
+      "file": "sources/book_my.json",
+      "source_url": "https://raw.githubusercontent.com/qq4284377/legado-sources/main/sources/book_my.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:24:43Z",
+      "verified_at": "2026-12-17T02:47:33Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "修真四万年",
+        "author": "卧牛真人",
+        "book_url": "https://www.auwxw.com/aubook/36413.html",
+        "toc_url": "https://www.auwxw.com/auchapter/36413.html",
+        "chapter_count": 3343,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          2673
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.auwxw.com/auread/36413_8249703.html",
+            "pages": 1,
+            "chars": 3545,
+            "cjk": 3122,
+            "alnum": 14,
+            "text_ratio": 0.885,
+            "sha256": "5ab85e228bda40dd06ab05488b1e4ed189f2ba2625386fc0dae4567c60b98ecf",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 3343,
+            "chapter_name": "第一章 法宝坟墓",
+            "chapter_url": "https://www.auwxw.com/auread/36413_8249703.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.auwxw.com/auread/36413_12852297.html",
+            "pages": 1,
+            "chars": 3181,
+            "cjk": 2785,
+            "alnum": 0,
+            "text_ratio": 0.876,
+            "sha256": "8cd9fe197f619cf86de51f4286814ee70645e9e11f82713e012fdfe6ad9df7ae",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 2673,
+            "chapter_total": 3343,
+            "chapter_name": "第2673章 毁灭的方式",
+            "chapter_url": "https://www.auwxw.com/auread/36413_12852297.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "badaoge.la",
+      "original_site_keys": [
+        "badaoge.la"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔尖中文1",
+      "bookSourceUrl": "http://www.badaoge.la",
+      "candidate_id": "c_116f1f454b59f7cc",
+      "repo": "OrphyWang/personal-legado-ios",
+      "file": "App/Resources/bookSources.json",
+      "source_url": "https://raw.githubusercontent.com/OrphyWang/personal-legado-ios/main/App/Resources/bookSources.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T13:18:04Z",
+      "verified_at": "2026-12-17T00:20:08Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "作    者：引北方",
+        "book_url": "http://www.badaoge.la/book/126457/",
+        "toc_url": "http://www.badaoge.la/book/126457/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.badaoge.la/book/126457/48046908.html",
+            "pages": 1,
+            "chars": 1773,
+            "cjk": 1499,
+            "alnum": 72,
+            "text_ratio": 0.886,
+            "sha256": "f7815751e44c0c18aa3ca59b819982798db6ef5dfadd25daab874b879aac367f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.badaoge.la/book/126457/48046908.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.badaoge.la/book/126457/48046920.html",
+            "pages": 1,
+            "chars": 2268,
+            "cjk": 1841,
+            "alnum": 72,
+            "text_ratio": 0.843,
+            "sha256": "9dae1af4c2241008ddde9cae0bc59877a8a5cffaacb38876c706aa816862f4fd",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.badaoge.la/book/126457/48046920.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "bbqsk.info",
+      "original_site_keys": [
+        "bbqsk.info",
+        "bbqsk.net",
+        "ddsk.la"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "大帝书阁",
+      "bookSourceUrl": "http://www.bbqsk.net",
+      "candidate_id": "c_018fca64a153097c",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_3.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_3.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:25Z",
+      "verified_at": "2026-12-17T02:51:40Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "引北方",
+        "book_url": "http://www.bbqsk.info/book/246992.html",
+        "toc_url": "http://www.bbqsk.info/book/246992.html",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.bbqsk.info/chapter/246992_80434694.html",
+            "pages": 1,
+            "chars": 35555,
+            "cjk": 29004,
+            "alnum": 12,
+            "text_ratio": 0.816,
+            "sha256": "f5f0bf8c27d85f1b44bcf119b99ac37949b0dd84817b09ee9a7983ffc5c89a85",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.bbqsk.info/chapter/246992_80434694.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.bbqsk.info/chapter/246992_80434706.html",
+            "pages": 1,
+            "chars": 48290,
+            "cjk": 39291,
+            "alnum": 12,
+            "text_ratio": 0.814,
+            "sha256": "8dc4152cef409c162eb4ccfe6a49eb73393f9cfc10dd150b86c0cf5cb79a3acb",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.bbqsk.info/chapter/246992_80434706.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.bbqsk.net",
+            "to_host": "www.bbqsk.info",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "biqige.info",
+      "original_site_keys": [
+        "biqige.info"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁",
+      "bookSourceUrl": "http://wap.biqige.info/",
+      "candidate_id": "c_2f0a7af68d266363",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T02:53:45Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "从双灵根到全属性剑道天骄",
+        "author": "陪太子练剑",
+        "book_url": "http://wap.biqige.info/175/175010/",
+        "toc_url": "http://wap.biqige.info/175/175010/",
+        "chapter_count": 25,
+        "toc_extra_pages": 1,
+        "sampled_indices": [
+          0,
+          19
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.biqige.info/175/175010/66811768.html",
+            "pages": 2,
+            "chars": 2016,
+            "cjk": 1836,
+            "alnum": 0,
+            "text_ratio": 0.911,
+            "sha256": "87fe06c986c927ad464ff8b96bd94b10dd56269c063362651ca3427d59d28ab9",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 25,
+            "chapter_name": "第1197章 错过、裹挟",
+            "chapter_url": "http://wap.biqige.info/175/175010/66811768.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.biqige.info/175/175010/66810586.html",
+            "pages": 2,
+            "chars": 2445,
+            "cjk": 2207,
+            "alnum": 0,
+            "text_ratio": 0.903,
+            "sha256": "77b45d41faf2771d4644a77851157c42e45edd677c5cca2125c35e2122191fd0",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 19,
+            "chapter_total": 25,
+            "chapter_name": "第15章 剑气雷音",
+            "chapter_url": "http://wap.biqige.info/175/175010/66810586.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "biquge001.com",
+      "original_site_keys": [
+        "biquge001.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "🔰 笔趣阁",
+      "bookSourceUrl": "http://www.biquge001.com/",
+      "candidate_id": "c_0faa4a73cc8d4676",
+      "repo": "xdd666t/MyData",
+      "file": "novel/read3.0/nice_booksource.json",
+      "source_url": "https://raw.githubusercontent.com/xdd666t/MyData/master/novel/read3.0/nice_booksource.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:47:02Z",
+      "verified_at": "2026-12-17T03:03:57Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑帝",
+        "author": "青衫仗剑",
+        "book_url": "http://www.biquge001.com/Book/23/23954/",
+        "toc_url": "http://www.biquge001.com/Book/23/23954/",
+        "chapter_count": 6752,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          5400
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.biquge001.com/Book/23/23954/17183908.html",
+            "pages": 1,
+            "chars": 32288,
+            "cjk": 2711,
+            "alnum": 21935,
+            "text_ratio": 0.763,
+            "sha256": "d03b294d96a734a45e403566f58f314e461682e60cc6da25da08d872890fc3e0",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 6752,
+            "chapter_name": "第1章 一百二十次",
+            "chapter_url": "http://www.biquge001.com/Book/23/23954/17183908.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.biquge001.com/Book/23/23954/17189993.html",
+            "pages": 1,
+            "chars": 24072,
+            "cjk": 1857,
+            "alnum": 16519,
+            "text_ratio": 0.763,
+            "sha256": "91108e8f48ab3b67bf4b1693118de0353a30161d0966a1d0efa7c66ca7f3d5da",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 5400,
+            "chapter_total": 6752,
+            "chapter_name": "第5690章 癫狂的寂灭道莲",
+            "chapter_url": "http://www.biquge001.com/Book/23/23954/17189993.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "biquge345.com",
+      "original_site_keys": [
+        "biquge345.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁",
+      "bookSourceUrl": "https://www.biquge345.com",
+      "candidate_id": "c_95ffb0f95d0634cc",
+      "repo": "adminguesta/legado-sources",
+      "file": "legado1003.json",
+      "source_url": "https://raw.githubusercontent.com/adminguesta/legado-sources/main/legado1003.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:01:55Z",
+      "verified_at": "2026-12-17T02:54:43Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑圣，从满级十字斩开始",
+        "author": "忧郁的ID",
+        "book_url": "https://www.biquge345.com/book/161252/",
+        "toc_url": "https://www.biquge345.com/book/161252/",
+        "chapter_count": 80,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          63
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge345.com/chapter/161252/741322521.html",
+            "pages": 1,
+            "chars": 2469,
+            "cjk": 2160,
+            "alnum": 13,
+            "text_ratio": 0.88,
+            "sha256": "2197206ccd6b539c0ad263df456c3b7b502e3cb8038d6bd33775dd3977237d97",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 80,
+            "chapter_name": "第1章 锈迹斑驳的破旧长剑",
+            "chapter_url": "https://www.biquge345.com/chapter/161252/741322521.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge345.com/chapter/161252/726304521.html",
+            "pages": 1,
+            "chars": 2596,
+            "cjk": 2099,
+            "alnum": 148,
+            "text_ratio": 0.866,
+            "sha256": "82103627e4929c6d7db8c8c963c14e54fa94c664c6c42d795caf9da2c80a098e",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 63,
+            "chapter_total": 80,
+            "chapter_name": "第63章 静，夜，思",
+            "chapter_url": "https://www.biquge345.com/chapter/161252/726304521.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "biquge365.net",
+      "original_site_keys": [
+        "biquge365.net"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁🎃#58",
+      "bookSourceUrl": "https://www.biquge365.net#🎃",
+      "candidate_id": "c_225a5a653a0e1c27",
+      "repo": "daichangya/legado",
+      "file": "sources/e29e19ee.json",
+      "source_url": "https://raw.githubusercontent.com/daichangya/legado/release/sources/e29e19ee.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:24:52Z",
+      "verified_at": "2026-12-17T02:46:18Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑圣，从满级十字斩开始",
+        "author": "忧郁的ID",
+        "book_url": "https://www.biquge365.net/book/270262/",
+        "toc_url": "https://www.biquge365.net/newbook/270262/",
+        "chapter_count": 80,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          63
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge365.net/chapter/270262/850332521.html",
+            "pages": 1,
+            "chars": 2444,
+            "cjk": 2151,
+            "alnum": 1,
+            "text_ratio": 0.881,
+            "sha256": "0aa1a95ba8f5472467b7d12c6b87f2e09e28dd616e091759b29b5952ae10e21f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 80,
+            "chapter_name": "第1章 锈迹斑驳的破旧长剑",
+            "chapter_url": "https://www.biquge365.net/chapter/270262/850332521.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge365.net/chapter/270262/835314521.html",
+            "pages": 1,
+            "chars": 2571,
+            "cjk": 2090,
+            "alnum": 136,
+            "text_ratio": 0.866,
+            "sha256": "baaad8290f4b6d52aac578a064ca46f40ee92f41a9f84775640a0244594d0fb4",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 63,
+            "chapter_total": 80,
+            "chapter_name": "第63章 静，夜，思",
+            "chapter_url": "https://www.biquge365.net/chapter/270262/835314521.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "biquge7.xyz",
+      "original_site_keys": [
+        "biquge7.xyz"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁",
+      "bookSourceUrl": "https://www.biquge7.xyz#",
+      "candidate_id": "c_0223374d0685813a",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_2.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_2.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:00Z",
+      "verified_at": "2026-12-17T03:01:59Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "神话版三国",
+        "author": "坟土荒草",
+        "book_url": "https://www.biquge7.xyz/49943",
+        "toc_url": "https://www.biquge7.xyz/49943",
+        "chapter_count": 7653,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          6121
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge7.xyz/49943/1",
+            "pages": 1,
+            "chars": 2451,
+            "cjk": 2167,
+            "alnum": 0,
+            "text_ratio": 0.884,
+            "sha256": "786c61833944203c5a783c14166652100ec8af0cb7416ac7d3762e4edcd2c471",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 7653,
+            "chapter_name": "番外1项羽",
+            "chapter_url": "https://www.biquge7.xyz/49943/1"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.biquge7.xyz/49943/6122",
+            "pages": 1,
+            "chars": 4009,
+            "cjk": 3564,
+            "alnum": 0,
+            "text_ratio": 0.889,
+            "sha256": "5b0fd2533fc9ecc3d59023c8f9a2d2982fa2df500826719e45fc0c450915a59e",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 6121,
+            "chapter_total": 7653,
+            "chapter_name": "番外·刘协的天下",
+            "chapter_url": "https://www.biquge7.xyz/49943/6122"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "bqquge.org",
+      "original_site_keys": [
+        "bqquge.com",
+        "bqquge.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "笔趣阁",
+      "bookSourceUrl": "https://www.bqquge.com",
+      "candidate_id": "c_3981eed15750c654",
+      "repo": "gxjxzhoo/legado-sources",
+      "file": "sources.json",
+      "source_url": "https://raw.githubusercontent.com/gxjxzhoo/legado-sources/main/sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:25:49Z",
+      "verified_at": "2026-12-17T02:24:49Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "借剑",
+        "author": "幼儿园一把手",
+        "book_url": "https://www.bqquge.org/6",
+        "toc_url": "https://www.bqquge.org/6",
+        "chapter_count": 510,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          407
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.bqquge.org/6/20469",
+            "pages": 3,
+            "chars": 1865,
+            "cjk": 1612,
+            "alnum": 1,
+            "text_ratio": 0.865,
+            "sha256": "9351e492eef21cd7f45e2687312afa391fe2d5eafad6846e85bf2aa7b4341487",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 510,
+            "chapter_name": "第1章 雨夜，刀，伞【新书求月票】",
+            "chapter_url": "https://www.bqquge.org/6/20469"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.bqquge.org/6/2519157",
+            "pages": 3,
+            "chars": 1826,
+            "cjk": 1584,
+            "alnum": 0,
+            "text_ratio": 0.867,
+            "sha256": "574d5b3fe5ac2c8bc726d9287421dc9b05df48aae3eac74bab4c8177bca9ea90",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 407,
+            "chapter_total": 510,
+            "chapter_name": "第367章 甩不掉的蔺子萱",
+            "chapter_url": "https://www.bqquge.org/6/2519157"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.bqquge.com",
+            "to_host": "www.bqquge.org",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "cn.zhys.tw",
+      "original_site_keys": [
+        "cn.zhys.tw"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "免费小说",
+      "bookSourceUrl": "https://cn.zhys.tw",
+      "candidate_id": "c_372085de8b22e551",
+      "repo": "adminguesta/legado-sources",
+      "file": "legado1003.json",
+      "source_url": "https://raw.githubusercontent.com/adminguesta/legado-sources/main/legado1003.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:01:55Z",
+      "verified_at": "2026-12-16T23:53:33Z",
+      "stability_score": 60.25,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "造化之珠",
+        "author": "剑??",
+        "book_url": "https://cn.zhys.tw/book/1958652.html",
+        "toc_url": "https://cn.zhys.tw/book/1958652.html",
+        "chapter_count": 3,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          1
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://cn.zhys.tw/read/1958652/79576723.html",
+            "pages": 1,
+            "chars": 2362,
+            "cjk": 2073,
+            "alnum": 0,
+            "text_ratio": 0.878,
+            "sha256": "3cee8ad0e5223a70fdfb4e4dddf2c5da2298004a9284cd6209c0c8103b7c6b43",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 3,
+            "chapter_name": "第1章 万物朝拜",
+            "chapter_url": "https://cn.zhys.tw/read/1958652/79576723.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://cn.zhys.tw/read/1958652/79576724.html",
+            "pages": 1,
+            "chars": 2820,
+            "cjk": 2416,
+            "alnum": 0,
+            "text_ratio": 0.857,
+            "sha256": "f4a2d32b584543569344ec0207ecf086f28bccd2516824ef6f1fd62771426a92",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 1,
+            "chapter_total": 3,
+            "chapter_name": "第2章 大道之资",
+            "chapter_url": "https://cn.zhys.tw/read/1958652/79576724.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "cuoceng.org",
+      "original_site_keys": [
+        "cuoceng.org"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "错层小说网",
+      "bookSourceUrl": "https://m.cuoceng.org/",
+      "candidate_id": "c_031913b8b9dce5bd",
+      "repo": "cjj200011222/legado-booksource",
+      "file": "all.json",
+      "source_url": "https://raw.githubusercontent.com/cjj200011222/legado-booksource/master/all.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:09:57Z",
+      "verified_at": "2026-12-17T02:34:14Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑来",
+        "author": "作者：烽火戏诸侯",
+        "book_url": "https://www.cuoceng.org/book/5d7f7190-244a-4513-b846-834cf0b9873b.html",
+        "toc_url": "https://www.cuoceng.org/book/chapter/5d7f7190-244a-4513-b846-834cf0b9873b.html",
+        "chapter_count": 1279,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          1022
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.cuoceng.org/book/5d7f7190-244a-4513-b846-834cf0b9873b/ebb9cc25-6585-4ace-afbb-9b5a5f2abae7.html",
+            "pages": 1,
+            "chars": 2985,
+            "cjk": 2608,
+            "alnum": 22,
+            "text_ratio": 0.881,
+            "sha256": "950f8df63d8019bdbc65d39c01c065576840be450d77cd3ce75bef2c1c3d3d13",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 1279,
+            "chapter_name": "第一章 惊蛰",
+            "chapter_url": "https://www.cuoceng.org/book/5d7f7190-244a-4513-b846-834cf0b9873b/ebb9cc25-6585-4ace-afbb-9b5a5f2abae7.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.cuoceng.org/book/5d7f7190-244a-4513-b846-834cf0b9873b/9db21b23-b511-4d41-81f3-672871fa9f3a.html",
+            "pages": 1,
+            "chars": 24711,
+            "cjk": 21674,
+            "alnum": 0,
+            "text_ratio": 0.877,
+            "sha256": "fe53d11b5ae694a68362cebf29d281df2b36e93e58e475d9025555d600402eb2",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 1022,
+            "chapter_total": 1279,
+            "chapter_name": "第一千一十七章 又与谁问梅花消息",
+            "chapter_url": "https://www.cuoceng.org/book/5d7f7190-244a-4513-b846-834cf0b9873b/9db21b23-b511-4d41-81f3-672871fa9f3a.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "m.cuoceng.org",
+            "to_host": "www.cuoceng.org",
+            "status": 302
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "deqixs.org",
+      "original_site_keys": [
+        "deqixs.org"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "得奇小说5",
+      "bookSourceUrl": "https://www.deqixs.org/",
+      "candidate_id": "c_20940806b089817a",
+      "repo": "luanmuc/legado-book-sources",
+      "file": "books.json",
+      "source_url": "https://raw.githubusercontent.com/luanmuc/legado-book-sources/main/books.json",
+      "license": "MIT (repository README)",
+      "retrieved_at": "2026-12-16T09:30:13Z",
+      "verified_at": "2026-12-16T12:14:41Z",
+      "stability_score": 68.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "开局混沌剑体，打造不朽仙族",
+        "author": "幽十七",
+        "book_url": "https://www.deqixs.org/5159/",
+        "toc_url": "https://www.deqixs.org/5159/",
+        "chapter_count": 2180,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          1743
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.deqixs.org/5159/3361293.html",
+            "pages": 3,
+            "chars": 1961,
+            "cjk": 1691,
+            "alnum": 0,
+            "text_ratio": 0.862,
+            "sha256": "c7a7704a14482be568b7f2bd10e675887e6e350171b55ace926385f7f93b7a12",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 2180,
+            "chapter_name": "第1章 没落家族，觉醒系统",
+            "chapter_url": "https://www.deqixs.org/5159/3361293.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.deqixs.org/5159/3363163.html",
+            "pages": 3,
+            "chars": 1063,
+            "cjk": 906,
+            "alnum": 0,
+            "text_ratio": 0.852,
+            "sha256": "4a5e3f309834ee4c5e95c5ccf94140130e525c2f47c844a0a8c5b60aad5cf559",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 1743,
+            "chapter_total": 2180,
+            "chapter_name": "第1744章 战赤雄！",
+            "chapter_url": "https://www.deqixs.org/5159/3363163.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "dingdian888.com",
+      "original_site_keys": [
+        "dingdian888.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "顶点小说",
+      "bookSourceUrl": "https://www.dingdian888.com/",
+      "candidate_id": "c_5f86caa03f12313c",
+      "repo": "leey1994/shuangyuebook",
+      "file": "assets/sources/curated_sources.json",
+      "source_url": "https://raw.githubusercontent.com/leey1994/shuangyuebook/main/assets/sources/curated_sources.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:17:08Z",
+      "verified_at": "2026-12-17T02:42:57Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "沧元图之神尊传",
+        "author": "小圣天王",
+        "book_url": "https://www.dingdian888.com/xiaoshuo/113026/",
+        "toc_url": "https://www.dingdian888.com/xiaoshuo/113026/",
+        "chapter_count": 300,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          239
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.dingdian888.com/zhangjie/113026/734571014.html",
+            "pages": 1,
+            "chars": 1135,
+            "cjk": 934,
+            "alnum": 21,
+            "text_ratio": 0.841,
+            "sha256": "cb91682cc327e75fda99574142efc68a46cdb20404ec856c5733871a3840c801",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 300,
+            "chapter_name": "第1章 本书设定",
+            "chapter_url": "https://www.dingdian888.com/zhangjie/113026/734571014.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.dingdian888.com/zhangjie/113026/634071017.html",
+            "pages": 1,
+            "chars": 2060,
+            "cjk": 1777,
+            "alnum": 17,
+            "text_ratio": 0.871,
+            "sha256": "be63d73e7a836b2c5d9e91a9e32634fe0d81648385332ed15ed255645672e888",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 239,
+            "chapter_total": 300,
+            "chapter_name": "第240章 纯血之威！",
+            "chapter_url": "https://www.dingdian888.com/zhangjie/113026/634071017.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "dongtanxs.com",
+      "original_site_keys": [
+        "dongtanxs.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "东滩小说",
+      "bookSourceUrl": "http://www.dongtanxs.com##",
+      "candidate_id": "c_6db35913f98fdd27",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T02:29:50Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "引北方",
+        "book_url": "http://www.dongtanxs.com/dong54545/",
+        "toc_url": "http://www.dongtanxs.com/dong54545/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.dongtanxs.com/dongtan54545/44435213.html",
+            "pages": 1,
+            "chars": 1764,
+            "cjk": 1495,
+            "alnum": 71,
+            "text_ratio": 0.888,
+            "sha256": "491b261dccabf4e6b0f86e3cae56538e7a35ba970eef27851c0296030ca2e20d",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.dongtanxs.com/dongtan54545/44435213.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.dongtanxs.com/dongtan54545/44435225.html",
+            "pages": 1,
+            "chars": 2259,
+            "cjk": 1837,
+            "alnum": 71,
+            "text_ratio": 0.845,
+            "sha256": "b6072aab126c8011bd17b4c3018afe13503307c9f1290ed5b49a0d186414cd2c",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.dongtanxs.com/dongtan54545/44435225.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "elkoparts.info",
+      "original_site_keys": [
+        "elkoparts.info"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "饿狼小说2",
+      "bookSourceUrl": "http://m.elkoparts.info",
+      "candidate_id": "c_4e4b8e362077fb0c",
+      "repo": "OrphyWang/personal-legado-ios",
+      "file": "App/Resources/bookSources.json",
+      "source_url": "https://raw.githubusercontent.com/OrphyWang/personal-legado-ios/main/App/Resources/bookSources.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T13:18:04Z",
+      "verified_at": "2026-12-17T02:24:55Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "作者：引北方",
+        "book_url": "http://m.elkoparts.info/kanshu/81/81122/",
+        "toc_url": "http://m.elkoparts.info/kanshu/81/81122/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.elkoparts.info/kanshu/81/81122/35475687.html",
+            "pages": 3,
+            "chars": 2716,
+            "cjk": 2366,
+            "alnum": 6,
+            "text_ratio": 0.873,
+            "sha256": "83a3014a01cfbb2f5168bb64412b75323d6c7e0047b6baa1f5462d922217b9ac",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "好客气的小哥",
+            "chapter_url": "http://m.elkoparts.info/kanshu/81/81122/35475687.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.elkoparts.info/kanshu/81/81122/35475673.html",
+            "pages": 2,
+            "chars": 1504,
+            "cjk": 1277,
+            "alnum": 4,
+            "text_ratio": 0.852,
+            "sha256": "5422099fc09fb344a36bc7110fe5fa0494b625f24219f6ae0968fb484b013cfc",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "我要在外面啃萝卜",
+            "chapter_url": "http://m.elkoparts.info/kanshu/81/81122/35475673.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "feifanks.com",
+      "original_site_keys": [
+        "feifanks.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "非凡看书",
+      "bookSourceUrl": "https://www.feifanks.com#🎃",
+      "candidate_id": "c_c3ea5d037d7360d4",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/full-extended.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/full-extended.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:39Z",
+      "verified_at": "2026-12-17T02:38:37Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "[穿越重生]我被狼崽子盯上了【完结】",
+        "author": "碗啊",
+        "book_url": "https://www.feifanks.com/section/133949/",
+        "toc_url": "https://www.feifanks.com/section/133949/",
+        "chapter_count": 175,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          139
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.feifanks.com/book/133949/1.html",
+            "pages": 1,
+            "chars": 1779,
+            "cjk": 1519,
+            "alnum": 11,
+            "text_ratio": 0.86,
+            "sha256": "833a22094a018c3ecd9afd08877015d8480e50401353fc6d846f4c5cd5430630",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 175,
+            "chapter_name": "分卷阅读1",
+            "chapter_url": "https://www.feifanks.com/book/133949/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.feifanks.com/book/133949/140.html",
+            "pages": 1,
+            "chars": 1880,
+            "cjk": 1727,
+            "alnum": 2,
+            "text_ratio": 0.92,
+            "sha256": "9dfccc8c6dc07020033a9394240e4f87e99874b0f343a2d24014c5a69fc7b90b",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 139,
+            "chapter_total": 175,
+            "chapter_name": "分卷阅读140",
+            "chapter_url": "https://www.feifanks.com/book/133949/140.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "i7wx.net",
+      "original_site_keys": [
+        "i7wx.net"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "爱奇文学",
+      "bookSourceUrl": "http://m.i7wx.net",
+      "candidate_id": "c_b726725d2dd8c403",
+      "repo": "daichangya/legado",
+      "file": "sources/e29e19ee.json",
+      "source_url": "https://raw.githubusercontent.com/daichangya/legado/release/sources/e29e19ee.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:24:52Z",
+      "verified_at": "2026-12-17T02:46:02Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "可夺明月",
+        "author": "应岁禾",
+        "book_url": "http://m.i7wx.net/book/1068051.html",
+        "toc_url": "http://m.i7wx.net/read/1068051.html",
+        "chapter_count": 45,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          35
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.i7wx.net/read/1068051/52278292.html",
+            "pages": 3,
+            "chars": 2555,
+            "cjk": 2230,
+            "alnum": 0,
+            "text_ratio": 0.873,
+            "sha256": "52e8bd754d2451476419c1839360b4b66b0924b39737fe8be1ba045aacec8db2",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 45,
+            "chapter_name": "1. 太子",
+            "chapter_url": "http://m.i7wx.net/read/1068051/52278292.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.i7wx.net/read/1068051/52278352.html",
+            "pages": 3,
+            "chars": 2616,
+            "cjk": 2276,
+            "alnum": 0,
+            "text_ratio": 0.87,
+            "sha256": "7dd61e5eed66ac97316e1cc8c08d89c1a23c8873d3e4043612c968c83b719735",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 35,
+            "chapter_total": 45,
+            "chapter_name": "36. 庙礼",
+            "chapter_url": "http://m.i7wx.net/read/1068051/52278352.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "ipaoshuba.net",
+      "original_site_keys": [
+        "paoshuba.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "泡书吧",
+      "bookSourceUrl": "https://m.paoshuba.com",
+      "candidate_id": "c_45bdb5879d894ab4",
+      "repo": "Liunian06/Legado_BookSource",
+      "file": "BookSource/BookSource_20240323_Full.json",
+      "source_url": "https://raw.githubusercontent.com/Liunian06/Legado_BookSource/master/BookSource/BookSource_20240323_Full.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T23:25:23Z",
+      "verified_at": "2026-12-17T02:25:56Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "清辞人生路",
+        "author": "总总点点点",
+        "book_url": "https://m.ipaoshuba.net/Book/450144/",
+        "toc_url": "https://m.ipaoshuba.net/Partlist/450144/",
+        "chapter_count": 150,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          119
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://m.ipaoshuba.net/Partlist/450144/224005418.shtml",
+            "pages": 1,
+            "chars": 2466,
+            "cjk": 2140,
+            "alnum": 0,
+            "text_ratio": 0.868,
+            "sha256": "65702ee2ee29ca8913fd4b3f3d34738bb87c93d2beced16b21f1d290f1e8fcd8",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 150,
+            "chapter_name": "青锋饮雪",
+            "chapter_url": "https://m.ipaoshuba.net/Partlist/450144/224005418.shtml"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://m.ipaoshuba.net/Partlist/450144/224005704.shtml",
+            "pages": 1,
+            "chars": 3060,
+            "cjk": 2653,
+            "alnum": 0,
+            "text_ratio": 0.867,
+            "sha256": "a60afa62fad32671c85cf0b655ed6b10ea6f6e57e4d76d0eb5223ed8a22bd694",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 119,
+            "chapter_total": 150,
+            "chapter_name": "第32章 玄天宫的逼迫",
+            "chapter_url": "https://m.ipaoshuba.net/Partlist/450144/224005704.shtml"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "m.paoshuba.com",
+            "to_host": "m.ipaoshuba.net",
+            "status": 301
+          },
+          {
+            "from_host": "m.paoshuba.com",
+            "to_host": "m.ipaoshuba.net",
+            "status": 301
+          },
+          {
+            "from_host": "m.paoshuba.com",
+            "to_host": "m.ipaoshuba.net",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "jingdianbook.com",
+      "original_site_keys": [
+        "jingdianbook.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "经典书库 jingdianbook.com",
+      "bookSourceUrl": "https://www.jingdianbook.com",
+      "candidate_id": "c_1056eb43480d1ca7",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_5.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_5.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:03Z",
+      "verified_at": "2026-12-17T02:45:35Z",
+      "stability_score": 70.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "飞狐外传小说",
+        "author": "金庸",
+        "book_url": "https://www.jingdianbook.com/book_9358/",
+        "toc_url": "https://www.jingdianbook.com/book_9358/",
+        "chapter_count": 20,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          15
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.jingdianbook.com/book_9358/1.html",
+            "pages": 1,
+            "chars": 39972,
+            "cjk": 19935,
+            "alnum": 1280,
+            "text_ratio": 0.531,
+            "sha256": "9cd9be644f11fd03af4b9d6ffdf29c78e31c0e3d9f6e6035d0cabe308eab62f9",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 20,
+            "chapter_name": "01．大雨商家堡",
+            "chapter_url": "https://www.jingdianbook.com/book_9358/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.jingdianbook.com/book_9358/16.html",
+            "pages": 1,
+            "chars": 31301,
+            "cjk": 16050,
+            "alnum": 641,
+            "text_ratio": 0.533,
+            "sha256": "bebb79c6a5e0ac4509ea6e380ddc4c153199a5bc6680660bcb641eaf7bcdc5bb",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 15,
+            "chapter_total": 20,
+            "chapter_name": "16．龙潭虎穴",
+            "chapter_url": "https://www.jingdianbook.com/book_9358/16.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.jingdianbook.com",
+            "to_host": "www.jingdianbook.com",
+            "status": 302
+          },
+          {
+            "from_host": "www.jingdianbook.com",
+            "to_host": "www.jingdianbook.com",
+            "status": 302
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "jnszww.org",
+      "original_site_keys": [
+        "jnsxs.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "吉内斯小",
+      "bookSourceUrl": "https://www.jnsxs.com",
+      "candidate_id": "c_2fd631200efb9928",
+      "repo": "luanmuc/legado-book-sources",
+      "file": "books.json",
+      "source_url": "https://raw.githubusercontent.com/luanmuc/legado-book-sources/main/books.json",
+      "license": "MIT (repository README)",
+      "retrieved_at": "2026-12-16T09:30:13Z",
+      "verified_at": "2026-12-16T12:15:39Z",
+      "stability_score": 71.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "【完结热文】《穿成替死傀儡，我直接剑阵双修》池眠",
+        "author": "谢无孽池眠",
+        "book_url": "https://www.jnszww.org/info/88776.html",
+        "toc_url": "https://www.jnszww.org/infos/88776/",
+        "chapter_count": 100,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          79
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.jnszww.org/read/88776/14255229.html",
+            "pages": 1,
+            "chars": 80897,
+            "cjk": 16281,
+            "alnum": 19786,
+            "text_ratio": 0.446,
+            "sha256": "a8366c34e6d3f074d029af96b3cd5e38b787549fa4f3ff86e95383cbc330cebe",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 100,
+            "chapter_name": "第1章",
+            "chapter_url": "https://www.jnszww.org/read/88776/14255229.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.jnszww.org/read/88776/14255458.html",
+            "pages": 1,
+            "chars": 84923,
+            "cjk": 17063,
+            "alnum": 20760,
+            "text_ratio": 0.445,
+            "sha256": "ff922ca3582bf709200eba77984959ce9e5567329e4f85aa448753a21c464b9a",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 79,
+            "chapter_total": 100,
+            "chapter_name": "第80章",
+            "chapter_url": "https://www.jnszww.org/read/88776/14255458.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.jnsxs.com",
+            "to_host": "www.jnszww.org",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "jpxs123.top",
+      "original_site_keys": [
+        "jpxs123.top"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "精品小说",
+      "bookSourceUrl": "https://jpxs123.top",
+      "candidate_id": "c_18ac3c08e4a2389d",
+      "repo": "adminguesta/legado-sources",
+      "file": "legado1003.json",
+      "source_url": "https://raw.githubusercontent.com/adminguesta/legado-sources/main/legado1003.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:01:55Z",
+      "verified_at": "2026-12-17T02:25:29Z",
+      "stability_score": 70.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "人在箱庭，我真没想当上帝",
+        "author": "安静地发咸",
+        "book_url": "https://jpxs123.top/cyjk/12350.html",
+        "toc_url": "https://jpxs123.top/cyjk/12350.html",
+        "chapter_count": 621,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          496
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://jpxs123.top/cyjk/12350/1.html",
+            "pages": 1,
+            "chars": 4271,
+            "cjk": 3870,
+            "alnum": 1,
+            "text_ratio": 0.906,
+            "sha256": "399f1e8b548efd27eb9377ed0687d4ad72dfd1951bcf85a113d38156e3f92a02",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 621,
+            "chapter_name": "第1节",
+            "chapter_url": "https://jpxs123.top/cyjk/12350/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://jpxs123.top/cyjk/12350/497.html",
+            "pages": 1,
+            "chars": 3324,
+            "cjk": 2930,
+            "alnum": 3,
+            "text_ratio": 0.882,
+            "sha256": "ed8b7b35cd28962f1440f2ceda2c00a19ca69d215a09712fc2cc34dab1ee1b11",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 496,
+            "chapter_total": 621,
+            "chapter_name": "第497节",
+            "chapter_url": "https://jpxs123.top/cyjk/12350/497.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "kanxiaoshuo.org",
+      "original_site_keys": [
+        "kanxiaoshuo.org"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "看小说网",
+      "bookSourceUrl": "https://kanxiaoshuo.org/",
+      "candidate_id": "c_15aae040035a7686",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T02:30:54Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "楚剑秋柳天瑶小说名字叫什么",
+        "author": "作者：混沌天帝诀",
+        "book_url": "https://www.kanxiaoshuo.org/novel/cjqltyxsmzjsm/",
+        "toc_url": "https://www.kanxiaoshuo.org/novel/cjqltyxsmzjsm/chapters",
+        "chapter_count": 100,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          79
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.kanxiaoshuo.org/novel/cjqltyxsmzjsm/chapter/1",
+            "pages": 1,
+            "chars": 3382,
+            "cjk": 2955,
+            "alnum": 28,
+            "text_ratio": 0.882,
+            "sha256": "da0572109f9ec8c14ddee1f9a6c6a9211cde01be12887127dabfb7c671a60aac",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 100,
+            "chapter_name": "第1章 背叛",
+            "chapter_url": "https://www.kanxiaoshuo.org/novel/cjqltyxsmzjsm/chapter/1"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.kanxiaoshuo.org/novel/cjqltyxsmzjsm/chapter/80",
+            "pages": 1,
+            "chars": 2272,
+            "cjk": 2045,
+            "alnum": 30,
+            "text_ratio": 0.913,
+            "sha256": "841c512465b94b74bc87d8492890c1fff5c6e7e5983193821b88ef496c8c33b5",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 79,
+            "chapter_total": 100,
+            "chapter_name": "第80章 步飞跃",
+            "chapter_url": "https://www.kanxiaoshuo.org/novel/cjqltyxsmzjsm/chapter/80"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "kenshuzw.la",
+      "original_site_keys": [
+        "kenshuzw.com",
+        "kenshuzw.la"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "啃书网(kenshuwx)",
+      "bookSourceUrl": "http://www.kenshuzw.la",
+      "candidate_id": "c_756dea84ddb912e8",
+      "repo": "3195701996-bit/webnovel-rules",
+      "file": "sources/啃书网_kenshuwx__www.kenshuzw.la.json",
+      "source_url": "https://raw.githubusercontent.com/3195701996-bit/webnovel-rules/main/sources/%E5%95%83%E4%B9%A6%E7%BD%91_kenshuwx__www.kenshuzw.la.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:36:25Z",
+      "verified_at": "2026-12-17T01:18:04Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "set default bookSourceType=0",
+        "enabled=true"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "引北方",
+        "book_url": "http://www.kenshuzw.la/xiaoshuo/245685/",
+        "toc_url": "http://www.kenshuzw.la/xiaoshuo/245685/0/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.kenshuzw.la/xiaoshuo/245685/106182869/",
+            "pages": 1,
+            "chars": 1658,
+            "cjk": 1475,
+            "alnum": 0,
+            "text_ratio": 0.89,
+            "sha256": "21fd8a9c3f5bd024787326f71c8a089e161cbeab1ccc0fcc36e461318ad3b8f0",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.kenshuzw.la/xiaoshuo/245685/106182869/"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.kenshuzw.la/xiaoshuo/245685/106182881/",
+            "pages": 1,
+            "chars": 2153,
+            "cjk": 1817,
+            "alnum": 0,
+            "text_ratio": 0.844,
+            "sha256": "681571e4e0d79b3d63e67afaa9c8a5c082a2268f406c514f854c41cc3ff822ff",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.kenshuzw.la/xiaoshuo/245685/106182881/"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "kxdu.net",
+      "original_site_keys": [
+        "kxdu.net",
+        "kxwx.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "开心文学网",
+      "bookSourceUrl": "https://www.kxwx.org",
+      "candidate_id": "c_188b6f8ea282c90b",
+      "repo": "joyfange/bookon",
+      "file": "data/sources/screened-sources.json",
+      "source_url": "https://raw.githubusercontent.com/joyfange/bookon/main/data/sources/screened-sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:13:05Z",
+      "verified_at": "2026-12-17T02:55:18Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "仙剑奇侠传情深似海",
+        "author": "敬爱茜茜",
+        "book_url": "https://www.kxdu.net/book/172/",
+        "toc_url": "https://www.kxdu.net/book/172/",
+        "chapter_count": 75,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          59
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.kxdu.net/reader/172/46498.html",
+            "pages": 1,
+            "chars": 1884,
+            "cjk": 1535,
+            "alnum": 0,
+            "text_ratio": 0.815,
+            "sha256": "84b04286f988342ed997130ac98da660c922426717c13a430da9d8630c2807a7",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 75,
+            "chapter_name": "第八章 最后的办法",
+            "chapter_url": "https://www.kxdu.net/reader/172/46498.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.kxdu.net/reader/172/46460.html",
+            "pages": 1,
+            "chars": 2071,
+            "cjk": 1746,
+            "alnum": 0,
+            "text_ratio": 0.843,
+            "sha256": "68a274e05350541f6633b694606f1cd5529d7c5952ff19d937087398e4039706",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 59,
+            "chapter_total": 75,
+            "chapter_name": "第五章 圣灵再变",
+            "chapter_url": "https://www.kxdu.net/reader/172/46460.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.kxwx.org",
+            "to_host": "www.kxdu.net",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "leshugu.info",
+      "original_site_keys": [
+        "32us.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "🍺 顶点小说㉑",
+      "bookSourceUrl": "https://www.32us.com",
+      "candidate_id": "c_38813d58256c79ff",
+      "repo": "Liunian06/Legado_BookSource",
+      "file": "BookSource/BookSource_20240323_Full.json",
+      "source_url": "https://raw.githubusercontent.com/Liunian06/Legado_BookSource/master/BookSource/BookSource_20240323_Full.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T23:25:23Z",
+      "verified_at": "2026-12-16T23:45:26Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "引北方",
+        "book_url": "http://www.leshugu.info/book/283769",
+        "toc_url": "http://www.leshugu.info/html/283/283769/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.leshugu.info/html/283/283769/81627065.html",
+            "pages": 1,
+            "chars": 1702,
+            "cjk": 1485,
+            "alnum": 28,
+            "text_ratio": 0.889,
+            "sha256": "832286f8d6dd205f973fa6c802e421202ee6b261f8ff2bc122c16d2b2bfaf833",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.leshugu.info/html/283/283769/81627065.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.leshugu.info/html/283/283769/81627077.html",
+            "pages": 1,
+            "chars": 2202,
+            "cjk": 1832,
+            "alnum": 28,
+            "text_ratio": 0.845,
+            "sha256": "5f72ce44dafbeb6c081852c3aff4d6c8821d78ad251aa58d4fa8a5de2c80f20a",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.leshugu.info/html/283/283769/81627077.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.32us.com",
+            "to_host": "www.leshugu.info",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "lwshuku.org",
+      "original_site_keys": [
+        "lwshuku.info",
+        "lwshuku.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "乐文小说",
+      "bookSourceUrl": "http://www.lwshuku.info/",
+      "candidate_id": "c_14092dcda7fce7ac",
+      "repo": "adminguesta/legado-sources",
+      "file": "legado1003.json",
+      "source_url": "https://raw.githubusercontent.com/adminguesta/legado-sources/main/legado1003.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:01:55Z",
+      "verified_at": "2026-12-17T00:34:22Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "作者：引北方",
+        "book_url": "http://www.lwshuku.org/148/148063/",
+        "toc_url": "http://www.lwshuku.org/148/148063/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.lwshuku.org/148/148063/48425002.html",
+            "pages": 3,
+            "chars": 1725,
+            "cjk": 1495,
+            "alnum": 32,
+            "text_ratio": 0.885,
+            "sha256": "87ef4e1a6d3fc9d1df9662081754c1207858e3885e10e73df11816f269f5d697",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.lwshuku.org/148/148063/48425002.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.lwshuku.org/148/148063/48425014.html",
+            "pages": 3,
+            "chars": 2235,
+            "cjk": 1852,
+            "alnum": 32,
+            "text_ratio": 0.843,
+            "sha256": "f698de783bae0a7dc453f3ed19c96d7fda09cba390f4f01caabba61f7fab86af",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.lwshuku.org/148/148063/48425014.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.lwshuku.info",
+            "to_host": "www.lwshuku.org",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "mengyuanshuchengcn.com",
+      "original_site_keys": [
+        "mengyuanshuchengcn.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "🎃梦远书城🎃",
+      "bookSourceUrl": "https://www.mengyuanshuchengcn.com#🎃",
+      "candidate_id": "c_1394103f494489b7",
+      "repo": "adminguesta/legado-sources",
+      "file": "legado1003.json",
+      "source_url": "https://raw.githubusercontent.com/adminguesta/legado-sources/main/legado1003.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:01:55Z",
+      "verified_at": "2026-12-17T02:49:30Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑动江湖",
+        "author": "唐千默",
+        "book_url": "https://www.mengyuanshuchengcn.com/my/JianDongJiangHu.html",
+        "toc_url": "https://www.mengyuanshuchengcn.com/index/JianDongJiangHu.html",
+        "chapter_count": 308,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          245
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.mengyuanshuchengcn.com/JianDongJiangHu/rd_1.html",
+            "pages": 1,
+            "chars": 5956,
+            "cjk": 1733,
+            "alnum": 2317,
+            "text_ratio": 0.68,
+            "sha256": "362c36d9c761aaa3fba042cb726fbfcf2227acd389b81d13cc2316f43b71d144",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 308,
+            "chapter_name": "第2章 怀璧其罪致祸端",
+            "chapter_url": "https://www.mengyuanshuchengcn.com/JianDongJiangHu/rd_1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.mengyuanshuchengcn.com/JianDongJiangHu/rd_246.html",
+            "pages": 1,
+            "chars": 5988,
+            "cjk": 1741,
+            "alnum": 2331,
+            "text_ratio": 0.68,
+            "sha256": "a166021aae9782de5a193ddd244c6c5af6c7c406b7e1639949661a50a5cecc75",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 245,
+            "chapter_total": 308,
+            "chapter_name": "第247章 有过之而无不及",
+            "chapter_url": "https://www.mengyuanshuchengcn.com/JianDongJiangHu/rd_246.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "metanetnovel.com",
+      "original_site_keys": [
+        "metanetnovel.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "元网小说（发现）",
+      "bookSourceUrl": "https://metanetnovel.com/",
+      "candidate_id": "c_113864b759b3c642",
+      "repo": "Liunian06/Legado_BookSource",
+      "file": "BookSource/BookSource_20240323_Full.json",
+      "source_url": "https://raw.githubusercontent.com/Liunian06/Legado_BookSource/master/BookSource/BookSource_20240323_Full.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T23:25:23Z",
+      "verified_at": "2026-12-17T01:21:39Z",
+      "stability_score": 63.84,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "师娘赶下山：九个师姐绝色倾城",
+        "author": "芝士脆",
+        "book_url": "https://metanetnovel.com/nv/215699",
+        "toc_url": "https://metanetnovel.com/nv/215699",
+        "chapter_count": 60,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          47
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://metanetnovel.com/nv/215699/c/11787808",
+            "pages": 1,
+            "chars": 873,
+            "cjk": 743,
+            "alnum": 0,
+            "text_ratio": 0.851,
+            "sha256": "7a9be26f8624600df4aae47ef8b318131fdd3ee6f043b6f2302c46a278c1e4ce",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 60,
+            "chapter_name": "第1章 第一章 神功大成，下山寻亲",
+            "chapter_url": "https://metanetnovel.com/nv/215699/c/11787808"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://metanetnovel.com/nv/215699/c/20314228",
+            "pages": 1,
+            "chars": 692,
+            "cjk": 558,
+            "alnum": 0,
+            "text_ratio": 0.806,
+            "sha256": "a22e6f8af19294a7c4f7cc153186109e6c4726b062d1c0c6a95abf4cde567bf9",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 47,
+            "chapter_total": 60,
+            "chapter_name": "第48章 第四十八章 我要杀了他",
+            "chapter_url": "https://metanetnovel.com/nv/215699/c/20314228"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "mip.shumw.com",
+      "original_site_keys": [
+        "mip.shumw.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "书满屋网",
+      "bookSourceUrl": "https://mip.shumw.com",
+      "candidate_id": "c_be5e9858fc710956",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T01:22:49Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "快穿之大佬无敌",
+        "author": "科幻小说",
+        "book_url": "https://mip.shumw.com/102/102540/",
+        "toc_url": "https://mip.shumw.com/102/102540_1/",
+        "chapter_count": 60,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          47
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://mip.shumw.com/102/102540/46467920.html",
+            "pages": 3,
+            "chars": 117615,
+            "cjk": 79086,
+            "alnum": 13,
+            "text_ratio": 0.673,
+            "sha256": "4ecb75ba05f6c4ba3fd44ba4a26b1ee6ab15365e64a8c1b546bd3f2c1872ccef",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 60,
+            "chapter_name": "第1章 好大一坨黑莲花1",
+            "chapter_url": "https://mip.shumw.com/102/102540/46467920.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://mip.shumw.com/102/102540/46467967.html",
+            "pages": 3,
+            "chars": 114180,
+            "cjk": 76787,
+            "alnum": 4,
+            "text_ratio": 0.673,
+            "sha256": "a17d3035bbc020373b34d2f31fb24471c6a5daede35fcee165f445a88f81c7f3",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 47,
+            "chapter_total": 60,
+            "chapter_name": "第48章 王爷的小乞丐25",
+            "chapter_url": "https://mip.shumw.com/102/102540/46467967.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "mxjtedu.com",
+      "original_site_keys": [
+        "mxjtedu.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "梦想家文学",
+      "bookSourceUrl": "http://www.mxjtedu.com/",
+      "candidate_id": "c_5e9cc1dbe703ac22",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T02:38:50Z",
+      "stability_score": 70.75,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "《心剑辛剑星剑》",
+        "author": "引北方",
+        "book_url": "http://www.mxjtedu.com/shu/81/81118/",
+        "toc_url": "http://www.mxjtedu.com/shu/81/81118/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.mxjtedu.com/shu/81/81118/35464337.html",
+            "pages": 3,
+            "chars": 4493,
+            "cjk": 3919,
+            "alnum": 0,
+            "text_ratio": 0.872,
+            "sha256": "ec16b66261da4d44c72d0d5960db168220586708183e37f43334b7c35e0746de",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.mxjtedu.com/shu/81/81118/35464337.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.mxjtedu.com/shu/81/81118/35464349.html",
+            "pages": 3,
+            "chars": 6654,
+            "cjk": 5751,
+            "alnum": 0,
+            "text_ratio": 0.864,
+            "sha256": "832a3f5cdbb65a668ed8f620fe5856f467d2cde1ca706f11f4e4f99a78d38593",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://www.mxjtedu.com/shu/81/81118/35464349.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "ncode.syosetu.com",
+      "original_site_keys": [
+        "ncode.syosetu.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "爱写小说（日）",
+      "bookSourceUrl": "https://ncode.syosetu.com/",
+      "candidate_id": "c_21d3f9486d55ee0a",
+      "repo": "feyakit/idj-booksource",
+      "file": "upstream/yck-1067.json",
+      "source_url": "https://raw.githubusercontent.com/feyakit/idj-booksource/main/upstream/yck-1067.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:10:16Z",
+      "verified_at": "2026-12-17T02:30:41Z",
+      "stability_score": 65.5,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "九天圣剑",
+        "author": "hzj",
+        "book_url": "https://ncode.syosetu.com/n8750mm/",
+        "toc_url": "https://ncode.syosetu.com/n8750mm/",
+        "chapter_count": 10,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          7
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://ncode.syosetu.com/n8750mm/1/",
+            "pages": 3,
+            "chars": 5768,
+            "cjk": 4956,
+            "alnum": 28,
+            "text_ratio": 0.864,
+            "sha256": "6f0536ed4abfafa13059598c73e15f47c6b2d340825ff0c7e42adcc9c6cd3006",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 10,
+            "chapter_name": "前言第一章《出生》",
+            "chapter_url": "https://ncode.syosetu.com/n8750mm/1/"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://ncode.syosetu.com/n8750mm/8/",
+            "pages": 3,
+            "chars": 4048,
+            "cjk": 3510,
+            "alnum": 0,
+            "text_ratio": 0.867,
+            "sha256": "1bd9e4bb97828bacda35330142581601c701a6a5bc4fe824f9749cfec9177b1f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 7,
+            "chapter_total": 10,
+            "chapter_name": "第八章 魔帝复苏《黑暗禁锢》",
+            "chapter_url": "https://ncode.syosetu.com/n8750mm/8/"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "qbtr.cc",
+      "original_site_keys": [
+        "qbtr.cc"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "全本同人",
+      "bookSourceUrl": "https://qbtr.cc#",
+      "candidate_id": "c_07867c709643bc8a",
+      "repo": "daichangya/legado",
+      "file": "sources/e29e19ee.json",
+      "source_url": "https://raw.githubusercontent.com/daichangya/legado/release/sources/e29e19ee.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:24:52Z",
+      "verified_at": "2026-12-17T03:05:08Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "斗罗：我，武道绝巅，剑起江湖",
+        "author": "作者： 龙星幻",
+        "book_url": "https://qbtr.cc/tongren/10191.html",
+        "toc_url": "https://qbtr.cc/tongren/10191.html",
+        "chapter_count": 451,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          360
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://qbtr.cc/tongren/10191/1.html",
+            "pages": 1,
+            "chars": 3375,
+            "cjk": 2954,
+            "alnum": 5,
+            "text_ratio": 0.877,
+            "sha256": "13004ef6f53115961061661d6bc577b8880b4582d3f3f07976c9751eef200f81",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 451,
+            "chapter_name": "第1节",
+            "chapter_url": "https://qbtr.cc/tongren/10191/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://qbtr.cc/tongren/10191/361.html",
+            "pages": 1,
+            "chars": 3007,
+            "cjk": 2586,
+            "alnum": 5,
+            "text_ratio": 0.862,
+            "sha256": "2d717f4b0abf6bef546e4356f87986b8e05878d7a93b7e412f4202347fa5897f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 360,
+            "chapter_total": 451,
+            "chapter_name": "第361节",
+            "chapter_url": "https://qbtr.cc/tongren/10191/361.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "qbtr.cc",
+            "to_host": "qbtr.cc",
+            "status": 302
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "qiqixs.la",
+      "original_site_keys": [
+        "qiqixs.info",
+        "qiqixs.la"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "手机版平板电子书网",
+      "bookSourceUrl": "http://wap.qiqixs.info#🎃",
+      "candidate_id": "c_0983d8d389eb961c",
+      "repo": "huanqingsha/legado-book-sources",
+      "file": "legado-book-sources.json",
+      "source_url": "https://raw.githubusercontent.com/huanqingsha/legado-book-sources/main/legado-book-sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:24:17Z",
+      "verified_at": "2026-12-17T02:52:23Z",
+      "stability_score": 70.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "开局被借运？我可是小天师啊！",
+        "author": "半碗清补凉",
+        "book_url": "http://wap.qiqixs.la/248747/",
+        "toc_url": "http://wap.qiqixs.la/248747/page-1.html",
+        "chapter_count": 40,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          31
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.qiqixs.la/248747/82429039.html",
+            "pages": 2,
+            "chars": 3431,
+            "cjk": 2702,
+            "alnum": 28,
+            "text_ratio": 0.796,
+            "sha256": "8c7f22cae1163d6c4045c26f52485e4635b819c5a4103a87322b95255fe15fff",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 40,
+            "chapter_name": "1、第1章 被借运？",
+            "chapter_url": "http://wap.qiqixs.la/248747/82429039.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.qiqixs.la/248747/82429070.html",
+            "pages": 2,
+            "chars": 2189,
+            "cjk": 1760,
+            "alnum": 10,
+            "text_ratio": 0.809,
+            "sha256": "58ac6eaafd905cbffc27a8a576afddcb4a7e8937f5e69955be7fabe7463141a3",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 31,
+            "chapter_total": 40,
+            "chapter_name": "32、第32章 江燕来电！",
+            "chapter_url": "http://wap.qiqixs.la/248747/82429070.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "wap.qiqixs.info",
+            "to_host": "wap.qiqixs.la",
+            "status": 301
+          },
+          {
+            "from_host": "wap.qiqixs.info",
+            "to_host": "wap.qiqixs.la",
+            "status": 301
+          },
+          {
+            "from_host": "wap.qiqixs.info",
+            "to_host": "wap.qiqixs.la",
+            "status": 301
+          },
+          {
+            "from_host": "wap.qiqixs.info",
+            "to_host": "wap.qiqixs.la",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "rdqsdy.cc",
+      "original_site_keys": [
+        "rdqsdy.net"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "🍊 格格党",
+      "bookSourceUrl": "https://www.rdqsdy.net/##@遇知",
+      "candidate_id": "c_6ac266e80acafa78",
+      "repo": "qq4284377/legado-sources",
+      "file": "sources/book_my.json",
+      "source_url": "https://raw.githubusercontent.com/qq4284377/legado-sources/main/sources/book_my.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:24:43Z",
+      "verified_at": "2026-12-17T02:53:28Z",
+      "stability_score": 70.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "诸天列车：登神制卡师",
+        "author": "荆山出玉",
+        "book_url": "https://www.rdqsdy.cc/rd/182189/",
+        "toc_url": "https://www.rdqsdy.cc/rd/182189/",
+        "chapter_count": 105,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          83
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.rdqsdy.cc/read/182189/41459950.html",
+            "pages": 2,
+            "chars": 2827,
+            "cjk": 2394,
+            "alnum": 9,
+            "text_ratio": 0.85,
+            "sha256": "c41eedd1d2aacec7720b524a4892e7e893c671be60741aa4082a2a6cef7afe28",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 105,
+            "chapter_name": "第一章 ：万物制卡·赶山刀",
+            "chapter_url": "https://www.rdqsdy.cc/read/182189/41459950.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.rdqsdy.cc/read/182189/41460531.html",
+            "pages": 2,
+            "chars": 6294,
+            "cjk": 5486,
+            "alnum": 0,
+            "text_ratio": 0.872,
+            "sha256": "db03765a54b807c0ff3814ae91c17466217e2734a6f1e4a9a4fc6c3a70911aba",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 83,
+            "chapter_total": 105,
+            "chapter_name": "第八十四章 ： 黑墙",
+            "chapter_url": "https://www.rdqsdy.cc/read/182189/41460531.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.rdqsdy.net",
+            "to_host": "www.rdqsdy.cc",
+            "status": 301
+          },
+          {
+            "from_host": "www.rdqsdy.net",
+            "to_host": "www.rdqsdy.cc",
+            "status": 301
+          },
+          {
+            "from_host": "www.rdqsdy.net",
+            "to_host": "www.rdqsdy.cc",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "rulianshi.cc",
+      "original_site_keys": [
+        "rulianshi.cc",
+        "rulianshi.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "关于小说",
+      "bookSourceUrl": "http://www.rulianshi.org#🎃",
+      "candidate_id": "c_05d6580c583d8384",
+      "repo": "huanqingsha/legado-book-sources",
+      "file": "legado-book-sources.json",
+      "source_url": "https://raw.githubusercontent.com/huanqingsha/legado-book-sources/main/legado-book-sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:24:17Z",
+      "verified_at": "2026-12-17T03:02:19Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "作者：引北方",
+        "book_url": "http://www.rulianshi.cc/xinjianxinjianxingjian/",
+        "toc_url": "http://www.rulianshi.cc/xinjianxinjianxingjian/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.rulianshi.cc/xinjianxinjianxingjian/42268833.html",
+            "pages": 1,
+            "chars": 2698,
+            "cjk": 2336,
+            "alnum": 26,
+            "text_ratio": 0.875,
+            "sha256": "ee3a5aec837e1d4dfe76f57ba9136d9e1234fa231c95ee3c1d2ed7e14a14962e",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "好客气的小哥",
+            "chapter_url": "http://www.rulianshi.cc/xinjianxinjianxingjian/42268833.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.rulianshi.cc/xinjianxinjianxingjian/42268817.html",
+            "pages": 1,
+            "chars": 1713,
+            "cjk": 1497,
+            "alnum": 26,
+            "text_ratio": 0.889,
+            "sha256": "1a765fb0714392efb093b0bfefe1cb56dc824cd37ade22065af49b3e8ff050c3",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.rulianshi.cc/xinjianxinjianxingjian/42268817.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.rulianshi.org",
+            "to_host": "www.rulianshi.cc",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "seekchimp.com",
+      "original_site_keys": [
+        "seekchimp.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "笔趣阁",
+      "bookSourceUrl": "https://www.seekchimp.com",
+      "candidate_id": "c_1466ad6047c0a981",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T02:38:38Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑来",
+        "author": "天蚕土豆",
+        "book_url": "https://www.seekchimp.com/bqg/547/",
+        "toc_url": "https://www.seekchimp.com/bqg/547/",
+        "chapter_count": 100,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          79
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.seekchimp.com/read/0/547/92924.html",
+            "pages": 3,
+            "chars": 3039,
+            "cjk": 2726,
+            "alnum": 0,
+            "text_ratio": 0.897,
+            "sha256": "f2c62ae66522639b37eff32a1ea6af57a2420716778d9f4d8925914b55d91832",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 100,
+            "chapter_name": "第一章 惊蛰",
+            "chapter_url": "https://www.seekchimp.com/read/0/547/92924.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.seekchimp.com/read/0/547/93709.html",
+            "pages": 3,
+            "chars": 2613,
+            "cjk": 2337,
+            "alnum": 0,
+            "text_ratio": 0.894,
+            "sha256": "4a70fb2ff78336d3ba42bb15f255a137215c1090d24ccc447269ef1c22cb8fb4",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 79,
+            "chapter_total": 100,
+            "chapter_name": "第八十章 出山",
+            "chapter_url": "https://www.seekchimp.com/read/0/547/93709.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "seying.cc",
+      "original_site_keys": [
+        "seying.cc"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "🎉 无影小说网",
+      "bookSourceUrl": "https://www.seying.cc",
+      "candidate_id": "c_7d83b126cf684f81",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_4.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_4.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:25Z",
+      "verified_at": "2026-12-17T01:27:25Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "长生：仙庭关系户下界摸鱼",
+        "author": "混沌核心",
+        "book_url": "https://www.seying.cc/novel/54880/",
+        "toc_url": "https://www.seying.cc/novel/54880/",
+        "chapter_count": 1200,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          959
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.seying.cc/novel/54880/30618723.html",
+            "pages": 1,
+            "chars": 2790,
+            "cjk": 2559,
+            "alnum": 25,
+            "text_ratio": 0.926,
+            "sha256": "5804ce36ee063942d1040a13a63eb08afb258d404bb35a4939dbd529b414467a",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 1200,
+            "chapter_name": "第1章 庸常的生活戛然而止",
+            "chapter_url": "https://www.seying.cc/novel/54880/30618723.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.seying.cc/novel/54880/30623031.html",
+            "pages": 1,
+            "chars": 2131,
+            "cjk": 1823,
+            "alnum": 0,
+            "text_ratio": 0.855,
+            "sha256": "66975c5f97ccf18f720c0fc4a607eb7017b701bfe2ceb663b464f7d7affeda85",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 959,
+            "chapter_total": 1200,
+            "chapter_name": "第958章 心魔对峙",
+            "chapter_url": "https://www.seying.cc/novel/54880/30623031.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "shukuge.info",
+      "original_site_keys": [
+        "shukuge.com",
+        "shukuge.info"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "小说书城2",
+      "bookSourceUrl": "http://wap.shukuge.com",
+      "candidate_id": "c_04330e1eecdf1834",
+      "repo": "OrphyWang/personal-legado-ios",
+      "file": "App/Resources/bookSources.json",
+      "source_url": "https://raw.githubusercontent.com/OrphyWang/personal-legado-ios/main/App/Resources/bookSources.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T13:18:04Z",
+      "verified_at": "2026-12-17T02:55:10Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "引北方",
+        "book_url": "http://wap.shukuge.info/book/157380/",
+        "toc_url": "http://wap.shukuge.info/book/157380/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.shukuge.info/book/157380/50146247.html",
+            "pages": 3,
+            "chars": 96731,
+            "cjk": 41258,
+            "alnum": 368,
+            "text_ratio": 0.43,
+            "sha256": "6ec393db96e76b74593cf3aadb5074cb54c64d102ef856788f5756b5c9c3d1bf",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "好客气的小哥",
+            "chapter_url": "http://wap.shukuge.info/book/157380/50146247.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://wap.shukuge.info/book/157380/50146238.html",
+            "pages": 2,
+            "chars": 53367,
+            "cjk": 22741,
+            "alnum": 208,
+            "text_ratio": 0.43,
+            "sha256": "3dcb1ba2e2e1877e2a0c766fc11f7847c5ef1f1c4dc1b7a59e5d9db6c42d826f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "8、我是剑修",
+            "chapter_url": "http://wap.shukuge.info/book/157380/50146238.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "wap.shukuge.com",
+            "to_host": "wap.shukuge.info",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "sudugu.cc",
+      "original_site_keys": [
+        "sudugu.cc"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "速读谷书1",
+      "bookSourceUrl": "https://www.sudugu.cc",
+      "candidate_id": "c_04e8b8804437725b",
+      "repo": "luanmuc/legado-book-sources",
+      "file": "books.json",
+      "source_url": "https://raw.githubusercontent.com/luanmuc/legado-book-sources/main/books.json",
+      "license": "MIT (repository README)",
+      "retrieved_at": "2026-12-16T09:30:13Z",
+      "verified_at": "2026-12-16T12:18:11Z",
+      "stability_score": 68.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "武道凌天",
+        "author": "新版红双喜",
+        "book_url": "https://www.sudugu.cc/946/",
+        "toc_url": "https://www.sudugu.cc/946/",
+        "chapter_count": 3000,
+        "toc_extra_pages": 2,
+        "sampled_indices": [
+          0,
+          2399
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.sudugu.cc/946/791351.html",
+            "pages": 2,
+            "chars": 2119,
+            "cjk": 1845,
+            "alnum": 0,
+            "text_ratio": 0.871,
+            "sha256": "34250cdc672de9649b850cc6aa3cad4bb2d64d300f12b1dda8d1b64ca912105f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 3000,
+            "chapter_name": "第1章 霸道杂役",
+            "chapter_url": "https://www.sudugu.cc/946/791351.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.sudugu.cc/946/809784.html",
+            "pages": 2,
+            "chars": 1681,
+            "cjk": 1475,
+            "alnum": 0,
+            "text_ratio": 0.877,
+            "sha256": "af6b347b15b0fff4dda1b5afea28fa8762910c7d622ad4bfa81dbe4b60fde255",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 2399,
+            "chapter_total": 3000,
+            "chapter_name": "第2394章 你威胁我",
+            "chapter_url": "https://www.sudugu.cc/946/809784.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.sudugu.cc",
+            "to_host": "www.sudugu.cc",
+            "status": 302
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "sudugu520.com",
+      "original_site_keys": [
+        "sudugu.org",
+        "sudugu520.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "速读谷",
+      "bookSourceUrl": "https://www.sudugu.org/",
+      "candidate_id": "c_5e10fa879fb23af1",
+      "repo": "MyHeart133/legu",
+      "file": "Legu/Resources/BundledSources.json",
+      "source_url": "https://raw.githubusercontent.com/MyHeart133/legu/main/Legu/Resources/BundledSources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:00:49Z",
+      "verified_at": "2026-12-17T02:36:02Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "绝夜之旅",
+        "author": "作者：Andlao",
+        "book_url": "https://www.sudugu520.com/647/",
+        "toc_url": "https://www.sudugu520.com/647/",
+        "chapter_count": 653,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          521
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.sudugu520.com/647/720804.html",
+            "pages": 3,
+            "chars": 2353,
+            "cjk": 2107,
+            "alnum": 4,
+            "text_ratio": 0.897,
+            "sha256": "126bd48096d8507acbb4fa410f7255d47b8b458394e9b54b5d2f8ec085093073",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 653,
+            "chapter_name": "第1章 序幕 末日进行时",
+            "chapter_url": "https://www.sudugu520.com/647/720804.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.sudugu520.com/647/721325.html",
+            "pages": 3,
+            "chars": 2952,
+            "cjk": 2556,
+            "alnum": 3,
+            "text_ratio": 0.867,
+            "sha256": "0140209739c2a15cf4ad7c904a0fb3827f6cd805408b1fafbb8dc26851ecd313",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 521,
+            "chapter_total": 653,
+            "chapter_name": "第520章 训练",
+            "chapter_url": "https://www.sudugu520.com/647/721325.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.sudugu.org",
+            "to_host": "www.sudugu520.com",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "suduguu.com",
+      "original_site_keys": [
+        "shudugu.org",
+        "suduguu.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "速读谷",
+      "bookSourceUrl": "https://www.suduguu.com/",
+      "candidate_id": "c_1384008f6eebb02d",
+      "repo": "leey1994/shuangyuebook",
+      "file": "sources/raw-sources.json",
+      "source_url": "https://raw.githubusercontent.com/leey1994/shuangyuebook/main/sources/raw-sources.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:17:08Z",
+      "verified_at": "2026-12-17T01:31:11Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "没钱修什么仙？",
+        "author": "熊狼狗",
+        "book_url": "https://www.suduguu.com/52/",
+        "toc_url": "https://www.suduguu.com/52/",
+        "chapter_count": 1100,
+        "toc_extra_pages": 1,
+        "sampled_indices": [
+          0,
+          879
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.suduguu.com/52/3084.html",
+            "pages": 2,
+            "chars": 3159,
+            "cjk": 2764,
+            "alnum": 14,
+            "text_ratio": 0.879,
+            "sha256": "6f9b9402bc51aa4ef681df3e928ed5f4022c97ad1ad35c0e4f75b67f504a4c27",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 1100,
+            "chapter_name": "第1章 面试",
+            "chapter_url": "https://www.suduguu.com/52/3084.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.suduguu.com/52/3399385.html",
+            "pages": 3,
+            "chars": 4705,
+            "cjk": 4068,
+            "alnum": 78,
+            "text_ratio": 0.881,
+            "sha256": "59ed208e73c34e0518574e67473f5cb76164bf5200b3665c81fd5a604597fb4c",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 879,
+            "chapter_total": 1100,
+            "chapter_name": "第843章 震惊和赔偿",
+            "chapter_url": "https://www.suduguu.com/52/3399385.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "tiantangxiangzuoshenzhenwangyou.qwyd.net",
+      "original_site_keys": [
+        "tiantangxiangzuoshenzhenwangyou.qwyd.net"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "天堂深圳",
+      "bookSourceUrl": "http://tiantangxiangzuoshenzhenwangyou.qwyd.net",
+      "candidate_id": "c_d981c837fb1ee684",
+      "repo": "leey1994/shuangyuebook",
+      "file": "assets/sources/curated_sources.json",
+      "source_url": "https://raw.githubusercontent.com/leey1994/shuangyuebook/main/assets/sources/curated_sources.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:17:08Z",
+      "verified_at": "2026-12-17T02:57:41Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "天堂向左 深圳往右",
+        "author": "作者：慕容雪村",
+        "book_url": "https://tiantangxiangzuoshenzhenwangyou.qwyd.net/",
+        "toc_url": "https://tiantangxiangzuoshenzhenwangyou.qwyd.net/",
+        "chapter_count": 28,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          21
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://tiantangxiangzuoshenzhenwangyou.qwyd.net/1.html",
+            "pages": 3,
+            "chars": 2746,
+            "cjk": 2405,
+            "alnum": 44,
+            "text_ratio": 0.892,
+            "sha256": "4748269ceee148ee179a2fdf783470b6bd5ec12b3cb8fd62d1e0384d8c750587",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 28,
+            "chapter_name": "第一章",
+            "chapter_url": "https://tiantangxiangzuoshenzhenwangyou.qwyd.net/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://tiantangxiangzuoshenzhenwangyou.qwyd.net/22.html",
+            "pages": 3,
+            "chars": 2241,
+            "cjk": 1944,
+            "alnum": 31,
+            "text_ratio": 0.881,
+            "sha256": "a583cad709e777aa9a8d3f1c588bd20fd3aa32c61288f1d8ad24e9e9bcdf40e3",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 21,
+            "chapter_total": 28,
+            "chapter_name": "第二十二章",
+            "chapter_url": "https://tiantangxiangzuoshenzhenwangyou.qwyd.net/22.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "tianyashuku.net",
+      "original_site_keys": [
+        "tianyashuku.net"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "天涯书库 tianyashuku.net",
+      "bookSourceUrl": "https://tianyashuku.net",
+      "candidate_id": "c_3366fbbc6073ee56",
+      "repo": "bonorca/legado-sources",
+      "file": "all.json",
+      "source_url": "https://raw.githubusercontent.com/bonorca/legado-sources/main/all.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T12:59:55Z",
+      "verified_at": "2026-12-17T00:04:31Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "无情剑修有点甜",
+        "author": "一棵月",
+        "book_url": "https://tianyashuku.net/wangluo/6745/",
+        "toc_url": "https://tianyashuku.net/wangluo/6745/",
+        "chapter_count": 24,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          18
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://tianyashuku.net/wangluo/6745/462427.html",
+            "pages": 1,
+            "chars": 4409,
+            "cjk": 3755,
+            "alnum": 6,
+            "text_ratio": 0.853,
+            "sha256": "bcbf749df0b7a49412bf3e7ce6a78bf0ee031570846e85480890b77d0729b4fb",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 24,
+            "chapter_name": "第1章 001初遇",
+            "chapter_url": "https://tianyashuku.net/wangluo/6745/462427.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://tianyashuku.net/wangluo/6745/462445.html",
+            "pages": 1,
+            "chars": 3124,
+            "cjk": 2716,
+            "alnum": 2,
+            "text_ratio": 0.87,
+            "sha256": "0683271c68e4c128b40af32837b1a0707c85da338c4b8a85e6e1e7e9352df4b4",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 18,
+            "chapter_total": 24,
+            "chapter_name": "第19章 019引玉",
+            "chapter_url": "https://tianyashuku.net/wangluo/6745/462445.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "tianyashuku.net",
+            "to_host": "tianyashuku.net",
+            "status": 302
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "trxs.cc",
+      "original_site_keys": [
+        "trxs.cc"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "同人小说",
+      "bookSourceUrl": "http://trxs.cc",
+      "candidate_id": "c_e354ef788cac199a",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_6.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_6.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:30:47Z",
+      "verified_at": "2026-12-16T23:42:42Z",
+      "stability_score": 70.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "拯救宇智波，从掀桌子开始",
+        "author": "萌音芊芊",
+        "book_url": "http://trxs.cc/tongren/8264.html",
+        "toc_url": "http://trxs.cc/tongren/8264.html",
+        "chapter_count": 546,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          436
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://trxs.cc/tongren/8264/1.html",
+            "pages": 1,
+            "chars": 2999,
+            "cjk": 2642,
+            "alnum": 2,
+            "text_ratio": 0.882,
+            "sha256": "5fd57a6016d4ce3eb0f87c09994ca4c12747a516a9b62f8ed1d56b7ab5cebdf1",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 546,
+            "chapter_name": "第1节",
+            "chapter_url": "http://trxs.cc/tongren/8264/1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://trxs.cc/tongren/8264/437.html",
+            "pages": 1,
+            "chars": 3021,
+            "cjk": 2660,
+            "alnum": 6,
+            "text_ratio": 0.882,
+            "sha256": "c76faaf7652495578c1601daffeb20502936e5ff08acf0cc1801032d77f1c4d0",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 436,
+            "chapter_total": 546,
+            "chapter_name": "第437节",
+            "chapter_url": "http://trxs.cc/tongren/8264/437.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "twshux.cc",
+      "original_site_keys": [
+        "twshux.cc"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "台湾小说网",
+      "bookSourceUrl": "https://twshux.cc",
+      "candidate_id": "c_51d51714945d49b6",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T01:32:27Z",
+      "stability_score": 73.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "亮剑",
+        "author": "我本长空",
+        "book_url": "https://twshux.cc/tw/5780/",
+        "toc_url": "https://twshux.cc/tw/5780/",
+        "chapter_count": 338,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          269
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://twshux.cc/tw/5780/1402762.html",
+            "pages": 3,
+            "chars": 5038,
+            "cjk": 4406,
+            "alnum": 27,
+            "text_ratio": 0.88,
+            "sha256": "45fc686fac7b25c1bc2bdf18c376414ef944887755adcabc3a528b82478c0e3e",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 338,
+            "chapter_name": "第1章 抗枪打鬼子",
+            "chapter_url": "https://twshux.cc/tw/5780/1402762.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://twshux.cc/tw/5780/1403031.html",
+            "pages": 3,
+            "chars": 3078,
+            "cjk": 2710,
+            "alnum": 1,
+            "text_ratio": 0.881,
+            "sha256": "d89cd7f796da816ab01cc24cde9c7207db204fcf249d95fe71ebf560ffe7b18f",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 269,
+            "chapter_total": 338,
+            "chapter_name": "第265章 半路截杀",
+            "chapter_url": "https://twshux.cc/tw/5780/1403031.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "tzy2.com",
+      "original_site_keys": [
+        "tzy2.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "太子爷小说网🎃",
+      "bookSourceUrl": "http://www.tzy2.com#🎃",
+      "candidate_id": "c_16408aec1a8f4497",
+      "repo": "qq4284377/legado-sources",
+      "file": "sources/book_my.json",
+      "source_url": "https://raw.githubusercontent.com/qq4284377/legado-sources/main/sources/book_my.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:24:43Z",
+      "verified_at": "2026-12-17T02:40:03Z",
+      "stability_score": 70.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "情剑 第01卷",
+        "author": "大小:139K  人气:1278  上传:爱之冰点  赞（4） 踩（2）",
+        "book_url": "http://www.tzy2.com/txt/349.html",
+        "toc_url": "http://www.tzy2.com/txt/349.html",
+        "chapter_count": 16,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.tzy2.com/read/349_1.html",
+            "pages": 1,
+            "chars": 4500,
+            "cjk": 3897,
+            "alnum": 22,
+            "text_ratio": 0.871,
+            "sha256": "b419e11cf7903324df46f9e0d7b73d2bb1f401a49ae5c50b2c95e08788776dbd",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 16,
+            "chapter_name": "第 1 节",
+            "chapter_url": "http://www.tzy2.com/read/349_1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.tzy2.com/read/349_13.html",
+            "pages": 1,
+            "chars": 4474,
+            "cjk": 3848,
+            "alnum": 22,
+            "text_ratio": 0.865,
+            "sha256": "11ee9f0b60eafad4dc5bc68ae5654251b8b342935200008ab2c67eea6dc59455",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 16,
+            "chapter_name": "第 13 节",
+            "chapter_url": "http://www.tzy2.com/read/349_13.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "wjzxchina.com",
+      "original_site_keys": [
+        "wjzxchina.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "无极书院",
+      "bookSourceUrl": "http://m.wjzxchina.com",
+      "candidate_id": "c_2d513ed1b10c81b1",
+      "repo": "tickmao/Novel",
+      "file": "sources/legado/main/working.json",
+      "source_url": "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/main/working.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:49:35Z",
+      "verified_at": "2026-12-17T00:46:46Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑来1碎碑镇印",
+        "author": "蘸桃花",
+        "book_url": "http://m.wjzxchina.com/wuji/101373/",
+        "toc_url": "http://m.wjzxchina.com/wuji/101373/",
+        "chapter_count": 40,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          31
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.wjzxchina.com/wujis/101373/48542207.html",
+            "pages": 3,
+            "chars": 2836,
+            "cjk": 2466,
+            "alnum": 0,
+            "text_ratio": 0.87,
+            "sha256": "d831aa5026b06b7eda532f75dd3599ade9b0041573032d42f085008730f14b66",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 40,
+            "chapter_name": "第一章 碑痕",
+            "chapter_url": "http://m.wjzxchina.com/wujis/101373/48542207.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.wjzxchina.com/wujis/101373/48542238.html",
+            "pages": 3,
+            "chars": 2370,
+            "cjk": 2040,
+            "alnum": 8,
+            "text_ratio": 0.864,
+            "sha256": "c50ef5474102b327e932085fe2db399e27f1b8b8a3ae05b13b1ad09b6fa56301",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 31,
+            "chapter_total": 40,
+            "chapter_name": "第三十二章 共燃烽火",
+            "chapter_url": "http://m.wjzxchina.com/wujis/101373/48542238.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "wuxiayue.com",
+      "original_site_keys": [
+        "wuxiayue.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "武侠小说网 wuxiayue.com",
+      "bookSourceUrl": "https://www.wuxiayue.com",
+      "candidate_id": "c_273a45ffed3eea6e",
+      "repo": "OrphyWang/personal-legado-ios",
+      "file": "App/Resources/bookSources.json",
+      "source_url": "https://raw.githubusercontent.com/OrphyWang/personal-legado-ios/main/App/Resources/bookSources.json",
+      "license": "GPL-3.0",
+      "retrieved_at": "2026-12-16T13:18:04Z",
+      "verified_at": "2026-12-17T00:46:47Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "惊天剑帝",
+        "author": "帝剑一",
+        "book_url": "https://www.wuxiayue.com/novellist/aet",
+        "toc_url": "https://www.wuxiayue.com/novellist/aet",
+        "chapter_count": 8179,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          6542
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.wuxiayue.com/chapter/aet/1",
+            "pages": 1,
+            "chars": 2534,
+            "cjk": 2105,
+            "alnum": 12,
+            "text_ratio": 0.835,
+            "sha256": "c9e4076d63a5373bed49984e1a041d8c20acf513e6c1ad2fc1338f0d6f2fcf7b",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 8179,
+            "chapter_name": "第1章 武魂觉醒",
+            "chapter_url": "https://www.wuxiayue.com/chapter/aet/1"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.wuxiayue.com/chapter/aet/6543",
+            "pages": 1,
+            "chars": 2106,
+            "cjk": 1813,
+            "alnum": 0,
+            "text_ratio": 0.861,
+            "sha256": "695c916df6c7a566e4763472c5d6294254d91d0bbbc9ceac23197f2237f04dbe",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 6542,
+            "chapter_total": 8179,
+            "chapter_name": "第6527章 阴山阵！破！",
+            "chapter_url": "https://www.wuxiayue.com/chapter/aet/6543"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "wwxsc.com",
+      "original_site_keys": [
+        "wwxsc.com",
+        "wxsck.com"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "万相书城",
+      "bookSourceUrl": "https://www.wxsck.com",
+      "candidate_id": "c_2a3c456ffdff17f3",
+      "repo": "gxjxzhoo/legado-sources",
+      "file": "sources.json",
+      "source_url": "https://raw.githubusercontent.com/gxjxzhoo/legado-sources/main/sources.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:25:49Z",
+      "verified_at": "2026-12-17T01:35:56Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "魔兽剑圣异界纵横",
+        "author": "天蚕土豆",
+        "book_url": "https://www.wwxsc.com/book/moshoujianshengyijiezongheng/",
+        "toc_url": "https://www.wwxsc.com/book/moshoujianshengyijiezongheng/",
+        "chapter_count": 789,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          630
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.wwxsc.com/book/moshoujianshengyijiezongheng/620.html",
+            "pages": 3,
+            "chars": 4550,
+            "cjk": 3980,
+            "alnum": 17,
+            "text_ratio": 0.878,
+            "sha256": "55c90ca27717194fc295357f37daa81f5cba351d82df61dae567ecbf64ba2e00",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 789,
+            "chapter_name": "第一章：赶上穿越潮流了？",
+            "chapter_url": "https://www.wwxsc.com/book/moshoujianshengyijiezongheng/620.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.wwxsc.com/book/moshoujianshengyijiezongheng/1591.html",
+            "pages": 3,
+            "chars": 4227,
+            "cjk": 3704,
+            "alnum": 0,
+            "text_ratio": 0.876,
+            "sha256": "a2058395a5cdf3fdaa90934adfd026896a83bcb24d4526bb9224984831dd193d",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 630,
+            "chapter_total": 789,
+            "chapter_name": "第六百三十二章：相见红衣",
+            "chapter_url": "https://www.wwxsc.com/book/moshoujianshengyijiezongheng/1591.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.wxsck.com",
+            "to_host": "www.wwxsc.com",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "wxscs.com",
+      "original_site_keys": [
+        "wxscs.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "万象书城",
+      "bookSourceUrl": "https://www.wxscs.com##细雨尘寰",
+      "candidate_id": "c_5d82f0442eaafea8",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_1.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_1.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:35Z",
+      "verified_at": "2026-12-17T01:35:58Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "魔兽剑圣异界纵横",
+        "author": "天蚕土豆",
+        "book_url": "https://www.wxscs.com/book/moshoujianshengyijiezongheng/",
+        "toc_url": "https://www.wxscs.com/book/moshoujianshengyijiezongheng/",
+        "chapter_count": 789,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          630
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.wxscs.com/book/moshoujianshengyijiezongheng/620.html",
+            "pages": 2,
+            "chars": 2889,
+            "cjk": 2533,
+            "alnum": 8,
+            "text_ratio": 0.88,
+            "sha256": "f9c86fb5241c5700dad1243031f582c27ac500c740c8b79724c6b0617aa6917a",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 789,
+            "chapter_name": "第一章：赶上穿越潮流了？",
+            "chapter_url": "https://www.wxscs.com/book/moshoujianshengyijiezongheng/620.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.wxscs.com/book/moshoujianshengyijiezongheng/1591.html",
+            "pages": 2,
+            "chars": 2579,
+            "cjk": 2260,
+            "alnum": 0,
+            "text_ratio": 0.876,
+            "sha256": "d16c6effd710fae64e6a6b5bf171e704690318ef365cdfc67c53fa1894893de8",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 630,
+            "chapter_total": 789,
+            "chapter_name": "第六百三十二章：相见红衣",
+            "chapter_url": "https://www.wxscs.com/book/moshoujianshengyijiezongheng/1591.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "xbotaodz.info",
+      "original_site_keys": [
+        "booksky.cc",
+        "xbotaodz.com",
+        "xbotaodz.info"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "🍺 快眼看书",
+      "bookSourceUrl": "http://www.booksky.cc",
+      "candidate_id": "c_1cee66bf8daf1a36",
+      "repo": "daiaji/LegadoBookSource",
+      "file": "完美精校.json",
+      "source_url": "https://raw.githubusercontent.com/daiaji/LegadoBookSource/main/%E5%AE%8C%E7%BE%8E%E7%B2%BE%E6%A0%A1.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T13:05:56Z",
+      "verified_at": "2026-12-17T02:57:39Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑可剑",
+        "author": "张浩古",
+        "book_url": "http://www.xbotaodz.info/90558.html",
+        "toc_url": "http://www.xbotaodz.info/90558.html",
+        "chapter_count": 204,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          162
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.xbotaodz.info/novel/90558/read_1.html",
+            "pages": 1,
+            "chars": 2694,
+            "cjk": 2355,
+            "alnum": 44,
+            "text_ratio": 0.89,
+            "sha256": "44922fa3c62176e3eb73fbe09d225ef27340becd6c6f3bed5a2331e30558e45d",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 204,
+            "chapter_name": "第一章 零启动",
+            "chapter_url": "http://www.xbotaodz.info/novel/90558/read_1.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.xbotaodz.info/novel/90558/read_163.html",
+            "pages": 1,
+            "chars": 3201,
+            "cjk": 2606,
+            "alnum": 238,
+            "text_ratio": 0.888,
+            "sha256": "c02c1ae03717713507188b46276c0c48e82c1dd966a8505009674254cd0c9378",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 162,
+            "chapter_total": 204,
+            "chapter_name": "第一百六十三章 鹿笃清",
+            "chapter_url": "http://www.xbotaodz.info/novel/90558/read_163.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.booksky.cc",
+            "to_host": "www.xbotaodz.info",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "xianqihaotianmi.org",
+      "original_site_keys": [
+        "xianqihaotianmi.org"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "言情小说#3",
+      "bookSourceUrl": "http://m.xianqihaotianmi.org#🎃",
+      "candidate_id": "c_1903ba9f6bca4ec1",
+      "repo": "feyakit/idj-booksource",
+      "file": "upstream/yiove-xingchen.json",
+      "source_url": "https://raw.githubusercontent.com/feyakit/idj-booksource/main/upstream/yiove-xingchen.json",
+      "license": "MIT",
+      "retrieved_at": "2026-12-16T13:10:16Z",
+      "verified_at": "2026-12-17T02:58:48Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "心剑辛剑星剑",
+        "author": "作者：引北方",
+        "book_url": "http://m.xianqihaotianmi.org/book/118684/",
+        "toc_url": "http://m.xianqihaotianmi.org/book_118684/all.html",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.xianqihaotianmi.org/book_118684/49593233.html",
+            "pages": 3,
+            "chars": 1564,
+            "cjk": 1385,
+            "alnum": 4,
+            "text_ratio": 0.888,
+            "sha256": "e5dc2a7efe19498ebfb12b171ce033af03605db2065b3fff401f440086283edf",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://m.xianqihaotianmi.org/book_118684/49593233.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://m.xianqihaotianmi.org/book_118684/49593245.html",
+            "pages": 3,
+            "chars": 2093,
+            "cjk": 1761,
+            "alnum": 4,
+            "text_ratio": 0.843,
+            "sha256": "d065111be91b6946eba120de8c65113e074f961a10b9b5d8d68cc525e9e81ce1",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "白袍男子的记忆",
+            "chapter_url": "http://m.xianqihaotianmi.org/book_118684/49593245.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
+      "canonical_site_key": "xqishuta.org",
+      "original_site_keys": [
+        "qishuta.org",
+        "uidzhx.com",
+        "xqishuta.com",
+        "xqishuta.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "奇书网包",
+      "bookSourceUrl": "http://www.xqishuta.com",
+      "candidate_id": "c_05049fc9cf327645",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_4.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_4.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:25Z",
+      "verified_at": "2026-12-17T02:56:36Z",
+      "stability_score": 70.75,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "《心剑辛剑星剑》",
+        "author": "书籍作者：引北方",
+        "book_url": "http://www.xqishuta.org/Shtml151314.html",
+        "toc_url": "http://www.xqishuta.org/du/151/151314/",
+        "chapter_count": 17,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          12
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.xqishuta.org/du/151/151314/51314110.html",
+            "pages": 1,
+            "chars": 2685,
+            "cjk": 2322,
+            "alnum": 28,
+            "text_ratio": 0.875,
+            "sha256": "134b49c61ebf7b3a725bf4a9394449b15674c99861b46a99bcd2a513438afed8",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 17,
+            "chapter_name": "好客气的小哥",
+            "chapter_url": "http://www.xqishuta.org/du/151/151314/51314110.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.xqishuta.org/du/151/151314/51314094.html",
+            "pages": 1,
+            "chars": 1700,
+            "cjk": 1483,
+            "alnum": 28,
+            "text_ratio": 0.889,
+            "sha256": "fcf6dbd2633265619730f01155025a45b0938c18df46f54f4c27d2339ec083e1",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 12,
+            "chapter_total": 17,
+            "chapter_name": "保重",
+            "chapter_url": "http://www.xqishuta.org/du/151/151314/51314094.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.xqishuta.com",
+            "to_host": "www.xqishuta.org",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "xyetianlian.com",
+      "original_site_keys": [
+        "xyetianlian.com",
+        "yetianlian.cc",
+        "yetianlian.com",
+        "yetianlian.la",
+        "yetianlian.net",
+        "yetianlian.org"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "夜天连看",
+      "bookSourceUrl": "http://www.yetianlian.cc#",
+      "candidate_id": "c_20a34a338754074c",
+      "repo": "ZGQ-inc/source_repo",
+      "file": "legado3/bookSource/bookSource_3.json",
+      "source_url": "https://raw.githubusercontent.com/ZGQ-inc/source_repo/main/legado3/bookSource/bookSource_3.json",
+      "license": null,
+      "retrieved_at": "2026-12-16T23:31:25Z",
+      "verified_at": "2026-12-17T02:42:29Z",
+      "stability_score": 73.0,
+      "sanitization": [
+        "removed loginUrl",
+        "disabled enabledCookieJar"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "往生记",
+        "author": "我我鱼",
+        "book_url": "http://www.xyetianlian.com/yt52512/",
+        "toc_url": "http://www.xyetianlian.com/yt52512/",
+        "chapter_count": 199,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          158
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.xyetianlian.com/yt52512/19893524.html",
+            "pages": 1,
+            "chars": 101289,
+            "cjk": 18344,
+            "alnum": 56767,
+            "text_ratio": 0.742,
+            "sha256": "487cea0805c9741e0613e3f4bb8b7a875377984e2fa6eb64910ef4bca263cab3",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 199,
+            "chapter_name": "一",
+            "chapter_url": "http://www.xyetianlian.com/yt52512/19893524.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "http://www.xyetianlian.com/yt52512/19893682.html",
+            "pages": 1,
+            "chars": 178005,
+            "cjk": 32181,
+            "alnum": 99748,
+            "text_ratio": 0.741,
+            "sha256": "c5029454556c0e5ff8360319d989f7b2c8b2466d6a8ca4544a67a046f68c1a56",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 158,
+            "chapter_total": 199,
+            "chapter_name": "一百六十一",
+            "chapter_url": "http://www.xyetianlian.com/yt52512/19893682.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.yetianlian.cc",
+            "to_host": "www.xyetianlian.com",
+            "status": 301
+          },
+          {
+            "from_host": "www.yetianlian.cc",
+            "to_host": "www.xyetianlian.com",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "zjxszj.org",
+      "original_site_keys": [
+        "zjxszj.org"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "珠玑小说2",
+      "bookSourceUrl": "https://m.zjxszj.org",
+      "candidate_id": "c_80d69b43825e4ab6",
+      "repo": "luanmuc/legado-book-sources",
+      "file": "books.json",
+      "source_url": "https://raw.githubusercontent.com/luanmuc/legado-book-sources/main/books.json",
+      "license": "MIT (repository README)",
+      "retrieved_at": "2026-12-16T09:30:13Z",
+      "verified_at": "2026-12-16T12:20:15Z",
+      "stability_score": 71.0,
+      "sanitization": [],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "《说剑》作者：衣带雪",
+        "author": "李忘情羽挽情",
+        "book_url": "https://m.zjxszj.org/info/198839/",
+        "toc_url": "https://m.zjxszj.org/info/198839/",
+        "chapter_count": 320,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          255
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://m.zjxszj.org/info/198839/0.html,%7B'webView':%20true%7D",
+            "pages": 2,
+            "chars": 1373,
+            "cjk": 1156,
+            "alnum": 17,
+            "text_ratio": 0.854,
+            "sha256": "50f7f9a49fbd74acd018339f56abb86e8c4694713cfc9a20a338cc22c40da2fe",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 320,
+            "chapter_name": "第1章",
+            "chapter_url": "https://m.zjxszj.org/info/198839/0.html,{'webView': true}"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://m.zjxszj.org/info/198839/255.html,%7B'webView':%20true%7D",
+            "pages": 2,
+            "chars": 1896,
+            "cjk": 1530,
+            "alnum": 3,
+            "text_ratio": 0.809,
+            "sha256": "a67d29950a2c7c868b75a360941905c14320b03b7db9a46aaaf37cc01a074eab",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 255,
+            "chapter_total": 320,
+            "chapter_name": "第256章",
+            "chapter_url": "https://m.zjxszj.org/info/198839/255.html,{'webView': true}"
+          }
+        ],
+        "redirects": []
+      }
+    }
+  ]
+}

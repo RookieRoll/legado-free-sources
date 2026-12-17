@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Validate final Legado import JSON, uniqueness and evidence consistency (read-only by default; --write updates the report)."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+
+from legado_audit.rules import detect_js_unsupported
+from legado_audit.sites import site_key
+
+
+def check(base_dir: Path) -> dict:
+    errors = []
+    warnings = []
+    export_path = base_dir / "dist" / "legado-free-text-sources.json"
+    meta_path = base_dir / "dist" / "legado-free-text-sources.meta.json"
+    results_path = base_dir / "reports" / "verification_results.json"
+    if not results_path.exists():
+        results_path = base_dir / "reports" / "verified_sources.json"
+    if not export_path.exists():
+        return {"ok": False, "errors": ["missing export JSON"], "warnings": []}
+    try:
+        data = json.loads(export_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return {"ok": False, "errors": [f"export JSON parse error: {e}"], "warnings": []}
+    if not isinstance(data, list):
+        errors.append("export JSON root is not an array")
+        data = []
+    keys = Counter()
+    passed_ids = set()
+    by_id = {}
+    if not results_path.exists():
+        errors.append("missing verification results")
+    else:
+        try:
+            rr = json.loads(results_path.read_text(encoding="utf-8"))
+            if "sha256" in rr:
+                import hashlib
+                if hashlib.sha256(export_path.read_bytes()).hexdigest() != rr["sha256"]:
+                    errors.append("export SHA-256 differs from verified snapshot")
+            by_id = {e["candidate_id"]: e for e in rr.get("results", [])}
+            passed_ids = {cid for cid, e in by_id.items() if e.get("status") == "passed"}
+        except Exception as e:
+            errors.append(f"verification results unreadable: {e}")
+    meta = {}
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception as e:
+            errors.append(f"meta JSON parse error: {e}")
+    meta_items = meta.get("items") if isinstance(meta, dict) else None
+    if not isinstance(meta_items, list):
+        errors.append("meta items missing")
+        meta_items = []
+    if isinstance(meta, dict) and meta.get("count") != len(data):
+        errors.append(f"meta count {meta.get('count')} != export count {len(data)}")
+    if len(meta_items) != len(data):
+        errors.append(f"meta items {len(meta_items)} != export count {len(data)}")
+    meta_by_url = {}
+    for m in meta_items:
+        if not isinstance(m, dict):
+            errors.append("meta item is not an object")
+            continue
+        meta_by_url[(m.get("bookSourceUrl"), m.get("bookSourceName"))] = m
+        cid = m.get("candidate_id")
+        if cid not in passed_ids:
+            errors.append(f"meta candidate {cid} is not a passed verification result")
+        ev = m.get("evidence") or {}
+        samples = ev.get("samples") or []
+        idx = ev.get("sampled_indices") or []
+        if len(samples) < 2:
+            errors.append(f"meta candidate {cid} lacks early+late sample evidence")
+        if len(idx) < 2 or idx[-1] <= idx[0]:
+            errors.append(f"meta candidate {cid} lacks a later sampled chapter index")
+        for s in samples:
+            if not s.get("ok"):
+                errors.append(f"meta candidate {cid} has an invalid content sample")
+            for forbidden in ("text", "content", "body"):
+                if forbidden in s:
+                    errors.append(f"meta candidate {cid} evidence stores {forbidden} body")
+    for i, item in enumerate(data):
+        if not isinstance(item, dict):
+            errors.append(f"export[{i}] is not an object")
+            continue
+        name = item.get("bookSourceName")
+        url = item.get("bookSourceUrl")
+        if not isinstance(name, str) or not name.strip():
+            errors.append(f"export[{i}] missing bookSourceName")
+        if not isinstance(url, str) or not re.match(r"^https?://", url.strip(), re.I):
+            errors.append(f"export[{i}] invalid bookSourceUrl")
+        if item.get("bookSourceType") != 0:
+            errors.append(f"export[{i}] bookSourceType must be integer 0")
+        if item.get("enabled") is not True:
+            errors.append(f"export[{i}] enabled must be true")
+        for field in ("ruleSearch", "ruleExplore", "ruleBookInfo", "ruleToc", "ruleContent"):
+            if field in item and not isinstance(item[field], (dict, list)):
+                errors.append(f"export[{i}] invalid {field} type")
+        toc = item.get("ruleToc")
+        if not isinstance(toc, dict) or not toc.get("chapterList"):
+            errors.append(f"export[{i}] missing ruleToc.chapterList")
+        content = item.get("ruleContent")
+        if not isinstance(content, dict) or not content.get("content"):
+            errors.append(f"export[{i}] missing ruleContent.content")
+        js = detect_js_unsupported(item)
+        if js:
+            errors.append(f"export[{i}] contains JS/unverified field: {js}")
+        if "loginUrl" in item:
+            errors.append(f"export[{i}] still has loginUrl")
+        header = item.get("header")
+        if header:
+            htxt = json.dumps(header, ensure_ascii=False) if not isinstance(header, str) else header
+            if re.search(r"(?i)cookie|authorization|token", htxt):
+                errors.append(f"export[{i}] header retains sensitive credential key")
+        sk = site_key(url or "")
+        if not sk:
+            errors.append(f"export[{i}] cannot normalize site key")
+        else:
+            keys[sk] += 1
+        if (url, name) not in meta_by_url:
+            errors.append(f"export[{i}] missing matching meta item")
+        else:
+            mi = meta_by_url[(url, name)]
+            ev = mi.get("evidence") or {}
+            path = ev.get("access_path")
+            if path not in ("search", "explore"):
+                errors.append(f"export[{i}] meta lacks valid access_path evidence")
+            elif path == "search":
+                if not str(item.get("searchUrl") or "").strip():
+                    errors.append(f"export[{i}] search-verified entry missing searchUrl")
+                if not isinstance(item.get("ruleSearch"), dict) or not item["ruleSearch"].get("bookList"):
+                    errors.append(f"export[{i}] search-verified entry missing ruleSearch.bookList")
+            else:
+                if not str(item.get("exploreUrl") or "").strip():
+                    errors.append(f"export[{i}] explore-verified entry missing exploreUrl")
+                if not isinstance(item.get("ruleExplore"), dict) or not item["ruleExplore"].get("bookList"):
+                    errors.append(f"export[{i}] explore-verified entry missing ruleExplore.bookList")
+                if item.get("enabledExplore") is not True:
+                    errors.append(f"export[{i}] explore-verified entry must have enabledExplore=true")
+            cid = mi.get("candidate_id")
+            verified = by_id.get(cid)
+            if verified is None:
+                errors.append(f"export[{i}] missing verification result for {cid}")
+            elif verified.get("access_path") != path:
+                errors.append(f"export[{i}] access_path differs from verification result")
+    duplicates = {k: v for k, v in keys.items() if v > 1}
+    if duplicates:
+        errors.append(f"duplicate normalized site keys: {duplicates}")
+    if not data:
+        warnings.append("export array is empty")
+    return {
+        "ok": not errors,
+        "checked_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "export_path": export_path.relative_to(base_dir).as_posix(),
+        "count": len(data),
+        "unique_normalized_sites": len(keys),
+        "duplicates": duplicates,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base-dir", default=str(ROOT))
+    ap.add_argument("--write", action="store_true",
+                    help="write validation report (default is read-only and never rewrites existing reports)")
+    ap.add_argument("--out", default=None,
+                    help="report path used with --write (default reports/export_validation.json)")
+    args = ap.parse_args(argv)
+    res = check(Path(args.base_dir))
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    if args.write:
+        out = Path(args.out) if args.out else Path(args.base_dir) / "reports" / "export_validation.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0 if res["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

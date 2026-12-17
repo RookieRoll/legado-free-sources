@@ -1,0 +1,340 @@
+{
+  "sha256": "642a785f45f8f9e03331b8f52490838061e1d44cecafd8e5656543150120aa55",
+  "results": [
+    {
+      "candidate_id": "c_89658b23d4611db4",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_a0433f681b68de99",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_000bbed80efd053d",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_77d084e1ffe82a2a",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_116e2863cb8c1068",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_57ce66209b797934",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_db67fe2860cce37a",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_657a1a589b87b03c",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1bd7c0cbd3d134d2",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_07f3036cbe717b92",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1da6a2b5da7ff4e6",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_445d6a9842700c11",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_7d9531463838acf8",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_116f1f454b59f7cc",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_018fca64a153097c",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_2f0a7af68d266363",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_0faa4a73cc8d4676",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_95ffb0f95d0634cc",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_225a5a653a0e1c27",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_0223374d0685813a",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_3981eed15750c654",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_372085de8b22e551",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_031913b8b9dce5bd",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_20940806b089817a",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_5f86caa03f12313c",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_6db35913f98fdd27",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_4e4b8e362077fb0c",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_c3ea5d037d7360d4",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_b726725d2dd8c403",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_45bdb5879d894ab4",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1056eb43480d1ca7",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_2fd631200efb9928",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_18ac3c08e4a2389d",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_15aae040035a7686",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_756dea84ddb912e8",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_188b6f8ea282c90b",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_38813d58256c79ff",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_14092dcda7fce7ac",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1394103f494489b7",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_113864b759b3c642",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_be5e9858fc710956",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_5e9cc1dbe703ac22",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_21d3f9486d55ee0a",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_07867c709643bc8a",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_0983d8d389eb961c",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_6ac266e80acafa78",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_05d6580c583d8384",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1466ad6047c0a981",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_7d83b126cf684f81",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_04330e1eecdf1834",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_04e8b8804437725b",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_5e10fa879fb23af1",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1384008f6eebb02d",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_d981c837fb1ee684",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_3366fbbc6073ee56",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_e354ef788cac199a",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_51d51714945d49b6",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_16408aec1a8f4497",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_2d513ed1b10c81b1",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_273a45ffed3eea6e",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_2a3c456ffdff17f3",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_5d82f0442eaafea8",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1cee66bf8daf1a36",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1903ba9f6bca4ec1",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_05049fc9cf327645",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_20a34a338754074c",
+      "access_path": "search",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_80d69b43825e4ab6",
+      "access_path": "search",
+      "status": "passed"
+    }
+  ]
+}
