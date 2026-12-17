@@ -1,0 +1,160 @@
+{
+  "generated_at": "2026-12-17T06:54:04.163960+00:00",
+  "sha256": "6ae377578f58c3d6839a6d9691c0f3280b222ac5633a2cef89fba0c9ac1bce89",
+  "count": 8,
+  "ios_device_verified": false,
+  "sites": {
+    "速读谷520": {
+      "domain": "www.sudugu520.com",
+      "matches": 8,
+      "chapters": 341,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 858,
+          "next_page": true,
+          "sha256": "d921d8c6384ae8925f466b1070c404d01c28044f0438cc1460fdc5418dcf225f"
+        },
+        {
+          "index": 272,
+          "characters": 781,
+          "next_page": true,
+          "sha256": "75b2dd224883d3707734e8367c3d2f4d9ab94c754412d4c2daaf29bcaea42367"
+        }
+      ]
+    },
+    "速读谷·双U": {
+      "domain": "www.suduguu.com",
+      "matches": 8,
+      "chapters": 488,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 716,
+          "next_page": true,
+          "sha256": "12f59acfb6452c802608e77463e799a109b330907948ec394c787fde11569740"
+        },
+        {
+          "index": 390,
+          "characters": 586,
+          "next_page": true,
+          "sha256": "22ca2f30cf5b38253a389bf95dc02c15bbcca456af061e21c237b5749763ad4c"
+        }
+      ]
+    },
+    "笔趣阁·7": {
+      "domain": "www.biquge7.xyz",
+      "matches": 7,
+      "chapters": 1279,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 3222,
+          "next_page": false,
+          "sha256": "07d057fccc7826085ca0c8f83ec57ab6074874e8beea3471bffc830ad800e83f"
+        },
+        {
+          "index": 1023,
+          "characters": 14325,
+          "next_page": false,
+          "sha256": "c0b49a5c6e5aea35d93e74871317447c887cb1387ddfc643ee7b3169aa07f0bb"
+        }
+      ]
+    },
+    "笔趣阁·9": {
+      "domain": "www.bqg9.xyz",
+      "matches": 49,
+      "chapters": 17,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 640,
+          "next_page": false,
+          "sha256": "f5eaa063a674cc7fbd868e4c6c355f6b89fce9a6da0a0bc5a9e362c8ab44f2f5"
+        },
+        {
+          "index": 13,
+          "characters": 2529,
+          "next_page": false,
+          "sha256": "9322ee63738f700310937f8ffee34ed8581b79974abdfe4d6af51e9d1a70a0b7"
+        }
+      ]
+    },
+    "开心文学网": {
+      "domain": "www.kxdu.net",
+      "matches": 13,
+      "chapters": 84,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 1950,
+          "next_page": false,
+          "sha256": "6e96b19530fb5040a688910b505de7cc70d0dd8099422e1ebcba437fc8f24990"
+        },
+        {
+          "index": 67,
+          "characters": 2652,
+          "next_page": false,
+          "sha256": "3ad933d805f249155765f0b2c932bfdacf097297eb971a99104757ce9988d529"
+        }
+      ]
+    },
+    "爱下书网": {
+      "domain": "www.aixiashu.la",
+      "matches": 50,
+      "chapters": 17,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 1654,
+          "next_page": false,
+          "sha256": "93d0cff80b6b1da3b55cb4dbb1b2082058d68777697e91770634daa36bfcc1d8"
+        },
+        {
+          "index": 13,
+          "characters": 2520,
+          "next_page": false,
+          "sha256": "218334b145ec18d85677c36d2a9c6fbbafada03b32790de494ef55156965a98f"
+        }
+      ]
+    },
+    "空白小说": {
+      "domain": "www.35ge.info",
+      "matches": 100,
+      "chapters": 216,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 5531,
+          "next_page": false,
+          "sha256": "5aa03520dc3dcb3b0eba896c7833c88dabdd2e6f8655838b795ff84519b41859"
+        },
+        {
+          "index": 172,
+          "characters": 3282,
+          "next_page": false,
+          "sha256": "aba487aa05a17a4b87f2668cc467ca6a58028d70197f21851ccd4ad81896ed1f"
+        }
+      ]
+    },
+    "东阳小说": {
+      "domain": "www.77shuku.info",
+      "matches": 50,
+      "chapters": 17,
+      "samples": [
+        {
+          "index": 1,
+          "characters": 1886,
+          "next_page": false,
+          "sha256": "9b650fe2ffecdd0b1c3841c64cc66e437b7024191dfefc61527b0d4c4734589a"
+        },
+        {
+          "index": 13,
+          "characters": 2780,
+          "next_page": false,
+          "sha256": "f693e4d474245078ea8cde0ec0413c8920b651dcc9bfb2d6823a0c2e88fd98d2"
+        }
+      ]
+    }
+  }
+}

@@ -33,6 +33,27 @@ def sites(items):
     return "\n".join(lines) + "\n"
 
 
+def fix_sudugu(source):
+    host = urlsplit(source["bookSourceUrl"]).hostname
+    if host == "www.sudugu.org":
+        source.update(bookSourceName="速读谷520", bookSourceUrl="https://www.sudugu520.com/",
+                      searchUrl="/i/sor.aspx?key={{key}}")
+    if host in ("www.sudugu.org", "www.sudugu520.com", "www.suduguu.com"):
+        source["ruleContent"]["nextContentUrl"] = "@css:.prenext a:contains(下一页)@href"
+        source["ruleToc"]["nextTocUrl"] = "@css:#pages a.gr@href"
+        source["ruleSearch"]["checkKeyWord"] = "没钱修什么仙" if host == "www.suduguu.com" else "剑来"
+        return True
+    return False
+
+def direct(s, m, result):
+    if result["status"] != "passed" or result["access_path"] != "search":
+        raise ValueError("direct source failed verification")
+    m["bookSourceName"] = s["bookSourceName"]
+    m["bookSourceUrl"] = s["bookSourceUrl"]
+    m["verified_at"] = result["started_at"]
+    m["evidence"] = dict(result["evidence"], access_path="search")
+    m["sanitization"] = list(m["sanitization"]) + ["Direct domain and chapter pagination verified"]
+
 def prepare(results, previous_count):
     data = json.loads(EXPORT.read_bytes())
     meta = json.loads(META.read_bytes())
@@ -49,6 +70,9 @@ def prepare(results, previous_count):
     items, compact, counts = [], [], {"search": 0, "explore": 0}
     for source, m in chosen:
         rec = by_id[m["candidate_id"]]
+        if fix_sudugu(source):
+            from legado_audit.verifier import Verifier
+            direct(source, m, Verifier().verify(source))
         if rec["access_path"] != m["evidence"]["access_path"]:
             raise ValueError("verification mismatch")
         counts[rec["access_path"]] += 1

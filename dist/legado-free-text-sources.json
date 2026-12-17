@@ -3393,11 +3393,11 @@
     "weight": 0
   },
   {
-    "bookSourceName": "速读谷",
-    "bookSourceUrl": "https://www.sudugu.org/",
+    "bookSourceName": "速读谷520",
+    "bookSourceUrl": "https://www.sudugu520.com/",
     "bookSourceType": 0,
     "enabled": true,
-    "searchUrl": "i/sor.aspx?key={{key}}",
+    "searchUrl": "/i/sor.aspx?key={{key}}",
     "ruleSearch": {
       "bookList": ".item",
       "name": "class.itemtxt@h3@a@text",
@@ -3405,7 +3405,8 @@
       "kind": "class.itemtxt@p.0@span.1@text",
       "lastChapter": "ul@li.0@a@text",
       "bookUrl": "class.itemtxt@h3@a@href",
-      "coverUrl": "img@src"
+      "coverUrl": "img@src",
+      "checkKeyWord": "剑来"
     },
     "ruleBookInfo": {
       "name": "class.itemtxt@h1@a@text",
@@ -3419,11 +3420,11 @@
       "chapterList": "class.dir@li",
       "chapterName": "a@text",
       "chapterUrl": "a@href",
-      "nextTocUrl": "id.pages@a@class.gr@href"
+      "nextTocUrl": "@css:#pages a.gr@href"
     },
     "ruleContent": {
       "content": "class.con@html",
-      "nextContentUrl": "class.prenext@span.-1@a@href"
+      "nextContentUrl": "@css:.prenext a:contains(下一页)@href"
     }
   },
   {
@@ -3455,7 +3456,7 @@
     },
     "ruleContent": {
       "content": "@css:.con p@text",
-      "nextContentUrl": "@css:.prenext span:eq(2) a@href",
+      "nextContentUrl": "@css:.prenext a:contains(下一页)@href",
       "sourceRegex": "",
       "webJs": ""
     },

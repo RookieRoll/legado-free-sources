@@ -55,8 +55,8 @@
 | 精品小说 | jpxs123.top | jpxs123.top | 发现 | adminguesta/legado-sources |
 | 经典书库 jingdianbook.com | www.jingdianbook.com | www.jingdianbook.com | 发现 | ZGQ-inc/source_repo |
 | 言情小说#3 | m.xianqihaotianmi.org | m.xianqihaotianmi.org | 搜索 | feyakit/idj-booksource |
-| 速读谷 | www.sudugu.org | www.sudugu520.com | 搜索 | MyHeart133/legu |
 | 速读谷 | www.suduguu.com | www.suduguu.com | 搜索 | leey1994/shuangyuebook |
+| 速读谷520 | www.sudugu520.com | www.sudugu520.com | 搜索 | MyHeart133/legu |
 | 速读谷书1 | www.sudugu.cc | www.sudugu.cc | 发现 | luanmuc/legado-book-sources |
 | 错层小说网 | m.cuoceng.org | www.cuoceng.org | 搜索 | cjj200011222/legado-booksource |
 | 非凡看书 | www.feifanks.com | www.feifanks.com | 搜索 | tickmao/Novel |

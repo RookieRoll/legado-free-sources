@@ -3961,76 +3961,75 @@
         "sudugu520.com"
       ],
       "site_aliased": true,
-      "bookSourceName": "速读谷",
-      "bookSourceUrl": "https://www.sudugu.org/",
+      "bookSourceName": "速读谷520",
+      "bookSourceUrl": "https://www.sudugu520.com/",
       "candidate_id": "c_5e10fa879fb23af1",
       "repo": "MyHeart133/legu",
       "file": "Legu/Resources/BundledSources.json",
       "source_url": "https://raw.githubusercontent.com/MyHeart133/legu/main/Legu/Resources/BundledSources.json",
       "license": null,
       "retrieved_at": "2026-12-16T13:00:49Z",
-      "verified_at": "2026-12-17T02:36:02Z",
+      "verified_at": "2026-12-17T06:54:41Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Direct domain and chapter pagination verified"
+      ],
       "evidence": {
-        "access_path": "search",
-        "book_title": "绝夜之旅",
-        "author": "作者：Andlao",
-        "book_url": "https://www.sudugu520.com/647/",
-        "toc_url": "https://www.sudugu520.com/647/",
-        "chapter_count": 653,
-        "toc_extra_pages": 0,
-        "sampled_indices": [
-          0,
-          521
-        ],
+        "keyword": "剑来",
+        "search_title": "剑来",
+        "search_author": "烽火戏诸侯",
+        "book_url": "https://www.sudugu520.com/408/",
+        "book_title": "剑来",
+        "author": "作者：烽火戏诸侯",
+        "toc_url": "https://www.sudugu520.com/408/",
+        "chapter_count": 1302,
+        "toc_extra_pages": 1,
         "samples": [
           {
             "status": "ok",
             "http_status": 200,
-            "final_url": "https://www.sudugu520.com/647/720804.html",
+            "final_url": "https://www.sudugu520.com/408/438252.html",
             "pages": 3,
-            "chars": 2353,
-            "cjk": 2107,
-            "alnum": 4,
-            "text_ratio": 0.897,
-            "sha256": "126bd48096d8507acbb4fa410f7255d47b8b458394e9b54b5d2f8ec085093073",
+            "chars": 443,
+            "cjk": 375,
+            "alnum": 0,
+            "text_ratio": 0.847,
+            "sha256": "852dc98e7c1e0f0ef16c914c5132a28480a4d4a445cec31637f91dc7a08c492d",
             "ok": true,
             "reason": "ok",
             "category": "ok",
             "detail": "valid text",
             "chapter_index": 0,
-            "chapter_total": 653,
-            "chapter_name": "第1章 序幕 末日进行时",
-            "chapter_url": "https://www.sudugu520.com/647/720804.html"
+            "chapter_total": 1302,
+            "chapter_name": "新书感言",
+            "chapter_url": "https://www.sudugu520.com/408/438252.html"
           },
           {
             "status": "ok",
             "http_status": 200,
-            "final_url": "https://www.sudugu520.com/647/721325.html",
+            "final_url": "https://www.sudugu520.com/408/439295.html",
             "pages": 3,
-            "chars": 2952,
-            "cjk": 2556,
-            "alnum": 3,
-            "text_ratio": 0.867,
-            "sha256": "0140209739c2a15cf4ad7c904a0fb3827f6cd805408b1fafbb8dc26851ecd313",
+            "chars": 8422,
+            "cjk": 7357,
+            "alnum": 0,
+            "text_ratio": 0.874,
+            "sha256": "6d607c1515ff002e18fcd1b38db0b8aa174361e0567ca52cc822911424923e0d",
             "ok": true,
             "reason": "ok",
             "category": "ok",
             "detail": "valid text",
-            "chapter_index": 521,
-            "chapter_total": 653,
-            "chapter_name": "第520章 训练",
-            "chapter_url": "https://www.sudugu520.com/647/721325.html"
+            "chapter_index": 1040,
+            "chapter_total": 1302,
+            "chapter_name": "第一千零三十六章 各自修行",
+            "chapter_url": "https://www.sudugu520.com/408/439295.html"
           }
         ],
-        "redirects": [
-          {
-            "from_host": "www.sudugu.org",
-            "to_host": "www.sudugu520.com",
-            "status": 301
-          }
-        ]
+        "sampled_indices": [
+          0,
+          1040
+        ],
+        "redirects": [],
+        "access_path": "search"
       }
     },
     {
@@ -4048,35 +4047,34 @@
       "source_url": "https://raw.githubusercontent.com/leey1994/shuangyuebook/main/sources/raw-sources.json",
       "license": "MIT",
       "retrieved_at": "2026-12-16T13:17:08Z",
-      "verified_at": "2026-12-17T01:31:11Z",
+      "verified_at": "2026-12-17T06:54:41Z",
       "stability_score": 73.0,
       "sanitization": [
         "removed loginUrl",
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Direct domain and chapter pagination verified"
       ],
       "evidence": {
-        "access_path": "search",
+        "keyword": "没钱修什么仙",
+        "search_title": "没钱修什么仙？",
+        "search_author": "熊狼狗",
+        "book_url": "https://www.suduguu.com/52/",
         "book_title": "没钱修什么仙？",
         "author": "熊狼狗",
-        "book_url": "https://www.suduguu.com/52/",
         "toc_url": "https://www.suduguu.com/52/",
         "chapter_count": 1100,
         "toc_extra_pages": 1,
-        "sampled_indices": [
-          0,
-          879
-        ],
         "samples": [
           {
             "status": "ok",
             "http_status": 200,
             "final_url": "https://www.suduguu.com/52/3084.html",
-            "pages": 2,
-            "chars": 3159,
-            "cjk": 2764,
-            "alnum": 14,
-            "text_ratio": 0.879,
-            "sha256": "6f9b9402bc51aa4ef681df3e928ed5f4022c97ad1ad35c0e4f75b67f504a4c27",
+            "pages": 3,
+            "chars": 4529,
+            "cjk": 3976,
+            "alnum": 25,
+            "text_ratio": 0.883,
+            "sha256": "f44b288c5171bef8e7dee43bdf5038bf145dbe37bc75f438ed90933d45d1a536",
             "ok": true,
             "reason": "ok",
             "category": "ok",
@@ -4091,11 +4089,11 @@
             "http_status": 200,
             "final_url": "https://www.suduguu.com/52/3399385.html",
             "pages": 3,
-            "chars": 4705,
-            "cjk": 4068,
-            "alnum": 78,
-            "text_ratio": 0.881,
-            "sha256": "59ed208e73c34e0518574e67473f5cb76164bf5200b3665c81fd5a604597fb4c",
+            "chars": 3754,
+            "cjk": 3273,
+            "alnum": 3,
+            "text_ratio": 0.873,
+            "sha256": "cb6536b853584aeec533d061cb746fcbebd58178b244ccf07d5370cd0a5792da",
             "ok": true,
             "reason": "ok",
             "category": "ok",
@@ -4106,7 +4104,12 @@
             "chapter_url": "https://www.suduguu.com/52/3399385.html"
           }
         ],
-        "redirects": []
+        "sampled_indices": [
+          0,
+          879
+        ],
+        "redirects": [],
+        "access_path": "search"
       }
     },
     {

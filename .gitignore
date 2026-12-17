@@ -12,3 +12,6 @@ __pycache__/
 .pi/
 .orca/
 .codegraph/
+!/reports/xiangse.json
+/system-commandline-sentinel-files/
+/codec.log

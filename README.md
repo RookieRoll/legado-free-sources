@@ -6,7 +6,25 @@
 https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/legado-free-text-sources.json
 ```
 
-[网站清单](SITES.md) 列出每条书源的配置入口、正文域名和验证路径。例如，配置入口为 `www.sudugu.org` 的速读谷，抽查时从 `www.sudugu520.com` 读取正文。入口和正文域名可能随网站改版而变化。
+[网站清单](SITES.md) 列出每条书源的配置入口、正文域名和验证路径。例如，「速读谷520」已配置为直接访问 `www.sudugu520.com`。入口和正文域名可能随网站改版而变化。
+
+## 香色闺阁
+
+在站点管理的导入入口粘贴 XBS 直链，也可以先下载文件再导入。
+
+```text
+https://raw.githubusercontent.com/RookieRoll/legado-free-sources/main/dist/xiangse-text.xbs
+```
+
+这是单独适配的原生站点快照，只收录通过搜索、详情、目录和两次章节抽样的 XPath 模板。抽查中至少一次取靠后的章节。已做打包回读，未在 iOS 真机测试。具体来源及抽查结果见 [香色闺阁报告](reports/xiangse.json)。每周工作流更新阅读 JSON，XBS 需单独重新采样打包。
+
+### 复现 XBS
+
+使用 Python 3.12 和 lxml。把 [固定版本的 XBS 格式转换器](https://github.com/cloudmantou/xiangseSkill/blob/d9d4c7a9da58f633b2e5e239ab1bf2c69c3f05ac/tools/scripts/decode_xbs.py) 的原始文件下载到本地，以原始字节保存为 `codec.log`。脚本加载前会校验文件的 SHA-256。规则字段参考 [香色闺阁书源规则](https://github.com/urzeye/shuyuan-lab/blob/main/香色闺阁书源规则.md)。
+
+```sh
+python -B tools/xiangse.py --codec codec.log
+```
 
 ## 如何筛选
 
