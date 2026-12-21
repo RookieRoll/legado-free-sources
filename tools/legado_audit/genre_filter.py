@@ -56,7 +56,7 @@ DEDICATED_NAME_RE = re.compile(
 FEMALE_CATEGORY_RE = re.compile(
     r"女频|女頻|女生|女性|女强|女強|女尊|女配|女向|女推荐|女推薦|女总字数|女總字數|女点击|女點擊|"
     r"言情|现言|現言|古言|耽美|耽女|纯爱|純愛|百合|(?<![A-Za-z])(?:BL|GL)(?![A-Za-z])|ＢＬ|ＧＬ|"
-    r"乙女|腐女|腐文|腐书|腐向|腐宅|罗曼史|羅曼史",
+    r"宫斗|宮鬥|宅斗|宅鬥|甜宠|甜寵|婚恋|婚戀|豪门总裁|總裁豪門|总裁豪门|豪門總裁|乙女|腐女|腐文|腐书|腐向|腐宅|罗曼史|羅曼史",
     re.I,
 )
 FEMALE_URL_RE = re.compile(
@@ -364,6 +364,11 @@ def _apply(source: dict, meta: dict | None, access_path: str | None, legacy: boo
     action, new_source, removed, changes = _clean_explore(source, access_path)
     if action == "drop":
         return {"action": "drop", "source": None, "reasons": changes or ["female_dedicated_menu"], "removed_categories": removed, "changes": []}
+    group = str(source.get("bookSourceGroup") or "")
+    if re.fullmatch(r"[🌸 ]*(?:女频|女頻|女生)", group.strip()):
+        new_source = dict(new_source, bookSourceGroup="综合")
+        changes.append("relabel_general_source")
+        action = "modify"
     if action == "modify":
         if legacy:
             leftover = _legacy_flag(new_source)
@@ -392,7 +397,10 @@ def meta_with_filter_notes(meta: dict, res: dict) -> dict:
     if res.get("action") == "modify":
         notes = list(m.get("sanitization") or [])
         for ch in res.get("changes") or []:
-            note = ("Removed female/romance/danmei categories from explore menu: " + ", ".join(res.get("removed_categories") or [])) if ch == "removed_female_explore_categories" else "Disabled discovery: dynamic mixed menu cannot be split safely; search path retained"
+            if ch == "relabel_general_source":
+                note = "Reclassified general source"
+            else:
+                note = ("Removed female/romance/danmei categories from explore menu: " + ", ".join(res.get("removed_categories") or [])) if ch == "removed_female_explore_categories" else "Disabled discovery: dynamic mixed menu cannot be split safely; search path retained"
             if note not in notes:
                 notes.append(note)
         m["sanitization"] = notes

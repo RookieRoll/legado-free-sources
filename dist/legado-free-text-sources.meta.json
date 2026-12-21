@@ -2231,7 +2231,8 @@
       "verified_at": "2026-12-19T00:09:22Z",
       "stability_score": 61.0,
       "sanitization": [
-        "removed loginUrl"
+        "removed loginUrl",
+        "Reclassified general source"
       ],
       "evidence": {
         "access_path": "search",
@@ -4195,7 +4196,8 @@
       "verified_at": "2026-12-18T23:14:48Z",
       "stability_score": 63.84,
       "sanitization": [
-        "Removed female/romance/danmei categories from explore menu: 现代言情, 古代言情"
+        "Removed female/romance/danmei categories from explore menu: 现代言情, 古代言情",
+        "Removed female/romance/danmei categories from explore menu: 豪门总裁"
       ],
       "evidence": {
         "access_path": "explore",

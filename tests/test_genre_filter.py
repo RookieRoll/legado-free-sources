@@ -126,7 +126,8 @@ class FalsePositiveRegressionTests(unittest.TestCase):
         for group in ("🌸 女频", "普通书源"):
             with self.subTest(group=group):
                 res = apply_female_filter(make_source(name="次元姬", url="https://www.ciyuanji.com", group=group, explore=explore))
-                self.assertEqual(res["action"], "keep", res)
+                self.assertEqual(res["action"], "modify" if "女频" in group else "keep", res)
+                self.assertNotIn("女频", res["source"]["bookSourceGroup"])
                 self.assertEqual(res["source"]["exploreUrl"], explore)
 
     def test_esj_zone_dingdian_25zw_and_general_sites_are_kept(self):
@@ -157,7 +158,7 @@ class FalsePositiveRegressionTests(unittest.TestCase):
         cases = [
             ("旧钢笔", "https://p.jiugangbi.com", "",
              "青春校园::/a\n古代言情::/b\n穿越快穿::/c\n百合耽美::/d\n现代言情::/e\n虐心甜宠::/f\n仙侠武侠::/g\n美文小说::/h",
-             ["青春校园::/a", "穿越快穿::/c", "虐心甜宠::/f", "仙侠武侠::/g", "美文小说::/h"]),
+             ["青春校园::/a", "穿越快穿::/c", "仙侠武侠::/g", "美文小说::/h"]),
             ("八块小说", "https://www.8kbook.com", "",
              "言情::/a\n都市::/b\n玄幻::/c\n武侠::/d\n历史::/e\n军事::/f\n科幻::/g\n耽美::/h\n同人::/i\n名著::/j\n激情::/k\n其他::/l",
              ["都市::/b", "玄幻::/c", "武侠::/d", "历史::/e", "军事::/f", "科幻::/g", "同人::/i", "名著::/j", "激情::/k", "其他::/l"]),

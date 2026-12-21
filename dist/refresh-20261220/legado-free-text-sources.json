@@ -1730,7 +1730,7 @@
     "enabledExplore": true,
     "respondTime": 7429,
     "bookSourceGroup": "小说",
-    "exploreUrl": "📚 分类浏览::\n豪门::/haomenzongcai?page={{page}}\n悬疑::/xuanyilingyi?page={{page}}\n青春::/langmanqingchun?page={{page}}\n玄幻::/xianxiaxuanhuan?page={{page}}\n架空::/chuanyuejiakong?page={{page}}\n异能::/dushiyineng?page={{page}}\n🏆 排行榜::\n男频新书榜::/rank/20?page={{page}}\n男频阅读榜::/rank/1?page={{page}}\n📋 子榜单::\n古风世情::/rank/39?page={{page}}\n科幻末世::/rank/40?page={{page}}\n游戏体育::/rank/41?page={{page}}\n种田::/rank/44?page={{page}}\n年代::/rank/45?page={{page}}\n宫斗宅斗::/rank/47?page={{page}}\n悬疑脑洞::/rank/48?page={{page}}\n快穿::/rank/50?page={{page}}\n青春甜宠::/rank/51?page={{page}}\n星光璀璨::/rank/52?page={{page}}\n职场婚恋::/rank/54?page={{page}}\n豪门总裁::/rank/55?page={{page}}",
+    "exploreUrl": "📚 分类浏览::\n豪门::/haomenzongcai?page={{page}}\n悬疑::/xuanyilingyi?page={{page}}\n青春::/langmanqingchun?page={{page}}\n玄幻::/xianxiaxuanhuan?page={{page}}\n架空::/chuanyuejiakong?page={{page}}\n异能::/dushiyineng?page={{page}}\n🏆 排行榜::\n男频新书榜::/rank/20?page={{page}}\n男频阅读榜::/rank/1?page={{page}}\n📋 子榜单::\n古风世情::/rank/39?page={{page}}\n科幻末世::/rank/40?page={{page}}\n游戏体育::/rank/41?page={{page}}\n种田::/rank/44?page={{page}}\n年代::/rank/45?page={{page}}\n悬疑脑洞::/rank/48?page={{page}}\n快穿::/rank/50?page={{page}}\n星光璀璨::/rank/52?page={{page}}",
     "bookSourceComment": "//2026.6.21@by荡神\n//网站有些书下架了，会显示，但看不了",
     "bookSourceType": 0,
     "weight": 0,
@@ -3492,7 +3492,7 @@
     "enabled": true,
     "enabledCookieJar": false,
     "enabledExplore": true,
-    "exploreUrl": "社会都市::/cat/2\n豪门总裁::/cat/3\n穿越重生::/cat/6\n玄幻异能::/cat/7",
+    "exploreUrl": "社会都市::/cat/2\n穿越重生::/cat/6\n玄幻异能::/cat/7",
     "lastUpdateTime": 1702215298279,
     "respondTime": 183399,
     "ruleBookInfo": {
@@ -3952,7 +3952,7 @@
     "enabledCookieJar": false,
     "enabledExplore": true,
     "eventListener": false,
-    "exploreUrl": "青春校园::/sort/1_{{page}}.html\n穿越快穿::/sort/3_{{page}}.html\n虐心甜宠::/sort/6_{{page}}.html\n仙侠武侠::/sort/7_{{page}}.html\n美文小说::/sort/8_{{page}}.html",
+    "exploreUrl": "青春校园::/sort/1_{{page}}.html\n穿越快穿::/sort/3_{{page}}.html\n仙侠武侠::/sort/7_{{page}}.html\n美文小说::/sort/8_{{page}}.html",
     "lastUpdateTime": 1764752441483,
     "respondTime": 11209,
     "ruleBookInfo": {
@@ -10042,7 +10042,7 @@
     "enabled": true,
     "enabledCookieJar": false,
     "enabledExplore": true,
-    "exploreUrl": "                             玄幻奇幻                         \n东方玄幻::http://m.shuhuanghuang.com/dfxh/{{page}}/\n异界奇幻::http://m.shuhuanghuang.com/yjqh/{{page}}/\n王朝争霸::http://m.shuhuanghuang.com/wczb/{{page}}/\n剑与魔法::http://m.shuhuanghuang.com/jhmf/{{page}}/\n\t                            修真仙侠                        \n经典仙侠::http://m.shuhuanghuang.com/jdxx/{{page}}/\n都市仙侠::http://m.shuhuanghuang.com/dsxx/{{page}}/\n\t                            都市校园                        \n都市日常::http://m.shuhuanghuang.com/dsrc/{{page}}/\n都市幻想::http://m.shuhuanghuang.com/dshx/{{page}}/\n官场职场::http://m.shuhuanghuang.com/gczc/{{page}}/\n总裁豪门::http://m.shuhuanghuang.com/zchm/{{page}}/\n娱乐明星::http://m.shuhuanghuang.com/ylmx/{{page}}/\n青春校园::http://m.shuhuanghuang.com/xyqc/{{page}}/\n\t                            穿越历史                        \n架空历史::http://m.shuhuanghuang.com/jkls/{{page}}/\n穿越重生::http://m.shuhuanghuang.com/cycs/{{page}}/\n\t                            网游竞技                        \n虚拟网游::http://m.shuhuanghuang.com/xnwy/{{page}}/\n体育竞技::http://m.shuhuanghuang.com/tyjj/{{page}}/\n\t                            灵异鬼话                        \n寻墓探险::http://m.shuhuanghuang.com/xmtx/{{page}}/\n恐怖惊悚::http://m.shuhuanghuang.com/kbjs/{{page}}/\n推理悬疑::http://m.shuhuanghuang.com/tlxy/{{page}}/\n灵异神怪::http://m.shuhuanghuang.com/lysg/{{page}}/\n\t                            科幻末世                       \n星际文明::http://m.shuhuanghuang.com/xjwm/{{page}}/\n末世降临::http://m.shuhuanghuang.com/msjl/{{page}}/\n变异空间::http://m.shuhuanghuang.com/bykj/{{page}}/\n未来世界::http://m.shuhuanghuang.com/wlsj/{{page}}/\n同人小说::http://m.shuhuanghuang.com/trxs/{{page}}/\n宫斗宅斗::http://m.shuhuanghuang.com/gdzd/{{page}}/\n\t\t                            其    他                     \n新书上架::http://m.shuhuanghuang.com/xssj/{{page}}/\n完本::http://m.shuhuanghuang.com/all/{{page}}/full/1/order/8/",
+    "exploreUrl": "                             玄幻奇幻                         \n东方玄幻::http://m.shuhuanghuang.com/dfxh/{{page}}/\n异界奇幻::http://m.shuhuanghuang.com/yjqh/{{page}}/\n王朝争霸::http://m.shuhuanghuang.com/wczb/{{page}}/\n剑与魔法::http://m.shuhuanghuang.com/jhmf/{{page}}/\n\t                            修真仙侠                        \n经典仙侠::http://m.shuhuanghuang.com/jdxx/{{page}}/\n都市仙侠::http://m.shuhuanghuang.com/dsxx/{{page}}/\n\t                            都市校园                        \n都市日常::http://m.shuhuanghuang.com/dsrc/{{page}}/\n都市幻想::http://m.shuhuanghuang.com/dshx/{{page}}/\n官场职场::http://m.shuhuanghuang.com/gczc/{{page}}/\n娱乐明星::http://m.shuhuanghuang.com/ylmx/{{page}}/\n青春校园::http://m.shuhuanghuang.com/xyqc/{{page}}/\n\t                            穿越历史                        \n架空历史::http://m.shuhuanghuang.com/jkls/{{page}}/\n穿越重生::http://m.shuhuanghuang.com/cycs/{{page}}/\n\t                            网游竞技                        \n虚拟网游::http://m.shuhuanghuang.com/xnwy/{{page}}/\n体育竞技::http://m.shuhuanghuang.com/tyjj/{{page}}/\n\t                            灵异鬼话                        \n寻墓探险::http://m.shuhuanghuang.com/xmtx/{{page}}/\n恐怖惊悚::http://m.shuhuanghuang.com/kbjs/{{page}}/\n推理悬疑::http://m.shuhuanghuang.com/tlxy/{{page}}/\n灵异神怪::http://m.shuhuanghuang.com/lysg/{{page}}/\n\t                            科幻末世                       \n星际文明::http://m.shuhuanghuang.com/xjwm/{{page}}/\n末世降临::http://m.shuhuanghuang.com/msjl/{{page}}/\n变异空间::http://m.shuhuanghuang.com/bykj/{{page}}/\n未来世界::http://m.shuhuanghuang.com/wlsj/{{page}}/\n同人小说::http://m.shuhuanghuang.com/trxs/{{page}}/\n\t\t                            其    他                     \n新书上架::http://m.shuhuanghuang.com/xssj/{{page}}/\n完本::http://m.shuhuanghuang.com/all/{{page}}/full/1/order/8/",
     "lastUpdateTime": 0,
     "respondTime": 3032,
     "ruleBookInfo": {
