@@ -14,7 +14,54 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 from legado_audit.rules import detect_js_unsupported
+from legado_audit.genre_filter import apply_filter
 from legado_audit.sites import site_key
+
+
+def check_snapshot(base_dir: Path) -> dict | None:
+    """Validate the independent 276-source snapshot in addition to the default list."""
+    snap_path = base_dir / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
+    if not snap_path.exists():
+        return None
+    errors = []
+    try:
+        data = json.loads(snap_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return {"count": 0, "unique_normalized_sites": 0, "errors": [f"snapshot JSON parse error: {e}"]}
+    if not isinstance(data, list):
+        return {"count": 0, "unique_normalized_sites": 0, "errors": ["snapshot root is not an array"]}
+    keys = Counter()
+    for i, item in enumerate(data):
+        if not isinstance(item, dict):
+            errors.append(f"snapshot[{i}] is not an object"); continue
+        name = item.get("bookSourceName"); url = item.get("bookSourceUrl")
+        if not isinstance(name, str) or not name.strip():
+            errors.append(f"snapshot[{i}] missing bookSourceName")
+        if not isinstance(url, str) or not re.match(r"^https?://", url.strip(), re.I):
+            errors.append(f"snapshot[{i}] invalid bookSourceUrl")
+        if item.get("bookSourceType") != 0:
+            errors.append(f"snapshot[{i}] bookSourceType must be integer 0")
+        if item.get("enabled") is not True:
+            errors.append(f"snapshot[{i}] enabled must be true")
+        toc = item.get("ruleToc"); content = item.get("ruleContent")
+        if not isinstance(toc, dict) or not toc.get("chapterList"):
+            errors.append(f"snapshot[{i}] missing ruleToc.chapterList")
+        if not isinstance(content, dict) or not content.get("content"):
+            errors.append(f"snapshot[{i}] missing ruleContent.content")
+        if "loginUrl" in item:
+            errors.append(f"snapshot[{i}] still has loginUrl")
+        result = apply_filter(item)
+        if result["action"] != "keep":
+            errors.append(f"snapshot[{i}] fails female/genre filter: {result['action']} {result['reasons']} {result['removed_categories'][:5]}")
+        sk = site_key(url or "")
+        if not sk:
+            errors.append(f"snapshot[{i}] cannot normalize site key")
+        else:
+            keys[sk] += 1
+    dups = {k: v for k, v in keys.items() if v > 1}
+    if dups:
+        errors.append(f"snapshot duplicate normalized sites: {dups}")
+    return {"path": snap_path.relative_to(base_dir).as_posix(), "count": len(data), "unique_normalized_sites": len(keys), "errors": errors}
 
 
 def check(base_dir: Path) -> dict:
@@ -124,6 +171,9 @@ def check(base_dir: Path) -> dict:
             errors.append(f"export[{i}] cannot normalize site key")
         else:
             keys[sk] += 1
+        genre_result = apply_filter(item)
+        if genre_result["action"] != "keep":
+            errors.append(f"export[{i}] fails female/genre filter: {genre_result['action']} {genre_result['reasons']}")
         if (url, name) not in meta_by_url:
             errors.append(f"export[{i}] missing matching meta item")
         else:
@@ -153,6 +203,9 @@ def check(base_dir: Path) -> dict:
     duplicates = {k: v for k, v in keys.items() if v > 1}
     if duplicates:
         errors.append(f"duplicate normalized site keys: {duplicates}")
+    snapshot = check_snapshot(base_dir)
+    if snapshot:
+        errors.extend(f"snapshot: {e}" for e in snapshot["errors"])
     if not data:
         warnings.append("export array is empty")
     return {
@@ -162,6 +215,7 @@ def check(base_dir: Path) -> dict:
         "count": len(data),
         "unique_normalized_sites": len(keys),
         "duplicates": duplicates,
+        "snapshot": snapshot,
         "errors": errors,
         "warnings": warnings,
     }

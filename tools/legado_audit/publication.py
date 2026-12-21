@@ -29,23 +29,42 @@ def endpoints(meta):
 
 
 def excluded(source, meta):
+    # New female/genre filter handles dedicated sites and mixed discovery menus;
+    # keep checking evidence fields with the legacy adult/BL marker list.
+    from .genre_filter import apply_filter
+    if apply_filter(source, meta).get("action") == "drop":
+        return True
     ev = meta["evidence"]
-    fields = [value for key, value in source.items() if not key.startswith("_")]
-    fields.extend([ev.get("book_title"), ev.get("book_url"), ev.get("toc_url")])
+    fields = [ev.get("book_title"), ev.get("book_url"), ev.get("toc_url")]
     for sample in ev["samples"]:
         fields.extend([sample.get("chapter_name"), sample.get("final_url")])
     return any(flagged(v) for v in fields)
 
 
 def select(rows, results):
-    blocked = set((Path(__file__).resolve().parents[1] / 'excluded_sites.txt').read_text('utf8').splitlines())
+    from .genre_filter import filter_catalogue, all_blocked_hosts, label_is_dedicated
+    blocked = all_blocked_hosts()
     for record in results:
-        if flagged(record.get("name")):
+        if flagged(record.get("name")) or label_is_dedicated(record.get("name")):
             blocked.update((record.get("canonical_site_key"), record.get("site_key")))
     blocked.discard(None)
     blocked.discard("")
+    # Apply the female/romance/danmei and mixed-menu rules first so that a
+    # general site with female categories is sanitised instead of discarded by
+    # the legacy whole-source marker check.
+    catalogue = filter_catalogue([source for source, _ in rows], [meta for _, meta in rows], "publication_select")
+    # A filtered-out alias still taints the whole endpoint/site group (same rule
+    # as the legacy excluded() branch below).
+    for rec in catalogue["records"]:
+        if rec["action"] == "drop":
+            source, meta = rows[rec["original_index"]]
+            blocked.update(endpoints(meta))
+            blocked.update({meta.get("canonical_site_key"), site_key(source.get("bookSourceUrl"))})
+    blocked.discard(None)
+    blocked.discard("")
+    rows_after_filter = list(zip(catalogue["sources"], catalogue["metas"]))
     eligible = []
-    for source, meta in rows:
+    for source, meta in rows_after_filter:
         hosts = endpoints(meta)
         keys = hosts | {meta["canonical_site_key"], site_key(source["bookSourceUrl"])}
         if excluded(source, meta):

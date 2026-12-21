@@ -1,6 +1,6 @@
 {
   "generated_at": "2026-12-19T00:59:21Z",
-  "count": 89,
+  "count": 84,
   "items": [
     {
       "canonical_site_key": "23.225.143.232",
@@ -427,7 +427,8 @@
       "verified_at": "2026-12-18T23:11:14Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 女生分类推荐, 女强, 婚姻, 百合, 唯美, 穿越, 贵族, 校园, 布衣, 商战, 间谍, 同人, 文集"
       ],
       "evidence": {
         "access_path": "search",
@@ -500,7 +501,9 @@
       "retrieved_at": "2026-12-17T06:56:34.981992+00:00",
       "verified_at": "2026-12-19T00:13:52Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "冷淡三年，分手后被大佬追着宠",
@@ -894,7 +897,9 @@
       "retrieved_at": "2026-12-18T22:51:47Z",
       "verified_at": "2026-12-18T23:09:39Z",
       "stability_score": 74.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "凡人修仙：从柴房傻子开始",
@@ -1181,78 +1186,6 @@
       }
     },
     {
-      "canonical_site_key": "bgnovel.com",
-      "original_site_keys": [
-        "bgnovel.com"
-      ],
-      "site_aliased": false,
-      "bookSourceName": "言情小说5",
-      "bookSourceUrl": "https://m.bgnovel.com",
-      "candidate_id": "retry_c_9908405bca35a9a3",
-      "repo": "luanmuc/legado-book-sources",
-      "file": "books.json",
-      "source_url": "https://raw.githubusercontent.com/luanmuc/legado-book-sources/main/books.json",
-      "license": "MIT (repository README)",
-      "retrieved_at": "2026-12-16T09:30:13Z",
-      "verified_at": "2026-12-19T00:05:42Z",
-      "stability_score": 68.0,
-      "sanitization": [],
-      "evidence": {
-        "access_path": "explore",
-        "book_title": "哥哥是偏执狂",
-        "author": "作者：楚舟桃",
-        "book_url": "https://m.bgnovel.com/xiandaixiaoshuo/39621.html",
-        "toc_url": "https://m.bgnovel.com/xiandaixiaoshuo/39621.html",
-        "chapter_count": 73,
-        "toc_extra_pages": 0,
-        "sampled_indices": [
-          0,
-          57
-        ],
-        "samples": [
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://m.bgnovel.com/xiandaixiaoshuo/39621_0.html",
-            "pages": 1,
-            "chars": 4301,
-            "cjk": 3544,
-            "alnum": 166,
-            "text_ratio": 0.863,
-            "sha256": "f6199215e2b19a919b45b3475c7dea863d23394816a01e9a7c3d824ea6ef43c3",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 0,
-            "chapter_total": 73,
-            "chapter_name": "哥哥是偏执狂",
-            "chapter_url": "https://m.bgnovel.com/xiandaixiaoshuo/39621_0.html"
-          },
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://m.bgnovel.com/xiandaixiaoshuo/39621_57.html",
-            "pages": 1,
-            "chars": 4401,
-            "cjk": 3618,
-            "alnum": 157,
-            "text_ratio": 0.858,
-            "sha256": "bce843295e65afb538a8f55f8fb13665f293fc128ddc9bf64ba5880678380286",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 57,
-            "chapter_total": 73,
-            "chapter_name": "哥哥是偏执狂(58)",
-            "chapter_url": "https://m.bgnovel.com/xiandaixiaoshuo/39621_57.html"
-          }
-        ],
-        "redirects": []
-      }
-    },
-    {
       "canonical_site_key": "bgq99.cc",
       "original_site_keys": [
         "bqg99.cc",
@@ -1269,7 +1202,9 @@
       "retrieved_at": "2026-12-16T23:31:03Z",
       "verified_at": "2026-12-18T23:20:09Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 女生小说"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "寰宇之证",
@@ -1660,7 +1595,9 @@
       "retrieved_at": "2026-12-18T23:00:58Z",
       "verified_at": "2026-12-19T00:13:47Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情"
+      ],
       "evidence": {
         "access_path": "search",
         "book_title": "剑圣，从满级十字斩开始",
@@ -1732,7 +1669,9 @@
       "retrieved_at": "2026-12-18T22:57:39Z",
       "verified_at": "2026-12-18T23:51:27Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情"
+      ],
       "evidence": {
         "access_path": "search",
         "book_title": "人在半岛，离婚后我成为南韩财团掌门人\n\n \n\n \n作者：剑八两\n\n \n类型：都市言情\n\n \n状态：连载中\n\n \n更新：2026-12-04",
@@ -1804,7 +1743,9 @@
       "retrieved_at": "2026-12-18T22:56:24Z",
       "verified_at": "2026-12-19T00:28:10Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情"
+      ],
       "evidence": {
         "access_path": "search",
         "book_title": "神话版三国",
@@ -2032,7 +1973,8 @@
       "verified_at": "2026-12-18T23:27:34Z",
       "stability_score": 70.0,
       "sanitization": [
-        "removed loginUrl"
+        "removed loginUrl",
+        "Removed female/romance/BL categories from explore menu: 女生小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2128,7 +2070,8 @@
       "verified_at": "2026-12-18T23:28:05Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -2207,7 +2150,9 @@
       "retrieved_at": "2026-12-16T23:31:35Z",
       "verified_at": "2026-12-18T23:20:15Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情, 都市言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "诸天列车：登神制卡师",
@@ -2270,80 +2215,6 @@
       }
     },
     {
-      "canonical_site_key": "ciyuanji.com",
-      "original_site_keys": [
-        "ciyuanji.com"
-      ],
-      "site_aliased": false,
-      "bookSourceName": "🌸 次元姬",
-      "bookSourceUrl": "https://www.ciyuanji.com",
-      "candidate_id": "c_0b7d2d7f594ca44f",
-      "repo": "daiaji/LegadoBookSource",
-      "file": "完美精校.json",
-      "source_url": "https://raw.githubusercontent.com/daiaji/LegadoBookSource/main/%E5%AE%8C%E7%BE%8E%E7%B2%BE%E6%A0%A1.json",
-      "license": null,
-      "retrieved_at": "2026-12-18T22:55:41Z",
-      "verified_at": "2026-12-19T00:09:22Z",
-      "stability_score": 61.0,
-      "sanitization": [
-        "removed loginUrl"
-      ],
-      "evidence": {
-        "access_path": "search",
-        "book_title": "剑",
-        "author": "原创作家",
-        "book_url": "https://www.ciyuanji.com/b_d_12156.html",
-        "toc_url": "https://www.ciyuanji.com/b_d_12156.html",
-        "chapter_count": 4,
-        "toc_extra_pages": 0,
-        "sampled_indices": [
-          0,
-          2
-        ],
-        "samples": [
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://www.ciyuanji.com/chapter/12156_3430541.html",
-            "pages": 1,
-            "chars": 2951,
-            "cjk": 2635,
-            "alnum": 21,
-            "text_ratio": 0.9,
-            "sha256": "5d53c60321a3023ee59d0c02b7b5d7ff18025d5970c221344ab35e60cc6cc456",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 0,
-            "chapter_total": 4,
-            "chapter_name": "3",
-            "chapter_url": "https://www.ciyuanji.com/chapter/12156_3430541.html"
-          },
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://www.ciyuanji.com/chapter/12156_3428542.html",
-            "pages": 1,
-            "chars": 3121,
-            "cjk": 2851,
-            "alnum": 3,
-            "text_ratio": 0.914,
-            "sha256": "87a4d005b0a298887628967e6a8bdda1b01a08d1871eafe517b426c9e6af1ae7",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 2,
-            "chapter_total": 4,
-            "chapter_name": "二",
-            "chapter_url": "https://www.ciyuanji.com/chapter/12156_3428542.html"
-          }
-        ],
-        "redirects": []
-      }
-    },
-    {
       "canonical_site_key": "cuoceng.org",
       "original_site_keys": [
         "cuoceng.org"
@@ -2359,7 +2230,9 @@
       "retrieved_at": "2026-12-18T22:57:50Z",
       "verified_at": "2026-12-18T23:44:17Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 言情"
+      ],
       "evidence": {
         "access_path": "search",
         "book_title": "剑来",
@@ -2438,7 +2311,8 @@
       "verified_at": "2026-12-18T23:34:01Z",
       "stability_score": 70.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 言情小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2652,80 +2526,6 @@
       }
     },
     {
-      "canonical_site_key": "douhuawenxue.com",
-      "original_site_keys": [
-        "douhuawenxue.com"
-      ],
-      "site_aliased": false,
-      "bookSourceName": "豆花文学",
-      "bookSourceUrl": "https://www.douhuawenxue.com/",
-      "candidate_id": "c_2257a82f6bf65d94",
-      "repo": "Liunian06/Legado_BookSource",
-      "file": "BookSource/BookSource_20240323_Full.json",
-      "source_url": "https://raw.githubusercontent.com/Liunian06/Legado_BookSource/master/BookSource/BookSource_20240323_Full.json",
-      "license": "GPL-3.0",
-      "retrieved_at": "2026-12-18T22:57:39Z",
-      "verified_at": "2026-12-18T23:55:36Z",
-      "stability_score": 66.76,
-      "sanitization": [
-        "enabled=true"
-      ],
-      "evidence": {
-        "access_path": "search",
-        "book_title": "网游剑三之老板放过我",
-        "author": "翊重溟",
-        "book_url": "https://www.douhuawenxue.com/novel-592946",
-        "toc_url": "https://www.douhuawenxue.com/novel-592946",
-        "chapter_count": 102,
-        "toc_extra_pages": 0,
-        "sampled_indices": [
-          0,
-          80
-        ],
-        "samples": [
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://www.douhuawenxue.com/chapter/3744898",
-            "pages": 1,
-            "chars": 688,
-            "cjk": 578,
-            "alnum": 23,
-            "text_ratio": 0.874,
-            "sha256": "d3d6b9b4d68037dccc9d8ec12e3778ccb107ce31fd25abd6a1c954312b95b19f",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 0,
-            "chapter_total": 102,
-            "chapter_name": "1 菜，但有钱",
-            "chapter_url": "https://www.douhuawenxue.com/chapter/3744898"
-          },
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://www.douhuawenxue.com/chapter/3943254",
-            "pages": 1,
-            "chars": 748,
-            "cjk": 641,
-            "alnum": 18,
-            "text_ratio": 0.881,
-            "sha256": "b3c8786fc3be3b69ac71de6a62348a307bf0c50f1b816b24c0437973bf9089fa",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 80,
-            "chapter_total": 102,
-            "chapter_name": "81 一日如三秋",
-            "chapter_url": "https://www.douhuawenxue.com/chapter/3943254"
-          }
-        ],
-        "redirects": []
-      }
-    },
-    {
       "canonical_site_key": "douxsw.com",
       "original_site_keys": [
         "douxsw.com"
@@ -2741,7 +2541,9 @@
       "retrieved_at": "2026-12-16T13:15:50Z",
       "verified_at": "2026-12-18T23:12:55Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 女生"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "长生：我在教坊司千秋万载",
@@ -2813,7 +2615,9 @@
       "retrieved_at": "2026-12-16T13:01:55Z",
       "verified_at": "2026-12-18T23:12:55Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情, 都市言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "诸天列车：登神制卡师",
@@ -3034,7 +2838,9 @@
       "retrieved_at": "2026-12-18T22:57:50Z",
       "verified_at": "2026-12-19T00:23:51Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: ❀女频专区❀, 热门排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 最新排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 评分排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 现代言情, 古代言情, 浪漫青春, 玄幻言情"
+      ],
       "evidence": {
         "access_path": "search",
         "book_title": "绝世剑神",
@@ -3330,7 +3136,9 @@
       "retrieved_at": "2026-12-16T23:31:35Z",
       "verified_at": "2026-12-18T23:58:00Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情, 都市言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "我想躺平当保安，女神非要来纠缠",
@@ -3647,7 +3455,9 @@
       "retrieved_at": "2026-12-16T23:31:35Z",
       "verified_at": "2026-12-18T23:14:00Z",
       "stability_score": 64.76,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "从零开始",
@@ -3720,7 +3530,8 @@
       "verified_at": "2026-12-18T23:35:08Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 言情, 女生"
       ],
       "evidence": {
         "access_path": "search",
@@ -3796,7 +3607,8 @@
       "stability_score": 70.75,
       "sanitization": [
         "removed loginUrl",
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 言情, 女生, 言情, 女生"
       ],
       "evidence": {
         "access_path": "search",
@@ -3876,7 +3688,8 @@
       "verified_at": "2026-12-18T23:35:01Z",
       "stability_score": 70.0,
       "sanitization": [
-        "removed loginUrl"
+        "removed loginUrl",
+        "Removed female/romance/BL categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -3965,7 +3778,9 @@
       "retrieved_at": "2026-12-18T22:57:50Z",
       "verified_at": "2026-12-19T00:34:10Z",
       "stability_score": 73.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 恋爱, 乙女, 百合"
+      ],
       "evidence": {
         "access_path": "search",
         "book_title": "异世界剑仙",
@@ -4037,7 +3852,9 @@
       "retrieved_at": "2026-12-18T23:05:19Z",
       "verified_at": "2026-12-18T23:34:56Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "无敌剑道",
@@ -4303,7 +4120,9 @@
       "retrieved_at": "2026-12-18T22:57:39Z",
       "verified_at": "2026-12-18T23:14:48Z",
       "stability_score": 63.84,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 豪门总裁, 现代言情, 古代言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "师娘赶下山：九个师姐绝色倾城",
@@ -4376,7 +4195,8 @@
       "verified_at": "2026-12-18T23:22:33Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -4750,7 +4570,9 @@
       "retrieved_at": "2026-12-18T22:55:38Z",
       "verified_at": "2026-12-19T00:07:06Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 言情小说"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "749局守夜人？我乃道门真君！",
@@ -4822,96 +4644,6 @@
           {
             "from_host": "wap.qiqixs.info",
             "to_host": "wap.qiqixs.la",
-            "status": 301
-          }
-        ]
-      }
-    },
-    {
-      "canonical_site_key": "rdqsdy.cc",
-      "original_site_keys": [
-        "rdqsdy.net"
-      ],
-      "site_aliased": true,
-      "bookSourceName": "格格党",
-      "bookSourceUrl": "https://www.rdqsdy.net/",
-      "candidate_id": "c_1f3edb350f1cfd41",
-      "repo": "Co1dN1ght/yuedu-shuyuan",
-      "file": "jingxuan-top600.json",
-      "source_url": "https://raw.githubusercontent.com/Co1dN1ght/yuedu-shuyuan/main/jingxuan-top600.json",
-      "license": null,
-      "retrieved_at": "2026-12-18T23:01:33Z",
-      "verified_at": "2026-12-19T00:09:32Z",
-      "stability_score": 70.0,
-      "sanitization": [
-        "removed loginUrl"
-      ],
-      "evidence": {
-        "access_path": "explore",
-        "book_title": "诸天列车：登神制卡师",
-        "author": "荆山出玉",
-        "book_url": "https://www.rdqsdy.cc/rd/182189/",
-        "toc_url": "https://www.rdqsdy.cc/rd/182189/",
-        "chapter_count": 107,
-        "toc_extra_pages": 0,
-        "sampled_indices": [
-          0,
-          84
-        ],
-        "samples": [
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://www.rdqsdy.cc/read/182189/41459950.html",
-            "pages": 2,
-            "chars": 2827,
-            "cjk": 2394,
-            "alnum": 9,
-            "text_ratio": 0.85,
-            "sha256": "c41eedd1d2aacec7720b524a4892e7e893c671be60741aa4082a2a6cef7afe28",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 0,
-            "chapter_total": 107,
-            "chapter_name": "第一章 ：万物制卡·赶山刀",
-            "chapter_url": "https://www.rdqsdy.cc/read/182189/41459950.html"
-          },
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "https://www.rdqsdy.cc/read/182189/41460538.html",
-            "pages": 2,
-            "chars": 5384,
-            "cjk": 4716,
-            "alnum": 0,
-            "text_ratio": 0.876,
-            "sha256": "20125fa9aa8e6c9e5b182397a8df0d6fce6ff5161caa047d3dd8351156d41ec1",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 84,
-            "chapter_total": 107,
-            "chapter_name": "第八十五章 ：逃亡",
-            "chapter_url": "https://www.rdqsdy.cc/read/182189/41460538.html"
-          }
-        ],
-        "redirects": [
-          {
-            "from_host": "www.rdqsdy.net",
-            "to_host": "www.rdqsdy.cc",
-            "status": 301
-          },
-          {
-            "from_host": "www.rdqsdy.net",
-            "to_host": "www.rdqsdy.cc",
-            "status": 301
-          },
-          {
-            "from_host": "www.rdqsdy.net",
-            "to_host": "www.rdqsdy.cc",
             "status": 301
           }
         ]
@@ -5015,7 +4747,9 @@
       "retrieved_at": "2026-12-18T22:57:50Z",
       "verified_at": "2026-12-18T23:23:26Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 都市言情, 女生小说"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "冷宫护卫，开局签到易筋经大圆满",
@@ -5231,7 +4965,9 @@
       "retrieved_at": "2026-12-16T23:25:23Z",
       "verified_at": "2026-12-19T00:12:29Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 言情小说"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "<!DOCTYPE html>\n<html lang=\"zh\">\n<head>\n    <meta charset=\"UTF-8\">\n    <title>从解析太阳开始_从解析太阳开始免费阅读(竹围月色)TXT下载)_手机小说</title>\n    <meta name=\"keywords\" content=\"从解析太阳开始,从解析太阳开始免费阅读,竹围月色)TXT下载\" />\n    <me",
@@ -5305,7 +5041,8 @@
       "verified_at": "2026-12-19T00:18:36Z",
       "stability_score": 70.75,
       "sanitization": [
-        "removed loginUrl"
+        "removed loginUrl",
+        "Removed female/romance/BL categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5459,7 +5196,8 @@
       "verified_at": "2026-12-18T23:30:49Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5614,7 +5352,8 @@
       "sanitization": [
         "removed loginUrl",
         "disabled enabledCookieJar",
-        "Direct domain and chapter pagination verified"
+        "Direct domain and chapter pagination verified",
+        "Removed female/romance/BL categories from explore menu: 言情小说"
       ],
       "evidence": {
         "keyword": "没钱修什么仙",
@@ -5763,7 +5502,8 @@
       "verified_at": "2026-12-18T23:16:12Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5914,7 +5654,9 @@
       "retrieved_at": "2026-12-18T22:55:12Z",
       "verified_at": "2026-12-18T23:36:32Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 言情, 現言"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "被甩後，美女總裁賴上我",
@@ -5988,7 +5730,8 @@
       "verified_at": "2026-12-18T23:49:51Z",
       "stability_score": 70.0,
       "sanitization": [
-        "removed loginUrl"
+        "removed loginUrl",
+        "Removed female/romance/BL categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -6078,7 +5821,8 @@
       "verified_at": "2026-12-18T23:16:39Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 女生言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -6224,7 +5968,8 @@
       "verified_at": "2026-12-18T23:24:28Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 女生小说"
       ],
       "evidence": {
         "access_path": "search",
@@ -6297,7 +6042,9 @@
       "retrieved_at": "2026-12-18T22:54:18Z",
       "verified_at": "2026-12-18T23:31:32Z",
       "stability_score": 70.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 言情"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "一人两兽修仙，你来搞笑的？",
@@ -6393,7 +6140,8 @@
       "verified_at": "2026-12-19T00:13:14Z",
       "stability_score": 73.0,
       "sanitization": [
-        "disabled enabledCookieJar"
+        "disabled enabledCookieJar",
+        "Removed female/romance/BL categories from explore menu: 女生"
       ],
       "evidence": {
         "access_path": "search",
@@ -6454,80 +6202,6 @@
             "status": 301
           }
         ]
-      }
-    },
-    {
-      "canonical_site_key": "xianqihaotianmi.org",
-      "original_site_keys": [
-        "xianqihaotianmi.org"
-      ],
-      "site_aliased": false,
-      "bookSourceName": "言情小说#3",
-      "bookSourceUrl": "http://m.xianqihaotianmi.org#🎃",
-      "candidate_id": "c_1903ba9f6bca4ec1",
-      "repo": "feyakit/idj-booksource",
-      "file": "upstream/yiove-xingchen.json",
-      "source_url": "https://raw.githubusercontent.com/feyakit/idj-booksource/main/upstream/yiove-xingchen.json",
-      "license": "MIT",
-      "retrieved_at": "2026-12-18T22:56:30Z",
-      "verified_at": "2026-12-19T00:18:29Z",
-      "stability_score": 70.75,
-      "sanitization": [
-        "disabled enabledCookieJar"
-      ],
-      "evidence": {
-        "access_path": "search",
-        "book_title": "心剑辛剑星剑",
-        "author": "作者：引北方",
-        "book_url": "http://m.xianqihaotianmi.org/book/118684/",
-        "toc_url": "http://m.xianqihaotianmi.org/book_118684/all.html",
-        "chapter_count": 17,
-        "toc_extra_pages": 0,
-        "sampled_indices": [
-          0,
-          12
-        ],
-        "samples": [
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "http://m.xianqihaotianmi.org/book_118684/49593233.html",
-            "pages": 3,
-            "chars": 1564,
-            "cjk": 1385,
-            "alnum": 4,
-            "text_ratio": 0.888,
-            "sha256": "e5dc2a7efe19498ebfb12b171ce033af03605db2065b3fff401f440086283edf",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 0,
-            "chapter_total": 17,
-            "chapter_name": "保重",
-            "chapter_url": "http://m.xianqihaotianmi.org/book_118684/49593233.html"
-          },
-          {
-            "status": "ok",
-            "http_status": 200,
-            "final_url": "http://m.xianqihaotianmi.org/book_118684/49593245.html",
-            "pages": 3,
-            "chars": 2093,
-            "cjk": 1761,
-            "alnum": 4,
-            "text_ratio": 0.843,
-            "sha256": "d065111be91b6946eba120de8c65113e074f961a10b9b5d8d68cc525e9e81ce1",
-            "ok": true,
-            "reason": "ok",
-            "category": "ok",
-            "detail": "valid text",
-            "chapter_index": 12,
-            "chapter_total": 17,
-            "chapter_name": "白袍男子的记忆",
-            "chapter_url": "http://m.xianqihaotianmi.org/book_118684/49593245.html"
-          }
-        ],
-        "redirects": []
       }
     },
     {
@@ -6788,7 +6462,9 @@
       "retrieved_at": "2026-12-16T09:30:13Z",
       "verified_at": "2026-12-19T00:32:20Z",
       "stability_score": 68.0,
-      "sanitization": [],
+      "sanitization": [
+        "Removed female/romance/BL categories from explore menu: 女频"
+      ],
       "evidence": {
         "access_path": "explore",
         "book_title": "仙本小人",

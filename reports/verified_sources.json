@@ -1,5 +1,5 @@
 {
-  "sha256": "da7208c5b0c63e75ed45d6bab1622e092a613b3f8446fbb88fb8a9ddf3b41b24",
+  "sha256": "e35f249339f71baf833e42dd8e95aa708ce354a6a08a31d7aa12d82b7c577383",
   "results": [
     {
       "candidate_id": "c_0857cea84e194172",
@@ -77,11 +77,6 @@
       "status": "passed"
     },
     {
-      "candidate_id": "retry_c_9908405bca35a9a3",
-      "access_path": "explore",
-      "status": "passed"
-    },
-    {
       "candidate_id": "retry_c_ea52881266076da1",
       "access_path": "explore",
       "status": "passed"
@@ -147,11 +142,6 @@
       "status": "passed"
     },
     {
-      "candidate_id": "c_0b7d2d7f594ca44f",
-      "access_path": "search",
-      "status": "passed"
-    },
-    {
       "candidate_id": "c_10ec249862d9381c",
       "access_path": "search",
       "status": "passed"
@@ -168,11 +158,6 @@
     },
     {
       "candidate_id": "c_494124852c7249d9",
-      "access_path": "search",
-      "status": "passed"
-    },
-    {
-      "candidate_id": "c_2257a82f6bf65d94",
       "access_path": "search",
       "status": "passed"
     },
@@ -312,11 +297,6 @@
       "status": "passed"
     },
     {
-      "candidate_id": "c_1f3edb350f1cfd41",
-      "access_path": "explore",
-      "status": "passed"
-    },
-    {
       "candidate_id": "c_05d6580c583d8384",
       "access_path": "search",
       "status": "passed"
@@ -413,11 +393,6 @@
     },
     {
       "candidate_id": "c_07f301ea0e02b4f5",
-      "access_path": "search",
-      "status": "passed"
-    },
-    {
-      "candidate_id": "c_1903ba9f6bca4ec1",
       "access_path": "search",
       "status": "passed"
     },

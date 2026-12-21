@@ -140,6 +140,12 @@ def review(merge=False):
               [x["chars"] for x in ev["samples"]])
         if decision != "eligible":
             continue
+        from legado_audit.genre_filter import apply_filter
+        filtered = apply_filter(src, {"evidence": ev})
+        if filtered["action"] == "drop":
+            verdicts[result["id"]] = "female_filtered"
+            continue
+        src = filtered["source"]
         host = next(iter(endpoints(dict(evidence=ev))))
         key = site_key(src["bookSourceUrl"])
         cid = "retry_"+result["id"]

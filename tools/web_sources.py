@@ -181,6 +181,7 @@ def merge(approved):
     """Merge explicitly reviewed candidate IDs, and never replace a prior site."""
     from prepare_release import EXPORT, META, REPORT, write, sites
     from legado_audit.publication import endpoints, excluded
+    from legado_audit.genre_filter import apply_filter, meta_with_filter_notes
     review = json.loads((CACHE/"review.json").read_bytes())
     manifest = json.loads(META.read_bytes())
     data = json.loads(EXPORT.read_bytes())
@@ -196,6 +197,11 @@ def merge(approved):
             continue
         keys = endpoints(meta) | {site_key(source["bookSourceUrl"])}
         blocked = set(Path("tools/excluded_sites.txt").read_text("utf8").splitlines())
+        filtered = apply_filter(source, meta)
+        if filtered["action"] == "drop":
+            raise ValueError("conflict: female/genre filter: " + cid)
+        source = filtered["source"]
+        meta = meta_with_filter_notes(meta, filtered)
         if (seen | blocked) & keys or excluded(source, meta) or len(endpoints(meta)) != 1:
             raise ValueError("conflict: " + cid)
         seen.update(keys)
