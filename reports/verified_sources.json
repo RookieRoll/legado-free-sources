@@ -1,5 +1,5 @@
 {
-  "sha256": "e35f249339f71baf833e42dd8e95aa708ce354a6a08a31d7aa12d82b7c577383",
+  "sha256": "d02f32e5bd4f40d9d94a604b6e485442273d213dea6a3f8408ae25f9acf66912",
   "results": [
     {
       "candidate_id": "c_0857cea84e194172",
@@ -139,6 +139,11 @@
     {
       "candidate_id": "retry_c_d427a831dcdfe067",
       "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_0b7d2d7f594ca44f",
+      "access_path": "search",
       "status": "passed"
     },
     {
@@ -293,6 +298,11 @@
     },
     {
       "candidate_id": "c_0983d8d389eb961c",
+      "access_path": "explore",
+      "status": "passed"
+    },
+    {
+      "candidate_id": "c_1f3edb350f1cfd41",
       "access_path": "explore",
       "status": "passed"
     },

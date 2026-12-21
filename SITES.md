@@ -1,6 +1,6 @@
 # 阅读书源网站清单
 
-共 84 条。入口取自阅读 App 配置，正文域名取自实际抽查章节。搜索和发现表示本次验证走通的路径。
+共 86 条。入口取自阅读 App 配置，正文域名取自实际抽查章节。搜索和发现表示本次验证走通的路径。
 
 | 书源名 | 配置入口 | 正文域名 | 验证路径 | 上游仓库 |
 | --- | --- | --- | --- | --- |
@@ -34,6 +34,7 @@
 | 手机版平板电子书网 | wap.qiqixs.info | wap.qiqixs.la | 发现 | huanqingsha/legado-book-sources |
 | 抖音小说 | m.douxsw.com | m.douxsw.com | 发现 | qunquanrui-coder/LegadoReader-iOS |
 | 新暖才文学网 | m.xncwxw.net | m.xncwxw.net | 搜索 | gxjxzhoo/legado-sources |
+| 格格党 | www.rdqsdy.net | www.rdqsdy.cc | 发现 | Co1dN1ght/yuedu-shuyuan |
 | 梦想文学 | www.mxjtedu.com | www.mxjtedu.com | 搜索 | Lcfyn/legado-sources |
 | 梧桐中文 | www.wtzw.com | www.wtzw.com | 搜索 | qq4284377/legado-sources |
 | 武侠小说网 wuxiayue.com | www.wuxiayue.com | www.wuxiayue.com | 搜索 | OrphyWang/personal-legado-ios |
@@ -72,6 +73,7 @@
 | 饿狼小说2 | m.elkoparts.info | m.elkoparts.info | 搜索 | OrphyWang/personal-legado-ios |
 | 🌀笔趣阁DO | www.downcg.org | www.downcg.org | 发现 | adminguesta/legado-sources |
 | 🌸 三掌门小说 | m2.3zm.la | wap.3zmtxt.cc | 发现 | Liunian06/Legado_BookSource |
+| 🌸 次元姬 | www.ciyuanji.com | www.ciyuanji.com | 搜索 | daiaji/LegadoBookSource |
 | 🍁笔趣阁㊸ | www.bqg999.cc | www.bgq99.cc | 发现 | ZGQ-inc/source_repo |
 | 🍺 天天书吧 | www.ttshuba.net | www.ttshuba.cc | 发现 | daiaji/LegadoBookSource |
 | 🍺 爱看小说 | www.aikantxt.co | www.xtxtaikan.com | 发现 | ZGQ-inc/source_repo |

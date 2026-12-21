@@ -14,7 +14,7 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 from legado_audit.rules import detect_js_unsupported
-from legado_audit.genre_filter import apply_filter
+from legado_audit.genre_filter import apply_filter, apply_female_filter
 from legado_audit.sites import site_key
 
 
@@ -50,9 +50,9 @@ def check_snapshot(base_dir: Path) -> dict | None:
             errors.append(f"snapshot[{i}] missing ruleContent.content")
         if "loginUrl" in item:
             errors.append(f"snapshot[{i}] still has loginUrl")
-        result = apply_filter(item)
+        result = apply_female_filter(item)
         if result["action"] != "keep":
-            errors.append(f"snapshot[{i}] fails female/genre filter: {result['action']} {result['reasons']} {result['removed_categories'][:5]}")
+            errors.append(f"snapshot[{i}] fails female-only filter: {result['action']} {result['reasons']} {result['removed_categories'][:5]}")
         sk = site_key(url or "")
         if not sk:
             errors.append(f"snapshot[{i}] cannot normalize site key")

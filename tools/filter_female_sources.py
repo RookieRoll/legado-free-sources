@@ -39,16 +39,26 @@ def write_json(path: Path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
-def main():
-    default = json.loads(DEFAULT_JSON.read_text(encoding="utf-8"))
-    default_meta = json.loads(DEFAULT_META.read_text(encoding="utf-8"))
-    snapshot = json.loads(SNAPSHOT_JSON.read_text(encoding="utf-8"))
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--default-input", type=Path, default=DEFAULT_JSON,
+                        help="pre-filter default JSON (defaults to dist/legado-free-text-sources.json)")
+    parser.add_argument("--default-meta-input", type=Path, default=DEFAULT_META,
+                        help="pre-filter default metadata (defaults to dist/legado-free-text-sources.meta.json)")
+    parser.add_argument("--snapshot-input", type=Path, default=SNAPSHOT_JSON,
+                        help="pre-filter snapshot JSON (defaults to dist/refresh-20261220/legado-free-text-sources.json)")
+    args = parser.parse_args(argv)
+    default = json.loads(args.default_input.read_text(encoding="utf-8"))
+    default_meta = json.loads(args.default_meta_input.read_text(encoding="utf-8"))
+    snapshot = json.loads(args.snapshot_input.read_text(encoding="utf-8"))
     before = {
-        "default_json": sha(DEFAULT_JSON), "default_meta": sha(DEFAULT_META), "snapshot_json": sha(SNAPSHOT_JSON),
+        "default_json": sha(args.default_input), "default_meta": sha(args.default_meta_input),
+        "snapshot_json": sha(args.snapshot_input),
         "default_count": len(default), "snapshot_count": len(snapshot),
     }
-    rd = filter_catalogue(default, default_meta["items"], "default")
-    rs = filter_catalogue(snapshot, None, "snapshot")
+    rd = filter_catalogue(default, default_meta["items"], "default", legacy=True)
+    rs = filter_catalogue(snapshot, None, "snapshot", legacy=False)
 
     # Default export + aligned metadata.
     DEFAULT_JSON.write_text(json.dumps(rd["sources"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -77,6 +87,10 @@ def main():
     recon = {
         "generated_at": now(),
         "note": "UNCOMMITTED reconciliation map for the manager. Original index refers to the pre-filter file order. Use action=drop/modify records to sync local metadata/backups; raw caches are not included.",
+        "policies": {
+            "default": "legacy default-list publication restrictions (legacy blocklist + flagged markers) plus female/romance/danmei filter",
+            "snapshot": "female/romance/danmei dedicated-site and discovery-category filter only; no legacy blocklist or adult/BL flags applied",
+        },
         "source_paths": {
             "default": "dist/legado-free-text-sources.json",
             "default_meta": "dist/legado-free-text-sources.meta.json",

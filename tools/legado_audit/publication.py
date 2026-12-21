@@ -52,9 +52,9 @@ def select(rows, results):
     # Apply the female/romance/danmei and mixed-menu rules first so that a
     # general site with female categories is sanitised instead of discarded by
     # the legacy whole-source marker check.
-    catalogue = filter_catalogue([source for source, _ in rows], [meta for _, meta in rows], "publication_select")
-    # A filtered-out alias still taints the whole endpoint/site group (same rule
-    # as the legacy excluded() branch below).
+    catalogue = filter_catalogue([source for source, _ in rows], [meta for _, meta in rows], "publication_select", legacy=True)
+    # A filtered-out site/alias still taints the whole endpoint/site group (same
+    # rule as the legacy excluded() branch below).
     for rec in catalogue["records"]:
         if rec["action"] == "drop":
             source, meta = rows[rec["original_index"]]

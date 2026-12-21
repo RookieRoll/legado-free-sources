@@ -1,6 +1,6 @@
 {
   "generated_at": "2026-12-19T00:59:21Z",
-  "count": 84,
+  "count": 86,
   "items": [
     {
       "canonical_site_key": "23.225.143.232",
@@ -428,7 +428,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 女生分类推荐, 女强, 婚姻, 百合, 唯美, 穿越, 贵族, 校园, 布衣, 商战, 间谍, 同人, 文集"
+        "Removed female/romance/danmei categories from explore menu: 女生分类推荐, 女强, 婚姻, 百合, 唯美, 穿越, 贵族, 校园, 布衣, 商战, 间谍, 同人, 文集"
       ],
       "evidence": {
         "access_path": "search",
@@ -502,7 +502,7 @@
       "verified_at": "2026-12-19T00:13:52Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -898,7 +898,7 @@
       "verified_at": "2026-12-18T23:09:39Z",
       "stability_score": 74.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -1203,7 +1203,7 @@
       "verified_at": "2026-12-18T23:20:09Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 女生小说"
+        "Removed female/romance/danmei categories from explore menu: 女生小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -1596,7 +1596,7 @@
       "verified_at": "2026-12-19T00:13:47Z",
       "stability_score": 73.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -1670,7 +1670,7 @@
       "verified_at": "2026-12-18T23:51:27Z",
       "stability_score": 73.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -1744,7 +1744,7 @@
       "verified_at": "2026-12-19T00:28:10Z",
       "stability_score": 73.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -1974,7 +1974,7 @@
       "stability_score": 70.0,
       "sanitization": [
         "removed loginUrl",
-        "Removed female/romance/BL categories from explore menu: 女生小说"
+        "Removed female/romance/danmei categories from explore menu: 女生小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2071,7 +2071,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -2151,7 +2151,7 @@
       "verified_at": "2026-12-18T23:20:15Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情, 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情, 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2215,6 +2215,80 @@
       }
     },
     {
+      "canonical_site_key": "ciyuanji.com",
+      "original_site_keys": [
+        "ciyuanji.com"
+      ],
+      "site_aliased": false,
+      "bookSourceName": "🌸 次元姬",
+      "bookSourceUrl": "https://www.ciyuanji.com",
+      "candidate_id": "c_0b7d2d7f594ca44f",
+      "repo": "daiaji/LegadoBookSource",
+      "file": "完美精校.json",
+      "source_url": "https://raw.githubusercontent.com/daiaji/LegadoBookSource/main/%E5%AE%8C%E7%BE%8E%E7%B2%BE%E6%A0%A1.json",
+      "license": null,
+      "retrieved_at": "2026-12-18T22:55:41Z",
+      "verified_at": "2026-12-19T00:09:22Z",
+      "stability_score": 61.0,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "search",
+        "book_title": "剑",
+        "author": "原创作家",
+        "book_url": "https://www.ciyuanji.com/b_d_12156.html",
+        "toc_url": "https://www.ciyuanji.com/b_d_12156.html",
+        "chapter_count": 4,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          2
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.ciyuanji.com/chapter/12156_3430541.html",
+            "pages": 1,
+            "chars": 2951,
+            "cjk": 2635,
+            "alnum": 21,
+            "text_ratio": 0.9,
+            "sha256": "5d53c60321a3023ee59d0c02b7b5d7ff18025d5970c221344ab35e60cc6cc456",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 4,
+            "chapter_name": "3",
+            "chapter_url": "https://www.ciyuanji.com/chapter/12156_3430541.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.ciyuanji.com/chapter/12156_3428542.html",
+            "pages": 1,
+            "chars": 3121,
+            "cjk": 2851,
+            "alnum": 3,
+            "text_ratio": 0.914,
+            "sha256": "87a4d005b0a298887628967e6a8bdda1b01a08d1871eafe517b426c9e6af1ae7",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 2,
+            "chapter_total": 4,
+            "chapter_name": "二",
+            "chapter_url": "https://www.ciyuanji.com/chapter/12156_3428542.html"
+          }
+        ],
+        "redirects": []
+      }
+    },
+    {
       "canonical_site_key": "cuoceng.org",
       "original_site_keys": [
         "cuoceng.org"
@@ -2231,7 +2305,7 @@
       "verified_at": "2026-12-18T23:44:17Z",
       "stability_score": 73.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -2312,7 +2386,7 @@
       "stability_score": 70.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 言情小说"
+        "Removed female/romance/danmei categories from explore menu: 言情小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2542,7 +2616,7 @@
       "verified_at": "2026-12-18T23:12:55Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 女生"
+        "Removed female/romance/danmei categories from explore menu: 女生"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2616,7 +2690,7 @@
       "verified_at": "2026-12-18T23:12:55Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情, 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情, 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -2839,7 +2913,7 @@
       "verified_at": "2026-12-19T00:23:51Z",
       "stability_score": 73.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: ❀女频专区❀, 热门排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 最新排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 评分排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 现代言情, 古代言情, 浪漫青春, 玄幻言情"
+        "Removed female/romance/danmei categories from explore menu: ❀女频专区❀, 热门排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 最新排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 评分排行, 现代言情, 古代言情, 浪漫青春, 玄幻言情, 仙侠奇缘, N次い元, 现代言情, 古代言情, 玄幻言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -3137,7 +3211,7 @@
       "verified_at": "2026-12-18T23:58:00Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情, 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情, 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -3456,7 +3530,7 @@
       "verified_at": "2026-12-18T23:14:00Z",
       "stability_score": 64.76,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -3531,7 +3605,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 言情, 女生"
+        "Removed female/romance/danmei categories from explore menu: 言情, 女生"
       ],
       "evidence": {
         "access_path": "search",
@@ -3608,7 +3682,7 @@
       "sanitization": [
         "removed loginUrl",
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 言情, 女生, 言情, 女生"
+        "Removed female/romance/danmei categories from explore menu: 言情, 女生, 言情, 女生"
       ],
       "evidence": {
         "access_path": "search",
@@ -3689,7 +3763,7 @@
       "stability_score": 70.0,
       "sanitization": [
         "removed loginUrl",
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -3779,7 +3853,7 @@
       "verified_at": "2026-12-19T00:34:10Z",
       "stability_score": 73.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 恋爱, 乙女, 百合"
+        "Removed female/romance/danmei categories from explore menu: 乙女, 百合"
       ],
       "evidence": {
         "access_path": "search",
@@ -3853,7 +3927,7 @@
       "verified_at": "2026-12-18T23:34:56Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -4121,7 +4195,7 @@
       "verified_at": "2026-12-18T23:14:48Z",
       "stability_score": 63.84,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 豪门总裁, 现代言情, 古代言情"
+        "Removed female/romance/danmei categories from explore menu: 现代言情, 古代言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -4196,7 +4270,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -4571,7 +4645,7 @@
       "verified_at": "2026-12-19T00:07:06Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 言情小说"
+        "Removed female/romance/danmei categories from explore menu: 言情小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -4644,6 +4718,96 @@
           {
             "from_host": "wap.qiqixs.info",
             "to_host": "wap.qiqixs.la",
+            "status": 301
+          }
+        ]
+      }
+    },
+    {
+      "canonical_site_key": "rdqsdy.cc",
+      "original_site_keys": [
+        "rdqsdy.net"
+      ],
+      "site_aliased": true,
+      "bookSourceName": "格格党",
+      "bookSourceUrl": "https://www.rdqsdy.net/",
+      "candidate_id": "c_1f3edb350f1cfd41",
+      "repo": "Co1dN1ght/yuedu-shuyuan",
+      "file": "jingxuan-top600.json",
+      "source_url": "https://raw.githubusercontent.com/Co1dN1ght/yuedu-shuyuan/main/jingxuan-top600.json",
+      "license": null,
+      "retrieved_at": "2026-12-18T23:01:33Z",
+      "verified_at": "2026-12-19T00:09:32Z",
+      "stability_score": 70.0,
+      "sanitization": [
+        "removed loginUrl"
+      ],
+      "evidence": {
+        "access_path": "explore",
+        "book_title": "诸天列车：登神制卡师",
+        "author": "荆山出玉",
+        "book_url": "https://www.rdqsdy.cc/rd/182189/",
+        "toc_url": "https://www.rdqsdy.cc/rd/182189/",
+        "chapter_count": 107,
+        "toc_extra_pages": 0,
+        "sampled_indices": [
+          0,
+          84
+        ],
+        "samples": [
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.rdqsdy.cc/read/182189/41459950.html",
+            "pages": 2,
+            "chars": 2827,
+            "cjk": 2394,
+            "alnum": 9,
+            "text_ratio": 0.85,
+            "sha256": "c41eedd1d2aacec7720b524a4892e7e893c671be60741aa4082a2a6cef7afe28",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 0,
+            "chapter_total": 107,
+            "chapter_name": "第一章 ：万物制卡·赶山刀",
+            "chapter_url": "https://www.rdqsdy.cc/read/182189/41459950.html"
+          },
+          {
+            "status": "ok",
+            "http_status": 200,
+            "final_url": "https://www.rdqsdy.cc/read/182189/41460538.html",
+            "pages": 2,
+            "chars": 5384,
+            "cjk": 4716,
+            "alnum": 0,
+            "text_ratio": 0.876,
+            "sha256": "20125fa9aa8e6c9e5b182397a8df0d6fce6ff5161caa047d3dd8351156d41ec1",
+            "ok": true,
+            "reason": "ok",
+            "category": "ok",
+            "detail": "valid text",
+            "chapter_index": 84,
+            "chapter_total": 107,
+            "chapter_name": "第八十五章 ：逃亡",
+            "chapter_url": "https://www.rdqsdy.cc/read/182189/41460538.html"
+          }
+        ],
+        "redirects": [
+          {
+            "from_host": "www.rdqsdy.net",
+            "to_host": "www.rdqsdy.cc",
+            "status": 301
+          },
+          {
+            "from_host": "www.rdqsdy.net",
+            "to_host": "www.rdqsdy.cc",
+            "status": 301
+          },
+          {
+            "from_host": "www.rdqsdy.net",
+            "to_host": "www.rdqsdy.cc",
             "status": 301
           }
         ]
@@ -4748,7 +4912,7 @@
       "verified_at": "2026-12-18T23:23:26Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 都市言情, 女生小说"
+        "Removed female/romance/danmei categories from explore menu: 都市言情, 女生小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -4966,7 +5130,7 @@
       "verified_at": "2026-12-19T00:12:29Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 言情小说"
+        "Removed female/romance/danmei categories from explore menu: 言情小说"
       ],
       "evidence": {
         "access_path": "explore",
@@ -5042,7 +5206,7 @@
       "stability_score": 70.75,
       "sanitization": [
         "removed loginUrl",
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5197,7 +5361,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5353,7 +5517,7 @@
         "removed loginUrl",
         "disabled enabledCookieJar",
         "Direct domain and chapter pagination verified",
-        "Removed female/romance/BL categories from explore menu: 言情小说"
+        "Removed female/romance/danmei categories from explore menu: 言情小说"
       ],
       "evidence": {
         "keyword": "没钱修什么仙",
@@ -5503,7 +5667,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5655,7 +5819,7 @@
       "verified_at": "2026-12-18T23:36:32Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 言情, 現言"
+        "Removed female/romance/danmei categories from explore menu: 言情, 現言"
       ],
       "evidence": {
         "access_path": "explore",
@@ -5731,7 +5895,7 @@
       "stability_score": 70.0,
       "sanitization": [
         "removed loginUrl",
-        "Removed female/romance/BL categories from explore menu: 都市言情"
+        "Removed female/romance/danmei categories from explore menu: 都市言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -5822,7 +5986,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 女生言情"
+        "Removed female/romance/danmei categories from explore menu: 女生言情"
       ],
       "evidence": {
         "access_path": "search",
@@ -5969,7 +6133,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 女生小说"
+        "Removed female/romance/danmei categories from explore menu: 女生小说"
       ],
       "evidence": {
         "access_path": "search",
@@ -6043,7 +6207,7 @@
       "verified_at": "2026-12-18T23:31:32Z",
       "stability_score": 70.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 言情"
+        "Removed female/romance/danmei categories from explore menu: 言情"
       ],
       "evidence": {
         "access_path": "explore",
@@ -6141,7 +6305,7 @@
       "stability_score": 73.0,
       "sanitization": [
         "disabled enabledCookieJar",
-        "Removed female/romance/BL categories from explore menu: 女生"
+        "Removed female/romance/danmei categories from explore menu: 女生"
       ],
       "evidence": {
         "access_path": "search",
@@ -6463,7 +6627,7 @@
       "verified_at": "2026-12-19T00:32:20Z",
       "stability_score": 68.0,
       "sanitization": [
-        "Removed female/romance/BL categories from explore menu: 女频"
+        "Removed female/romance/danmei categories from explore menu: 女频"
       ],
       "evidence": {
         "access_path": "explore",
