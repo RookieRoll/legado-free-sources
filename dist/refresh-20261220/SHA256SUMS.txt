@@ -1,0 +1,2 @@
+371057762660d4cad0cd065d8794eb9342e88e56a6ad7ecb708bf93c8f9a0236  legado-free-text-sources.json
+72ac481f66e074b81750d129ef978a85538e4deb05a50fc24a0b66def7c9b937  legado-free-text-sources.new-only.json
