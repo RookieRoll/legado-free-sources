@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -25,6 +26,25 @@ SOURCES_WORKFLOW = ROOT / ".github" / "workflows" / "sources.yml"
 KOTLIN = ROOT / "ci" / "md3-pilot" / "Md3PilotInstrumentedTest.kt"
 UPSTREAM_PATCH = ROOT / "ci" / "md3-pilot" / "upstream-observation.patch"
 COMMIT = "b63553c9c59436c1eb95900814c019776f830f12"
+DIAGNOSTIC_STAGES = {
+    "PRE_SCRIPT", "SCRIPT_BOOTSTRAP", "PREPARE_OUTPUT", "CONFIG_VALIDATE",
+    "ADB_ROOT", "ADB_WAIT_DEVICE", "ADB_BOOT_CHECK", "ADB_ROOT_UID",
+    "APK_FIND", "APK_INSTALL_APP", "APK_INSTALL_TEST", "APP_UID_RESOLVE",
+    "RUNNER_RESOLVE", "PROXY_CLEAR", "DEBUG_LOG_SET_RUNTIME",
+    "DEBUG_LOG_SET_PERSIST", "LOGCAT_LIMIT", "LOGCAT_CLEAR",
+    "DEBUG_LOG_VERIFY", "PROXY_VERIFY", "SELF_POLICY_APPLY",
+    "SELF_POLICY_VERIFY", "DEVICE_FILES_CLEAN", "SELF_RUN", "SELF_PULL",
+    "SELF_VERIFY", "SELF_INSTALL", "EXTERNAL_PREPARE",
+    "SELF_POLICY_REMOVE", "EXTERNAL_POLICY_APPLY",
+    "EXTERNAL_POLICY_VERIFY", "CANARY_START", "CANARY_POSITIVE_CONTROL",
+    "PLAN_PUSH", "EXTERNAL_RUN", "EXTERNAL_PULL", "CANARY_VERIFY",
+    "EXTERNAL_RESULT_CHECK", "EXTERNAL_VERIFY", "EXTERNAL_INSTALL",
+    "COMPLETE",
+}
+PRE_SCRIPT_DIAGNOSTIC = (
+    '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"PRE_SCRIPT",'
+    '"result":"running","exit_code":null}'
+)
 GIT_BASH = Path(r"D:\Program Files\Git\bin\bash.exe")
 GIT_CYGPATH = Path(r"D:\Program Files\Git\usr\bin\cygpath.exe")
 BASH = shutil.which("bash") or (str(GIT_BASH) if GIT_BASH.exists() else None)
@@ -41,61 +61,106 @@ def _bash_path(path: Path) -> str:
     return path.as_posix()
 
 
-FAKE_ADB = """#!/usr/bin/env bash
-set -euo pipefail
-cmd="${1:-}"
-if [ "$cmd" = "pull" ]; then
-  src="$2"; dst="$3"
-  cp "$FAKE_DEVICE_DIR/$(basename "$src")" "$dst"
-  exit 0
-fi
-if [ "$cmd" = "shell" ]; then
-  shift
-  text="$*"
-  case "$text" in
-    *"getprop sys.boot_completed"*) echo 1; exit 0 ;;
-    *"id -u"*) echo 0; exit 0 ;;
-    *"getprop log.tag.sourceDebug"*|*"getprop persist.log.tag.sourceDebug"*)
-      printf '%s\\n' "${FAKE_ADB_LOG_PROP:-ERROR}"; exit 0 ;;
-    *"pm list packages -U io.legato.kazusa.debug"*)
-      echo "package:io.legato.kazusa.debug uid:10123"; exit 0 ;;
-    *"pm list instrumentation"*)
-      echo "instrumentation:io.legado.app.test/androidx.test.runner.AndroidJUnitRunner (target=io.legato.kazusa.debug)"
-      exit 0 ;;
-    *"settings get global http_proxy"*) echo ":0"; exit 0 ;;
-    *"settings get global "*) echo "null"; exit 0 ;;
-    *"setprop log.tag.sourceDebug"*|*"setprop persist.log.tag.sourceDebug"*)
-      if [ "${FAKE_ADB_SETPROP_FAIL:-0}" = "1" ]; then exit 1; fi
-      exit 0 ;;
-    *"logcat -G 256K"*|*"logcat -c"*)
-      if [ "${FAKE_ADB_LOGCAT_FAIL:-0}" = "1" ]; then exit 1; fi
-      exit 0 ;;
-    *"toybox nc"*)
-      if [ "${FAKE_ADB_CONTROL:-ok}" != "ok" ]; then exit 1; fi
-      rest="${text#*toybox nc}"
-      case "$rest" in *"10.0.2.2 "*) ;; *) exit 1 ;; esac
-      rest="${rest#*10.0.2.2 }"
-      port="${rest%% *}"
-      [[ "$port" =~ ^[0-9]+$ ]]
-      python3 -c 'import socket,sys; s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),2); s.close()' "$port"
-      exit 0 ;;
-    *"am instrument"*)
-      if [[ "$text" == *"Md3PilotSampleInstrumentedTest"* ]]; then
-        cp "$FAKE_SAMPLE_SUMMARY" "$FAKE_DEVICE_DIR/md3-pilot-sample-summary.json"
-        if [ "${FAKE_ADB_SAMPLE_HIT:-0}" = "1" ]; then
-          rest="${text#*md3CanaryPort }"
-          port="${rest%% *}"
-          [[ "$port" =~ ^[0-9]+$ ]]
-          python3 -c 'import socket,sys; s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),2); s.close()' "$port"
-        fi
-      else
-        cp "$FAKE_SELF_SUMMARY" "$FAKE_DEVICE_DIR/md3-pilot-summary.json"
-      fi
-      exit 0 ;;
-    *) exit 0 ;;
-  esac
-fi
-exit 0
+FAKE_ADB = """#!/usr/bin/env python3
+import os, pathlib, shutil, socket, sys, time
+
+args = sys.argv[1:]
+def env(name, default="0"):
+    return os.environ.get(name, default)
+def emit(value):
+    sys.stdout.write(str(value) + "\\n")
+def connect(port):
+    sock = socket.create_connection(("127.0.0.1", int(port)), 2)
+    sock.close()
+
+if not args:
+    raise SystemExit(0)
+cmd = args[0]
+if cmd == "root":
+    raise SystemExit(1 if env("FAKE_ADB_ROOT_FAIL", "0") == "1" else 0)
+if cmd == "install":
+    raise SystemExit(1 if env("FAKE_ADB_INSTALL_FAIL", "0") == "1" else 0)
+if cmd == "pull":
+    try:
+        src = pathlib.Path(env("FAKE_DEVICE_DIR")) / pathlib.Path(args[1]).name
+        shutil.copyfile(src, args[2])
+    except OSError:
+        raise SystemExit(1)
+    raise SystemExit(0)
+if cmd == "shell":
+    text = " ".join(args[1:])
+    if "getprop sys.boot_completed" in text:
+        emit("1"); raise SystemExit(0)
+    if "id -u" in text:
+        emit("0"); raise SystemExit(0)
+    if "getprop log.tag.sourceDebug" in text or "getprop persist.log.tag.sourceDebug" in text:
+        emit(env("FAKE_ADB_LOG_PROP", "ERROR")); raise SystemExit(0)
+    if "pm list packages -U io.legato.kazusa.debug" in text:
+        emit("package:io.legato.kazusa.debug uid:10123"); raise SystemExit(0)
+    if "pm list instrumentation" in text:
+        if env("FAKE_ADB_RUNNER_MISSING", "0") == "1":
+            raise SystemExit(0)
+        emit("instrumentation:io.legado.app.test/androidx.test.runner.AndroidJUnitRunner (target=io.legato.kazusa.debug)")
+        raise SystemExit(0)
+    if "settings get global http_proxy" in text:
+        emit("http://127.0.0.1:8080" if env("FAKE_ADB_PROXY_ACTIVE", "0") == "1" else ":0")
+        raise SystemExit(0)
+    if "settings get global " in text:
+        emit("127.0.0.1" if env("FAKE_ADB_PROXY_ACTIVE", "0") == "1" else "null")
+        raise SystemExit(0)
+    if "setprop log.tag.sourceDebug" in text:
+        raise SystemExit(1 if env("FAKE_ADB_SETPROP_FAIL", "0") == "1" else 0)
+    if "setprop persist.log.tag.sourceDebug" in text:
+        raise SystemExit(1 if env("FAKE_ADB_PERSIST_FAIL", "0") == "1" else 0)
+    if "logcat -b default -G 256K" in text:
+        flag = env("FAKE_ADB_LOGCAT_G_FAIL", env("FAKE_ADB_LOGCAT_FAIL", "0"))
+        raise SystemExit(1 if flag == "1" else 0)
+    if "logcat -b default -c" in text:
+        flag = env("FAKE_ADB_LOGCAT_C_FAIL", env("FAKE_ADB_LOGCAT_FAIL", "0"))
+        raise SystemExit(1 if flag == "1" else 0)
+    if "toybox nc" in text:
+        if env("FAKE_ADB_CONTROL", "ok") != "ok":
+            raise SystemExit(1)
+        parts = text.split("toybox nc", 1)[1].split("10.0.2.2 ", 1)
+        if len(parts) != 2:
+            raise SystemExit(1)
+        port = parts[1].split(" ", 1)[0]
+        if not port.isdigit():
+            raise SystemExit(1)
+        try:
+            connect(port)
+        except OSError:
+            raise SystemExit(1)
+        raise SystemExit(0)
+    if "am instrument" in text:
+        if "Md3PilotSampleInstrumentedTest" in text:
+            shutil.copyfile(
+                env("FAKE_SAMPLE_SUMMARY"),
+                pathlib.Path(env("FAKE_DEVICE_DIR")) / "md3-pilot-sample-summary.json",
+            )
+            stop = os.environ.get("FAKE_CANARY_STOP_FILE", "")
+            if stop:
+                pathlib.Path(stop).write_text("", encoding="utf-8")
+                time.sleep(0.2)
+            if env("FAKE_ADB_SAMPLE_HIT", "0") == "1":
+                parts = text.split("md3CanaryPort ", 1)
+                if len(parts) != 2:
+                    raise SystemExit(1)
+                port = parts[1].split(" ", 1)[0]
+                if not port.isdigit():
+                    raise SystemExit(1)
+                try:
+                    connect(port)
+                except OSError:
+                    raise SystemExit(1)
+        else:
+            shutil.copyfile(
+                env("FAKE_SELF_SUMMARY"),
+                pathlib.Path(env("FAKE_DEVICE_DIR")) / "md3-pilot-summary.json",
+            )
+        raise SystemExit(0)
+    raise SystemExit(0)
+raise SystemExit(0)
 """
 
 
@@ -933,6 +998,26 @@ class ArtifactSanitizationTests(unittest.TestCase):
 
 
 class ArtifactShellInterceptionTests(unittest.TestCase):
+    def assert_diagnostic(self, files, stage, result, exit_code):
+        raw = files.get("pilot-diagnostic.json")
+        self.assertIsNotNone(raw, "missing sanitized pilot diagnostic")
+        doc = json.loads(raw)
+        self.assertEqual(
+            set(doc), {"schema_version", "kind", "stage", "result", "exit_code"}
+        )
+        self.assertEqual(doc["schema_version"], 1)
+        self.assertEqual(doc["kind"], "md3-pilot-diagnostic")
+        self.assertIn(doc["stage"], DIAGNOSTIC_STAGES)
+        self.assertIn(doc["result"], {"running", "failed", "ok"})
+        if result == "running":
+            self.assertIsNone(doc["exit_code"])
+        else:
+            self.assertIsInstance(doc["exit_code"], int)
+        self.assertEqual(
+            (doc["stage"], doc["result"], doc["exit_code"]),
+            (stage, result, exit_code),
+        )
+
     @unittest.skipUnless(BASH, "bash is required for shell artifact interception test")
     def test_shell_keeps_raw_device_summaries_out_of_upload_directory(self):
         def execute(self_fixture, sample_fixture=None, sample_count="0",
@@ -989,9 +1074,10 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                     "RUNNER_TEMP": _bash_path(runner_temp),
                     "SAMPLE_COUNT": sample_count,
                     "UPSTREAM_COMMIT": COMMIT,
-                    "FAKE_DEVICE_DIR": _bash_path(device_dir),
-                    "FAKE_SELF_SUMMARY": _bash_path(self_file),
-                    "FAKE_SAMPLE_SUMMARY": _bash_path(sample_file),
+                    "FAKE_DEVICE_DIR": device_dir.as_posix(),
+                    "FAKE_SELF_SUMMARY": self_file.as_posix(),
+                    "FAKE_SAMPLE_SUMMARY": sample_file.as_posix(),
+                    "FAKE_CANARY_STOP_FILE": (runner_temp / "canary.stop").as_posix(),
                 })
                 if env_overrides:
                     env.update(env_overrides)
@@ -999,10 +1085,17 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                     f'export PATH="{_bash_path(fake_bin)}:$PATH"; '
                     f'bash "{_bash_path(EMU_SCRIPT)}"'
                 )
-                proc = subprocess.run(
-                    [BASH, "-lc", command], cwd=str(workspace), env=env,
-                    capture_output=True, text=True, timeout=90,
-                )
+                try:
+                    proc = subprocess.run(
+                        [BASH, "-lc", command], cwd=str(workspace), env=env,
+                        capture_output=True, text=True, timeout=180,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise AssertionError(
+                        "pilot shell fixture timed out: "
+                        f"sample_count={sample_count}, overrides={env_overrides}, "
+                        f"custom_canary={canary_source is not None}"
+                    ) from exc
                 files = {
                     path.name: path.read_text("utf-8")
                     for path in output.iterdir() if path.is_file()
@@ -1011,13 +1104,36 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                 return proc, files, raw_root_left
 
         # Valid self summary is rebuilt into the upload directory; raw temp dir is gone.
-        proc, files, raw_left = execute(self_summary())
+        # Persisted log-tag refusal is tolerated because the strict runtime tag is
+        # the effective filter (Android 15 compatibility), while diagnostics still
+        # prove the entire script reached COMPLETE.
+        proc, files, raw_left = execute(
+            self_summary(), env_overrides={"FAKE_ADB_PERSIST_FAIL": "1"}
+        )
         self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
         self.assertFalse(raw_left)
         self.assertIn("pilot-summary.json", files)
         self.assertIn("gate.json", files)
         self.assertTrue(json.loads(files["gate.json"])["ok"])
         self.assertNotIn("pilot-samples.json", files)
+        self.assert_diagnostic(files, "COMPLETE", "ok", 0)
+
+        # Failures before the first policy-file write must still leave a
+        # sanitized artifact identifying the exact enum stage and exit code.
+        for env_override, stage in (
+            ({"FAKE_ADB_ROOT_FAIL": "1"}, "ADB_ROOT"),
+            ({"FAKE_ADB_RUNNER_MISSING": "1"}, "RUNNER_RESOLVE"),
+            ({"FAKE_ADB_PROXY_ACTIVE": "1"}, "PROXY_VERIFY"),
+        ):
+            proc, files, raw_left = execute(
+                self_summary(), env_overrides=env_override
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(raw_left)
+            self.assertNotIn("pilot-summary.json", files)
+            self.assertNotIn("gate.json", files)
+            self.assertNotIn("emulator-network-policy.txt", files)
+            self.assert_diagnostic(files, stage, "failed", 1)
 
         # A self summary with unexpected content must never reach the upload dir.
         leaky_self = self_summary()
@@ -1029,6 +1145,7 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("gate.json", files)
         self.assertNotIn("raw chapter text must not escape", "\n".join(files.values()))
         self.assertIn("raw device summary was not copied", proc.stderr)
+        self.assert_diagnostic(files, "SELF_VERIFY", "failed", 1)
 
         # Valid external summary is also rebuilt only after its gate passes.
         proc, files, raw_left = execute(
@@ -1039,6 +1156,7 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertIn("sample-summary.json", files)
         self.assertTrue(json.loads(files["sample-gate.json"])["ok"])
         self.assertNotIn("pilot-samples.json", files)
+        self.assert_diagnostic(files, "COMPLETE", "ok", 0)
 
         # A leaky external summary must not overwrite/produce upload artifacts;
         # the earlier verified self artifacts remain, and only its raw temp copy existed.
@@ -1053,9 +1171,10 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("sample-gate.json", files)
         self.assertNotIn("raw external body must not escape", "\n".join(files.values()))
         self.assertIn("raw device summary was not copied", proc.stderr)
+        self.assert_diagnostic(files, "EXTERNAL_VERIFY", "failed", 1)
 
         # Debug log suppression must be verified by device property readback;
-        # a failed/unapplied setting must stop before instrumentation.
+        # a failed/unapplied runtime setting must stop before instrumentation.
         proc, files, raw_left = execute(
             self_summary(), env_overrides={"FAKE_ADB_LOG_PROP": "WARN"}
         )
@@ -1064,12 +1183,14 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("pilot-summary.json", files)
         self.assertNotIn("gate.json", files)
         self.assertIn("Source debug log suppression is not active", proc.stderr)
+        self.assert_diagnostic(files, "DEBUG_LOG_VERIFY", "failed", 1)
 
-        # If suppression cannot be applied or the log buffer cannot be cleared,
-        # fail closed instead of continuing with noisy logs.
-        for env_override in (
-            {"FAKE_ADB_SETPROP_FAIL": "1"},
-            {"FAKE_ADB_LOGCAT_FAIL": "1"},
+        # If runtime suppression cannot be applied or logcat limits/clear fail,
+        # fail closed at the precise stage instead of continuing with noisy logs.
+        for env_override, stage in (
+            ({"FAKE_ADB_SETPROP_FAIL": "1"}, "DEBUG_LOG_SET_RUNTIME"),
+            ({"FAKE_ADB_LOGCAT_G_FAIL": "1"}, "LOGCAT_LIMIT"),
+            ({"FAKE_ADB_LOGCAT_C_FAIL": "1"}, "LOGCAT_CLEAR"),
         ):
             proc, files, raw_left = execute(
                 self_summary(), env_overrides=env_override
@@ -1078,6 +1199,7 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
             self.assertFalse(raw_left)
             self.assertNotIn("pilot-summary.json", files)
             self.assertNotIn("gate.json", files)
+            self.assert_diagnostic(files, stage, "failed", 1)
 
         # The canary positive control must succeed before any sample runs.
         proc, files, raw_left = execute(
@@ -1092,6 +1214,7 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("sample-gate.json", files)
         self.assertNotIn("pilot-samples.json", files)
         self.assertIn("Host canary positive control failed", proc.stderr)
+        self.assert_diagnostic(files, "CANARY_POSITIVE_CONTROL", "failed", 1)
 
         # The expected positive-control hit is the baseline; any extra hit from
         # the app firewall is illegal and must reject the external evidence.
@@ -1106,6 +1229,7 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("sample-summary.json", files)
         self.assertNotIn("sample-gate.json", files)
         self.assertIn("Host canary was reached", proc.stderr)
+        self.assert_diagnostic(files, "CANARY_VERIFY", "failed", 1)
 
         # A spoofed non-PASS sample summary must not leak synthetic fields into
         # any uploaded artifact.
@@ -1122,11 +1246,12 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("sample-gate.json", files)
         self.assertNotIn("SYNTHETIC_PRIVATE_TEXT", "\n".join(files.values()))
         self.assertIn("raw device summary was not copied", proc.stderr)
+        self.assert_diagnostic(files, "EXTERNAL_VERIFY", "failed", 1)
 
         # A listener that dies after the positive control cannot provide a
         # post-run liveness proof and must stop sampling evidence.
         canary_once = """#!/usr/bin/env python3
-import argparse, pathlib, socket
+import argparse, os, pathlib, socket, time
 p = argparse.ArgumentParser()
 p.add_argument("--port-file", type=pathlib.Path, required=True)
 p.add_argument("--hit-file", type=pathlib.Path, required=True)
@@ -1142,6 +1267,9 @@ a.hit_file.write_text("0\\n", encoding="utf-8")
 conn, _ = s.accept()
 a.hit_file.write_text("1\\n", encoding="utf-8")
 conn.close()
+stop = pathlib.Path(os.environ["FAKE_CANARY_STOP_FILE"])
+while not stop.exists():
+    time.sleep(0.05)
 s.close()
 """
         proc, files, raw_left = execute(
@@ -1155,6 +1283,7 @@ s.close()
         self.assertNotIn("sample-summary.json", files)
         self.assertNotIn("sample-gate.json", files)
         self.assertIn("Host canary listener stopped", proc.stderr)
+        self.assert_diagnostic(files, "CANARY_VERIFY", "failed", 1)
 
         # A listener that dies at startup must also fail closed.
         proc, files, raw_left = execute(
@@ -1168,6 +1297,7 @@ s.close()
         self.assertNotIn("sample-summary.json", files)
         self.assertNotIn("sample-gate.json", files)
         self.assertIn("Host canary did not publish a valid port", proc.stderr)
+        self.assert_diagnostic(files, "CANARY_START", "failed", 1)
 
 
 class CanaryTests(unittest.TestCase):
@@ -1231,8 +1361,8 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("raw instrumentation and build logs were not copied into artifacts", text)
         self.assertIn("no verified external sample summary", text)
         upload_block = text.split("uses: actions/upload-artifact", 1)[1]
-        for name in ("pilot-summary.json", "gate.json", "sample-plan.json",
-                     "sample-summary.json", "sample-gate.json",
+        for name in ("pilot-diagnostic.json", "pilot-summary.json", "gate.json",
+                     "sample-plan.json", "sample-summary.json", "sample-gate.json",
                      "emulator-network-policy.txt", "upstream-submodules.txt"):
             self.assertIn(name, upload_block)
         self.assertNotIn("instrumentation.txt", upload_block)
@@ -1240,6 +1370,29 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         for line in text.splitlines():
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
+
+    def test_workflow_initializes_pre_script_diagnostic_before_emulator(self):
+        text = WORKFLOW.read_text("utf-8")
+        pre_step = text.index("Initialize sanitized pilot diagnostic")
+        emulator = text.index("Run isolated pilot on standard ubuntu with KVM")
+        self.assertLess(pre_step, emulator)
+        self.assertIn(
+            'printf \'%s\\n\' \'{"schema_version":1,"kind":"md3-pilot-diagnostic",'
+            '"stage":"PRE_SCRIPT","result":"running","exit_code":null}\'',
+            text,
+        )
+        self.assertIn(PRE_SCRIPT_DIAGNOSTIC, text)
+        self.assertGreaterEqual(text.count(PRE_SCRIPT_DIAGNOSTIC), 2)
+        fallback = text.split("Record sanitized gate fallback", 1)[1]
+        self.assertIn("[ ! -f pilot-output/pilot-diagnostic.json ]", fallback)
+        self.assertIn(PRE_SCRIPT_DIAGNOSTIC, fallback)
+        parsed = json.loads(PRE_SCRIPT_DIAGNOSTIC)
+        self.assertEqual(set(parsed), {"schema_version", "kind", "stage", "result", "exit_code"})
+        self.assertEqual(parsed["stage"], "PRE_SCRIPT")
+        self.assertIn(parsed["stage"], DIAGNOSTIC_STAGES)
+        self.assertIsNone(parsed["exit_code"])
+        upload_block = text.split("uses: actions/upload-artifact", 1)[1]
+        self.assertIn("pilot-output/pilot-diagnostic.json", upload_block)
 
     def test_upstream_observation_patch_hooks_real_js_and_webview_paths(self):
         patch = UPSTREAM_PATCH.read_text("utf-8")
@@ -1291,6 +1444,13 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("sample-plan.json", script)
         self.assertIn("--plan \"$OUT/sample-plan.json\"", script)
         self.assertIn("pm list packages -U io.legato.kazusa.debug", script)
+        self.assertIn(
+            "awk '$0 ~ /^package:io\\.legato\\.kazusa\\.debug uid:[0-9]+$/", script
+        )
+        self.assertIn('awk \'index($0, "target=io.legato.kazusa.debug)") {', script)
+        self.assertNotIn("pm list packages -U io.legato.kazusa.debug | grep", script)
+        self.assertNotIn("pm list instrumentation | grep", script)
+        self.assertNotIn("pm list instrumentation | head", script)
         self.assertIn("--uid-owner $APP_UID", script)
         self.assertIn("iptables -N MD3_PILOT_OUT", script)
         self.assertIn("iptables -A MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT", script)
@@ -1321,20 +1481,50 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("raw output was not retained or uploaded", script)
         self.assertIn("clear_proxy_and_logs", script)
         self.assertIn("require_proxy_disabled", script)
+        self.assertNotIn("Network policy verification failed: $1", script)
+        self.assertNotIn("System proxy field is still active:", script)
         self.assertIn("apply_external_policy", script)
         self.assertIn("require_external_policy", script)
         self.assertIn("settings put global http_proxy :0", script)
-        self.assertIn("setprop log.tag.sourceDebug ERROR", script)
-        self.assertIn("setprop persist.log.tag.sourceDebug ERROR", script)
+        self.assertIn("settings delete global http_proxy", script)
+        self.assertIn("adb shell setprop log.tag.sourceDebug ERROR >/dev/null", script)
+        self.assertIn(
+            "adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true",
+            script,
+        )
         self.assertIn("require_debug_logging_disabled", script)
-        self.assertIn("for prop in log.tag.sourceDebug persist.log.tag.sourceDebug; do", script)
+        self.assertIn("adb shell getprop log.tag.sourceDebug", script)
         self.assertIn("Source debug log suppression is not active", script)
         self.assertNotIn("setprop log.tag.sourceDebug ERROR >/dev/null 2>&1 || true", script)
-        self.assertNotIn("setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true", script)
-        self.assertIn("logcat -c", script)
-        self.assertIn("logcat -G 256K", script)
+        self.assertNotIn("for prop in log.tag.sourceDebug persist.log.tag.sourceDebug; do", script)
+        self.assertIn("logcat -b default -G 256K", script)
+        self.assertIn("logcat -b default -c", script)
+        self.assertNotIn("adb shell logcat -G", script)
+        self.assertNotIn("adb shell logcat -c", script)
         self.assertNotIn("logcat -d", script)
         self.assertNotIn("adb logcat", script)
+        enum_match = re.search(r'DIAGNOSTIC_STAGE_ENUM="([^"]+)"', script)
+        self.assertIsNotNone(enum_match)
+        stages = set(enum_match.group(1).split())
+        self.assertEqual(stages, DIAGNOSTIC_STAGES)
+        used_stages = set(re.findall(r'set_stage "([A-Z0-9_]+)"', script))
+        self.assertTrue(used_stages <= stages)
+        self.assertEqual(stages - used_stages, {"PRE_SCRIPT"})
+        self.assertIn('DIAG_FILE="$OUT/pilot-diagnostic.json"', script)
+        self.assertIn('"kind": "md3-pilot-diagnostic"', script)
+        self.assertIn('"schema_version": 1', script)
+        self.assertIn('"stage": "%s"', script)
+        self.assertIn('"result": "%s"', script)
+        self.assertIn('"exit_code": %s', script)
+        self.assertIn('trap on_exit EXIT', script)
+        self.assertIn("trap 'exit 143' TERM", script)
+        self.assertIn("trap 'exit 130' INT", script)
+        self.assertIn('write_diagnostic "$CURRENT_STAGE" failed "$rc"', script)
+        self.assertIn('write_diagnostic "$CURRENT_STAGE" ok 0', script)
+        self.assertIn("stage_valid \"$stage\"", script)
+        self.assertIn("''|*[!0-9]*) code=\"1\" ;;", script)
+        self.assertNotIn("stderr", script.split("write_diagnostic()", 1)[1].split("set_stage()", 1)[0])
+        self.assertIn("$RAW_LOG", script)
         self.assertIn("toybox nc -w 2 10.0.2.2 $CANARY_PORT", script)
         self.assertIn("canary_alive", script)
         self.assertIn("wait_canary_hits 1", script)
@@ -1376,7 +1566,9 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         )
         self.assertIn('rm -f "$OUT/pilot-summary.json" "$OUT/gate.json"', script)
         self.assertIn('rm -f "$OUT/pilot-samples.json"', script)
-        self.assertIn("trap cleanup_runtime EXIT", script)
+        self.assertIn("trap on_exit EXIT", script)
+        self.assertIn("trap - EXIT INT TERM", script)
+        self.assertIn("cleanup_runtime", script)
         self.assertNotIn("cleanup_canary", script)
 
     def test_kotlin_separates_self_and_external_and_has_path_quality_guards(self):

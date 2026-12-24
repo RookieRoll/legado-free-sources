@@ -3,19 +3,60 @@ set -euo pipefail
 umask 077
 
 OUT="$GITHUB_WORKSPACE/pilot-output"
+DIAG_FILE="$OUT/pilot-diagnostic.json"
 UPSTREAM="$GITHUB_WORKSPACE/upstream"
 TOOLS="$GITHUB_WORKSPACE/tools/md3_pilot.py"
 RAW_ROOT="${RUNNER_TEMP:-/tmp}/md3-pilot-raw"
 RAW_DIR="$RAW_ROOT/private"
 SAMPLE_COUNT="${SAMPLE_COUNT:-0}"
-UPSTREAM_COMMIT="${UPSTREAM_COMMIT:?UPSTREAM_COMMIT is required}"
+UPSTREAM_COMMIT="${UPSTREAM_COMMIT:-}"
 BLOCKED_V4_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4"
+DIAGNOSTIC_STAGE_ENUM="PRE_SCRIPT SCRIPT_BOOTSTRAP PREPARE_OUTPUT CONFIG_VALIDATE ADB_ROOT ADB_WAIT_DEVICE ADB_BOOT_CHECK ADB_ROOT_UID APK_FIND APK_INSTALL_APP APK_INSTALL_TEST APP_UID_RESOLVE RUNNER_RESOLVE PROXY_CLEAR DEBUG_LOG_SET_RUNTIME DEBUG_LOG_SET_PERSIST LOGCAT_LIMIT LOGCAT_CLEAR DEBUG_LOG_VERIFY PROXY_VERIFY SELF_POLICY_APPLY SELF_POLICY_VERIFY DEVICE_FILES_CLEAN SELF_RUN SELF_PULL SELF_VERIFY SELF_INSTALL EXTERNAL_PREPARE SELF_POLICY_REMOVE EXTERNAL_POLICY_APPLY EXTERNAL_POLICY_VERIFY CANARY_START CANARY_POSITIVE_CONTROL PLAN_PUSH EXTERNAL_RUN EXTERNAL_PULL CANARY_VERIFY EXTERNAL_RESULT_CHECK EXTERNAL_VERIFY EXTERNAL_INSTALL COMPLETE"
 mkdir -p "$OUT"
-rm -f "$OUT/pilot-summary.json" "$OUT/gate.json" "$OUT/sample-summary.json" "$OUT/sample-gate.json"
-rm -rf "$RAW_ROOT"
-mkdir -p -m 700 "$RAW_DIR"
 
+CURRENT_STAGE="SCRIPT_BOOTSTRAP"
 CANARY_PID=""
+
+stage_valid() {
+  case " $DIAGNOSTIC_STAGE_ENUM " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+write_diagnostic() {
+  local stage="$1" result="$2" code="${3:-}"
+  if ! stage_valid "$stage"; then
+    stage="SCRIPT_BOOTSTRAP"
+    result="failed"
+    code="1"
+  fi
+  case "$result" in
+    running|failed|ok) ;;
+    *) result="failed"; code="1" ;;
+  esac
+  if [ "$result" = "running" ]; then
+    printf '{\n  "schema_version": 1,\n  "kind": "md3-pilot-diagnostic",\n  "stage": "%s",\n  "result": "running",\n  "exit_code": null\n}\n' \
+      "$stage" > "$DIAG_FILE"
+  else
+    case "$code" in
+      ''|*[!0-9]*) code="1" ;;
+    esac
+    printf '{\n  "schema_version": 1,\n  "kind": "md3-pilot-diagnostic",\n  "stage": "%s",\n  "result": "%s",\n  "exit_code": %s\n}\n' \
+      "$stage" "$result" "$code" > "$DIAG_FILE"
+  fi
+}
+
+set_stage() {
+  local stage="$1"
+  if ! stage_valid "$stage"; then
+    echo "Invalid diagnostic stage; refusing to run." >&2
+    exit 1
+  fi
+  CURRENT_STAGE="$stage"
+  write_diagnostic "$CURRENT_STAGE" running ""
+}
+
 stop_canary() {
   if [ -n "${CANARY_PID:-}" ]; then
     kill "$CANARY_PID" >/dev/null 2>&1 || true
@@ -24,12 +65,32 @@ stop_canary() {
   fi
 }
 cleanup_runtime() {
-  stop_canary
-  rm -rf "$RAW_ROOT"
-  rm -f "$OUT/pilot-samples.json"
+  stop_canary || true
+  rm -rf "$RAW_ROOT" || true
+  rm -f "$OUT/pilot-samples.json" || true
 }
-trap cleanup_runtime EXIT
+on_exit() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [ "$rc" -eq 0 ]; then
+    write_diagnostic "$CURRENT_STAGE" ok 0 || true
+  else
+    write_diagnostic "$CURRENT_STAGE" failed "$rc" || true
+  fi
+  cleanup_runtime || true
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
+set_stage "SCRIPT_BOOTSTRAP"
+set_stage "PREPARE_OUTPUT"
+rm -f "$OUT/pilot-summary.json" "$OUT/gate.json" "$OUT/sample-summary.json" "$OUT/sample-gate.json"
+rm -rf "$RAW_ROOT"
+mkdir -p -m 700 "$RAW_DIR"
+
+set_stage "CONFIG_VALIDATE"
 case "$SAMPLE_COUNT" in
   0|1|2|3) ;;
   *) echo "Invalid SAMPLE_COUNT; refusing to run." >&2; exit 1 ;;
@@ -39,22 +100,30 @@ if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
+set_stage "ADB_ROOT"
 adb root >/dev/null
+set_stage "ADB_WAIT_DEVICE"
 adb wait-for-device
+set_stage "ADB_BOOT_CHECK"
 until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
   sleep 2
 done
+set_stage "ADB_ROOT_UID"
 test "$(adb shell id -u | tr -d '\r')" = "0"
 
+set_stage "APK_FIND"
 APP_APK=$(find "$UPSTREAM/app/build/outputs/apk/appCore/debug" -maxdepth 1 -name '*.apk' | head -n 1)
 TEST_APK=$(find "$UPSTREAM/app/build/outputs/apk/androidTest" -name '*.apk' | head -n 1)
 test -n "$APP_APK"
 test -n "$TEST_APK"
+set_stage "APK_INSTALL_APP"
 adb install -r "$APP_APK"
+set_stage "APK_INSTALL_TEST"
 adb install -r "$TEST_APK"
 
+set_stage "APP_UID_RESOLVE"
 APP_UID=$(adb shell pm list packages -U io.legato.kazusa.debug | tr -d '\r' \
-  | sed -n 's/^package:io\.legato\.kazusa\.debug uid:\([0-9][0-9]*\)$/\1/p' | head -n 1)
+  | awk '$0 ~ /^package:io\.legato\.kazusa\.debug uid:[0-9]+$/ { sub(/^.* uid:/, "", $0); if (uid == "") uid = $0 } END { if (uid != "") print uid }')
 case "$APP_UID" in
   ''|*[!0-9]*)
     echo "Unable to resolve target app UID for network isolation." >&2
@@ -62,34 +131,41 @@ case "$APP_UID" in
     ;;
 esac
 
+set_stage "RUNNER_RESOLVE"
 RUNNER=$(adb shell pm list instrumentation | tr -d '\r' \
-  | grep 'target=io.legato.kazusa.debug)' \
-  | head -n 1 | awk '{sub(/^instrumentation:/, "", $1); print $1}')
+  | awk 'index($0, "target=io.legato.kazusa.debug)") { if (runner == "") { sub(/^instrumentation:/, "", $1); runner = $1 } } END { if (runner != "") print runner }')
 test -n "$RUNNER"
 
 clear_proxy_and_logs() {
+  set_stage "PROXY_CLEAR"
   adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
+  adb shell settings delete global http_proxy >/dev/null 2>&1 || true
   for key in global_http_proxy_host global_http_proxy_port \
     global_http_proxy_exclusion_list global_proxy_pac_url \
     global_http_proxy_username global_http_proxy_password; do
     adb shell settings delete global "$key" >/dev/null 2>&1 || true
   done
+  set_stage "DEBUG_LOG_SET_RUNTIME"
   adb shell setprop log.tag.sourceDebug ERROR >/dev/null
-  adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null
-  adb shell logcat -G 256K >/dev/null
-  adb shell logcat -c >/dev/null
+  set_stage "DEBUG_LOG_SET_PERSIST"
+  # The runtime log.tag property is the effective filter for this run; the
+  # persisted property only survives reboot and is unsupported on some images.
+  adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true
+  set_stage "LOGCAT_LIMIT"
+  adb shell logcat -b default -G 256K >/dev/null
+  set_stage "LOGCAT_CLEAR"
+  adb shell logcat -b default -c >/dev/null
+  set_stage "DEBUG_LOG_VERIFY"
   require_debug_logging_disabled
 }
 
 require_debug_logging_disabled() {
-  local prop value
-  for prop in log.tag.sourceDebug persist.log.tag.sourceDebug; do
-    value=$(adb shell getprop "$prop" | tr -d '\r')
-    if [ "$value" != "ERROR" ]; then
-      echo "Source debug log suppression is not active for $prop; refusing sampling." >&2
-      exit 1
-    fi
-  done
+  local value
+  value=$(adb shell getprop log.tag.sourceDebug | tr -d '\r')
+  if [ "$value" != "ERROR" ]; then
+    echo "Source debug log suppression is not active; refusing sampling." >&2
+    exit 1
+  fi
 }
 
 require_proxy_disabled() {
@@ -104,14 +180,14 @@ require_proxy_disabled() {
     value=$(adb shell settings get global "$key" | tr -d '\r')
     case "$value" in
       ''|'null') ;;
-      *) echo "System proxy field is still active: $key" >&2; exit 1 ;;
+      *) echo "System proxy settings are still active; refusing sampling." >&2; exit 1 ;;
     esac
   done
 }
 
 require_iptables_rule() {
   if ! adb shell "$1" >/dev/null 2>&1; then
-    echo "Network policy verification failed: $1" >&2
+    echo "Network policy verification failed; refusing sampling." >&2
     exit 1
   fi
 }
@@ -246,10 +322,14 @@ wait_canary_hits() {
 }
 
 clear_proxy_and_logs
+set_stage "PROXY_VERIFY"
 require_proxy_disabled
+set_stage "SELF_POLICY_APPLY"
 apply_self_policy
+set_stage "SELF_POLICY_VERIFY"
 require_self_policy
 
+set_stage "DEVICE_FILES_CLEAN"
 DEVICE_FILES=/sdcard/Android/data/io.legato.kazusa.debug/files
 adb shell mkdir -p "$DEVICE_FILES"
 # Never rely on a stale device-side summary from an earlier run.
@@ -264,6 +344,7 @@ RAW_LOG="$RAW_DIR/md3-instrumentation.raw"
 RAW_SELF_SUMMARY="$RAW_DIR/pilot-summary.raw.json"
 RAW_SELF_SANITIZED="$RAW_DIR/pilot-summary.sanitized.json"
 RAW_SELF_GATE="$RAW_DIR/gate.json"
+set_stage "SELF_RUN"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
   -e class io.legado.app.Md3PilotInstrumentedTest \
@@ -272,13 +353,15 @@ timeout --foreground 1800 adb shell am instrument -w -r \
 SELF_STATUS=$?
 set -e
 rm -f "$RAW_LOG"
-adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$RAW_SELF_SUMMARY" >/dev/null 2>&1 || true
-adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json" >/dev/null 2>&1 || true
 if [ "$SELF_STATUS" -ne 0 ]; then
   echo "Self instrumentation failed with exit status $SELF_STATUS; raw output was not retained or uploaded." >&2
   exit "$SELF_STATUS"
 fi
+set_stage "SELF_PULL"
+adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$RAW_SELF_SUMMARY" >/dev/null 2>&1 || true
+adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json" >/dev/null 2>&1 || true
 test -f "$RAW_SELF_SUMMARY"
+set_stage "SELF_VERIFY"
 if ! python3 -B "$TOOLS" verify-self \
   --summary "$RAW_SELF_SUMMARY" \
   --upstream-commit "$UPSTREAM_COMMIT" \
@@ -288,15 +371,18 @@ if ! python3 -B "$TOOLS" verify-self \
   exit 1
 fi
 test -s "$RAW_SELF_SANITIZED"
+set_stage "SELF_INSTALL"
 install -m 600 "$RAW_SELF_SANITIZED" "$OUT/pilot-summary.json"
 install -m 600 "$RAW_SELF_GATE" "$OUT/gate.json"
 
 if [ "$SAMPLE_COUNT" = "0" ]; then
   rm -f "$OUT/sample-summary.json" "$OUT/sample-gate.json"
-  adb shell logcat -c >/dev/null
+  adb shell logcat -b default -c >/dev/null
+  set_stage "COMPLETE"
   exit 0
 fi
 
+set_stage "EXTERNAL_PREPARE"
 test -f "$OUT/pilot-samples.json"
 test -s "$OUT/sample-plan.json"
 python3 - "$OUT/pilot-samples.json" "$SAMPLE_COUNT" <<'PY'
@@ -308,12 +394,17 @@ if not isinstance(plan, list) or len(plan) != expected or not 1 <= len(plan) <= 
 PY
 
 # Switch from the self-test loopback policy to the external public-only policy.
+set_stage "SELF_POLICY_REMOVE"
 remove_self_policy
 clear_proxy_and_logs
+set_stage "PROXY_VERIFY"
 require_proxy_disabled
+set_stage "EXTERNAL_POLICY_APPLY"
 apply_external_policy
+set_stage "EXTERNAL_POLICY_VERIFY"
 require_external_policy
 
+set_stage "CANARY_START"
 rm -rf "$CANARY_DIR"
 mkdir -p "$CANARY_DIR"
 python3 -B "$GITHUB_WORKSPACE/ci/md3-pilot/isolation-canary.py" \
@@ -334,6 +425,7 @@ if ! canary_alive; then
   echo "Host canary listener is not alive before positive control; refusing sampling." >&2
   exit 1
 fi
+set_stage "CANARY_POSITIVE_CONTROL"
 # Positive control: the emulator shell UID is not blocked by the app-UID firewall
 # and must reach the exact host target; this hit is the baseline, not an illegal hit.
 if ! timeout --foreground 10 adb shell "toybox nc -w 2 10.0.2.2 $CANARY_PORT </dev/null >/dev/null 2>&1"; then
@@ -349,6 +441,7 @@ if ! canary_alive; then
   exit 1
 fi
 
+set_stage "PLAN_PUSH"
 adb push "$OUT/pilot-samples.json" "$DEVICE_FILES/md3-pilot-samples.json" >/dev/null
 rm -f "$OUT/pilot-samples.json"
 
@@ -357,6 +450,7 @@ rm -f "$OUT/pilot-samples.json"
 RAW_SAMPLE_SUMMARY="$RAW_DIR/sample-summary.raw.json"
 RAW_SAMPLE_SANITIZED="$RAW_DIR/sample-summary.sanitized.json"
 RAW_SAMPLE_GATE="$RAW_DIR/sample-gate.json"
+set_stage "EXTERNAL_RUN"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
   -e class io.legado.app.Md3PilotSampleInstrumentedTest \
@@ -371,10 +465,12 @@ timeout --foreground 1800 adb shell am instrument -w -r \
 SAMPLE_STATUS=$?
 set -e
 rm -f "$RAW_LOG"
+set_stage "EXTERNAL_PULL"
 adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$RAW_SAMPLE_SUMMARY" >/dev/null 2>&1 || true
 adb shell rm -f "$DEVICE_FILES/md3-pilot-samples.json" \
   "$DEVICE_FILES/md3-pilot-sample-summary.json" >/dev/null 2>&1 || true
-adb shell logcat -c >/dev/null
+adb shell logcat -b default -c >/dev/null
+set_stage "CANARY_VERIFY"
 if ! canary_alive; then
   echo "Host canary listener stopped unexpectedly; external sampling evidence rejected." >&2
   exit 1
@@ -392,10 +488,12 @@ if [ "$CANARY_HITS" -ne "$CANARY_BASELINE" ]; then
   echo "Host canary hit count regressed; external sampling evidence rejected." >&2
   exit 1
 fi
+set_stage "EXTERNAL_RESULT_CHECK"
 if [ "$SAMPLE_STATUS" -ne 0 ]; then
   echo "External instrumentation failed with exit status $SAMPLE_STATUS; raw output was not retained or uploaded." >&2
   exit "$SAMPLE_STATUS"
 fi
+set_stage "EXTERNAL_VERIFY"
 test -f "$RAW_SAMPLE_SUMMARY"
 if ! python3 -B "$TOOLS" verify-samples \
   --summary "$RAW_SAMPLE_SUMMARY" \
@@ -408,5 +506,7 @@ if ! python3 -B "$TOOLS" verify-samples \
   exit 1
 fi
 test -s "$RAW_SAMPLE_SANITIZED"
+set_stage "EXTERNAL_INSTALL"
 install -m 600 "$RAW_SAMPLE_SANITIZED" "$OUT/sample-summary.json"
 install -m 600 "$RAW_SAMPLE_GATE" "$OUT/sample-gate.json"
+set_stage "COMPLETE"

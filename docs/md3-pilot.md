@@ -133,21 +133,42 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 - 每次连接（含 HTTP(S) 重定向到的新主机、DNS 解析出的私网地址、WebView 子资源与 JS 网络
   出口）都经过上述目的地址过滤；私网/元数据/宿主/回环目标在任何阶段均不可达。脚本不跟随、
   不记录、不导出重定向 URL 或响应正文。
-- 外部阶段前：清空 Android 全局代理及 PAC/排除列表等设置并校验为空或 `:0`；设备端再检查
-  `ProxySelector` 对 `https://example.org` 只返回 `DIRECT`，否则拒绝抽样。runner 启动只监听
-  `127.0.0.1` 的计数 canary（不读 payload）。先由模拟器 shell 侧（不受目标应用 UID 防火墙
-  限制）对同一宿主目标 `10.0.2.2:<canary>` 做可达正对照，要求命中恰好达到基线 1；正对照前后
-  都校验监听器存活，之后才推送计划并运行外部抽样。设备端探针只把预期的
+- 外部阶段前：清空 Android 全局代理及 PAC/排除列表等设置（`http_proxy :0` 后删除该键并删除各代理字段）
+  并校验为空/`null`/`:0`；设备端再检查 `ProxySelector` 对 `https://example.org` 只返回 `DIRECT`，
+  否则拒绝抽样。runner 启动只监听 `127.0.0.1` 的计数 canary（不读 payload）。先由模拟器 shell 侧
+  （不受目标应用 UID 防火墙限制）对同一宿主目标 `10.0.2.2:<canary>` 做可达正对照，要求命中恰好
+  达到基线 1；正对照前后都校验监听器存活，之后才推送计划并运行外部抽样。设备端探针只把预期的
   `ConnectException` 当作防火墙拒绝；连接成功、超时、非法参数、其他 `Throwable` 或探针异常
   全部抛出拒绝分类并停止抽样。运行后再次校验监听器存活与命中计数：命中数必须等于正对照基线，
   多出的命中才判为应用非法命中并拒绝，监听器退出、计数缺失/非法或回退同样拒绝。脚本用
   `iptables -C`/`ip6tables -C` 逐条校验规则、校验代理、调试日志抑制和 canary，任一未生效立即
   退出，**在推送计划和启动抽样前失败关闭**。
-- 关闭正文/敏感调试输出：测试自身不 `print`/`Log.d`；脚本设置 `log.tag.sourceDebug=ERROR`、
-  `persist.log.tag.sourceDebug=ERROR`，随后逐项 `getprop` 读回确认值为 `ERROR`，并限制并清空
-  logcat；任何 `setprop`/`logcat` 命令失败或读回值不是 `ERROR` 都立即阻断，不再用 `|| true`
-  放行。脚本从不读取/导出 logcat；`am instrument` 原始输出重定向到 `$RUNNER_TEMP` 私有文件，
-  取退出码后立即删除，不打印、不上传。
+- 关闭正文/敏感调试输出：测试自身不 `print`/`Log.d`；脚本严格设置并读回当前运行的
+  `log.tag.sourceDebug=ERROR`（liblog 对此标签实际生效的运行时过滤）。`persist.log.tag.sourceDebug`
+  仅用于重启持久化，在部分 Android 15 镜像上可能被属性策略拒绝或不可读，因此尽力设置但不作为
+  本次运行的阻断条件；运行时 `setprop`/`getprop` 读回不是 `ERROR` 仍立即阻断。清空/限制 logcat
+  显式使用 `-b default` 覆盖 main/system/crash 用户态缓冲区，以规避 Android 15 默认 buffer 集合
+  可能包含 kernel 等无关缓冲导致 `-G`/`-c` 不兼容的风险；`logcat -b default -G 256K` 与
+  `logcat -b default -c` 均为严格失败，不再用 `|| true` 放行。由于公开 job 日志不可读，以上为
+  基于成功基线对照的兼容性修正，不宣称已确认 run `51509000047` 的根因。脚本从不读取/导出
+  logcat；`am instrument` 原始输出重定向到 `$RUNNER_TEMP` 私有文件，取退出码后立即删除，
+  不打印、不上传。
+- 包名/测试 runner 解析使用单趟 `awk` 收集唯一匹配，避免 `set -o pipefail` 下 `grep | head`
+  提前关闭管道产生兼容性失败；解析为空或命令失败仍阻断并记录阶段。
+
+### 可信脱敏运行诊断
+
+- 工作流在模拟器脚本**执行前**写入 `pilot-output/pilot-diagnostic.json`（`stage=PRE_SCRIPT`,
+  `result=running`, `exit_code=null`）；若模拟器 action 在启动脚本前就失败，制品仍能显示最后步骤
+  停在脚本前。
+- 脚本使用固定枚举 `DIAGNOSTIC_STAGE_ENUM` 覆盖启动/校验、设备 root/等待/启动检查、APK 查找与
+  安装、APP UID 与 runner 解析、代理清理与校验、日志运行时属性/持久属性尝试、logcat 限制/清空、
+  调试日志读回、自建/外部策略应用与校验、canary、摘要拉取/门禁/安装等步骤。每个步骤开始时写入当前
+  `stage` 与 `result=running`；正常结束写 `COMPLETE/ok/exit_code=0`，任意失败由 `EXIT`
+  trap 写当前 `stage`、`result=failed` 和真实退出码（`TERM`/`INT` 分别转换为 143/130 后落盘）。
+- 诊断文件键固定为 `schema_version/kind/stage/result/exit_code`，所有字段来自脚本常量或整数退出码；
+  **不记录命令参数、stdout/stderr、原始 instrumentation/logcat、URL、脚本或正文**。诊断文件与摘要
+  一起按白名单上传。
 
 ## 制品隔离与可信脱敏摘要
 
@@ -163,9 +184,10 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   或 JSON/白名单异常时，不生成/不覆盖上传目录摘要；临时目录由 trap 清理，工作流回退步骤只写
   通用脱敏 `gate.json`/`sample-gate.json`。门禁验证的详细输出也被丢弃在日志之外，失败只打印
   不含原始摘要内容的通用错误。
-- 上传制品白名单：`pilot-summary.json`（重新生成的自建摘要）、`gate.json`、
-  `sample-plan.json`（脱敏计划）、`sample-summary.json`（重新生成的外部摘要）、
-  `sample-gate.json`、`emulator-network-policy.txt`、`upstream-submodules.txt`。
+- 上传制品白名单：`pilot-diagnostic.json`（固定枚举阶段/退出码脱敏诊断）、
+  `pilot-summary.json`（重新生成的自建摘要）、`gate.json`、`sample-plan.json`（脱敏计划）、
+  `sample-summary.json`（重新生成的外部摘要）、`sample-gate.json`、
+  `emulator-network-policy.txt`、`upstream-submodules.txt`。
 - 原始 instrumentation 输出、logcat、完整书源规则计划、内容、完整响应 URL、未验原始摘要和
   临时文件均不属于制品。`tests.test_md3_pilot` 包含用假 adb 运行真实脚本的自测：自建或外部
   设备摘要携带额外正文字段时，`pilot-output` 中不会出现对应摘要/门禁，也不会出现正文内容。
@@ -180,9 +202,11 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   计划/实际入口与模式、`observed_modes`、`verification`、失败分类、前/中/后质量、耗时）。
 - `sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验计划数量/绑定、隔离标志、
   模式与观察证据一致性、质量和允许字段，并统计通过/失败/未验证；`sample-plan.json` 为脱敏计划。
+- `pilot-diagnostic.json`：固定枚举阶段、状态（`running/failed/ok`）与退出码；不含命令参数或
+  原始日志，用于在失败时仍从制品定位最后步骤（含模拟器脚本执行前的 `PRE_SCRIPT`）。
 - `emulator-network-policy.txt`、`upstream-submodules.txt`。
 
 本机只验证了离线 Python 单测、选择/门禁/脱敏逻辑、工作流静态契约、脚本语法、假 adb 的异常
-制品拦截流程和 canary 计数行为；Android 构建、模拟器、WebView、Rhino、观测补丁在设备上的
-编译/执行、iptables 实机规则和真实书源站点均未在本机运行。外部抽样是否成功及具体失败分类
-须由独立审查后的外部临时分支实跑观察；未通过的样本不会被当作已验证成功。
+制品拦截、阶段/退出码诊断与 canary 计数行为；Android 构建、模拟器、WebView、Rhino、观测补丁
+在设备上的编译/执行、iptables 实机规则和真实书源站点均未在本机运行。外部抽样是否成功及具体
+失败分类须由独立审查后的外部临时分支实跑观察；未通过的样本不会被当作已验证成功。

@@ -124,6 +124,13 @@ jobs:
           test -e /dev/kvm
           ls -l /dev/kvm
 
+      - name: Initialize sanitized pilot diagnostic
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          printf '%s\n' '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"PRE_SCRIPT","result":"running","exit_code":null}' \
+            > pilot-output/pilot-diagnostic.json
+
       - name: Run isolated pilot on standard ubuntu with KVM
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -151,6 +158,10 @@ jobs:
             printf '%s\n' '{"ok":false,"errors":["no verified external sample summary; raw instrumentation and build logs were not copied into artifacts"]}' \
               > pilot-output/sample-gate.json
           fi
+          if [ ! -f pilot-output/pilot-diagnostic.json ]; then
+            printf '%s\n' '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"PRE_SCRIPT","result":"running","exit_code":null}' \
+              > pilot-output/pilot-diagnostic.json
+          fi
 
       - name: Upload sanitized pilot evidence
         if: always()
@@ -158,6 +169,7 @@ jobs:
         with:
           name: md3-pilot-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            pilot-output/pilot-diagnostic.json
             pilot-output/pilot-summary.json
             pilot-output/gate.json
             pilot-output/sample-plan.json
