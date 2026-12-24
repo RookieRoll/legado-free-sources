@@ -138,6 +138,8 @@ if cmd == "shell":
         raise SystemExit(0)
     if "am instrument" in text:
         if "LegadoPilotSampleInstrumentedTest" in text:
+            if env("FAKE_ADB_SAMPLE_FAIL", "0") == "1":
+                raise SystemExit(1)
             shutil.copyfile(
                 env("FAKE_SAMPLE_SUMMARY"),
                 pathlib.Path(env("FAKE_DEVICE_DIR")) / "md3-pilot-sample-summary.json",
@@ -326,6 +328,39 @@ class SampleSelectionTests(unittest.TestCase):
         self.assertTrue(all(not md3_pilot._has_credentials(item["source"]) for item in first))
         self.assertTrue(all(item["source"]["bookSourceType"] == 0 for item in first))
         self.assertEqual(md3_pilot.select_samples(snapshot, 0), [])
+
+    def test_minimum_positive_sample_is_single_static_search_with_sanitized_plan(self):
+        snapshot = json.loads(SNAPSHOT.read_text("utf-8"))
+        self.assertEqual(md3_pilot.MAX_SAMPLES, 3)
+        first = md3_pilot.select_samples(snapshot, 1, "20261224")
+        second = md3_pilot.select_samples(snapshot, 1, "20261224")
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(
+            (first[0]["id"], first[0]["mode"], first[0]["entry"]),
+            ("sample_1", "static", "search"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "samples.json"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = md3_pilot.main([
+                    "select", "--snapshot", str(SNAPSHOT), "--count", "1",
+                    "--seed", "20261224", "--strict", "--output", str(output),
+                ])
+            self.assertEqual(code, 0)
+            plan = json.loads(stdout.getvalue())
+            self.assertEqual(plan["selected"], 1)
+            self.assertEqual(
+                plan["samples"],
+                [{"id": "sample_1", "mode": "static", "entry": "search"}],
+            )
+            self.assertNotIn("http", stdout.getvalue())
+            self.assertNotIn("@js:", stdout.getvalue())
+            self.assertNotIn("bookSourceUrl", stdout.getvalue())
+            selected = json.loads(output.read_text("utf-8"))
+            self.assertEqual(len(selected), 1)
+            self.assertIn("source", selected[0])
 
     def test_cli_plan_is_sanitized_and_strict_allows_exact_count(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -603,6 +638,40 @@ class SampleGateTests(unittest.TestCase):
         self.assertEqual(result["sample_verified"], 3)
         self.assertEqual(result["sample_unverified"], 0)
         self.assertEqual(result["classifications"], {"OK": 2, "TIMEOUT": 1})
+
+    def test_book_source_failure_is_verified_but_isolation_failure_blocks_gate(self):
+        plan = plan_fixture()
+        plan["selected"] = 1
+        plan["samples"] = plan["samples"][:1]
+        source_failure = sample_summary(("FAIL",), plan)
+        result = md3_pilot.verify_samples(source_failure, plan, COMMIT, 1)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(
+            (
+                result["sample_passed"], result["sample_failed"],
+                result["sample_verified"], result["sample_unverified"],
+            ),
+            (0, 1, 1, 0),
+        )
+        self.assertEqual(result["classifications"], {"TIMEOUT": 1})
+        clean = md3_pilot.sanitize_samples(source_failure, plan, COMMIT, 1)
+        self.assertEqual(clean["cases"][0]["status"], "FAIL")
+        self.assertEqual(clean["cases"][0]["classification"], "TIMEOUT")
+        self.assertEqual(clean["summary"]["sample_failed"], 1)
+        self.assertEqual(clean["summary"]["sample_passed"], 0)
+        for key in sorted(md3_pilot._ISOLATION_KEYS):
+            environment_failure = sample_summary(("FAIL",), plan)
+            environment_failure["isolation"][key] = False
+            env_result = md3_pilot.verify_samples(
+                environment_failure, plan, COMMIT, 1
+            )
+            self.assertFalse(env_result["ok"])
+            self.assertTrue(
+                any("isolation" in error for error in env_result["errors"]),
+                env_result["errors"],
+            )
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_samples(environment_failure, plan, COMMIT, 1)
 
     def test_isolation_flags_are_mandatory(self):
         plan = plan_fixture()
@@ -1025,7 +1094,8 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
     @unittest.skipUnless(BASH, "bash is required for shell artifact interception test")
     def test_shell_keeps_raw_device_summaries_out_of_upload_directory(self):
         def execute(self_fixture, sample_fixture=None, sample_count="0",
-                    env_overrides=None, canary_source=None):
+                    env_overrides=None, canary_source=None, plan_data=None,
+                    pilot_samples_data=None):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 workspace = root / "workspace"
@@ -1048,10 +1118,14 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                 test_apk.mkdir(parents=True)
                 (test_apk / "test.apk").write_bytes(b"apk")
                 (output / "sample-plan.json").write_text(
-                    json.dumps(plan_fixture()), encoding="utf-8"
+                    json.dumps(plan_data if plan_data is not None else plan_fixture()),
+                    encoding="utf-8",
                 )
                 (output / "pilot-samples.json").write_text(
-                    json.dumps([{"id": "sample_1"}, {"id": "sample_2"}, {"id": "sample_3"}]),
+                    json.dumps(
+                        pilot_samples_data if pilot_samples_data is not None
+                        else [{"id": "sample_1"}, {"id": "sample_2"}, {"id": "sample_3"}]
+                    ),
                     encoding="utf-8",
                 )
                 runner_temp = root / "runner-temp"
@@ -1163,6 +1237,72 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertTrue(json.loads(files["sample-gate.json"])["ok"])
         self.assertNotIn("pilot-samples.json", files)
         self.assert_diagnostic(files, "COMPLETE", "ok", 0)
+
+        # The minimum positive external-trial count (1) records a verified
+        # book-source failure in sanitized artifacts without treating it as an
+        # environment failure. Isolation/instrumentation failures stay fatal
+        # and never install a sample summary for the same single-sample plan.
+        plan_one = plan_fixture()
+        plan_one["selected"] = 1
+        plan_one["samples"] = plan_one["samples"][:1]
+        source_fail = sample_summary(("FAIL",), plan_one)
+        proc, files, raw_left = execute(
+            self_summary(), source_fail, sample_count="1",
+            plan_data=plan_one, pilot_samples_data=[{"id": "sample_1"}],
+        )
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        self.assertFalse(raw_left)
+        self.assertIn("sample-summary.json", files)
+        self.assertIn("sample-gate.json", files)
+        self.assertNotIn("pilot-samples.json", files)
+        gate_one = json.loads(files["sample-gate.json"])
+        self.assertTrue(gate_one["ok"])
+        self.assertEqual(
+            (
+                gate_one["plan_selected"], gate_one["sample_total"],
+                gate_one["sample_passed"], gate_one["sample_failed"],
+                gate_one["sample_verified"], gate_one["sample_unverified"],
+            ),
+            (1, 1, 0, 1, 1, 0),
+        )
+        self.assertEqual(gate_one["classifications"], {"TIMEOUT": 1})
+        clean_one = json.loads(files["sample-summary.json"])
+        self.assertEqual(clean_one["summary"]["sample_total"], 1)
+        self.assertEqual(clean_one["summary"]["sample_failed"], 1)
+        self.assertEqual(clean_one["summary"]["sample_passed"], 0)
+        self.assertEqual(clean_one["cases"][0]["status"], "FAIL")
+        self.assertEqual(clean_one["cases"][0]["classification"], "TIMEOUT")
+        self.assertNotIn("http", files["sample-summary.json"])
+        self.assertNotIn("http", files["sample-gate.json"])
+        self.assert_diagnostic(files, "COMPLETE", "ok", 0)
+
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("FAIL",), plan_one), sample_count="1",
+            plan_data=plan_one, pilot_samples_data=[{"id": "sample_1"}],
+            env_overrides={"FAKE_ADB_SAMPLE_HIT": "1"},
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertIn("Host canary was reached", proc.stderr)
+        self.assert_diagnostic(files, "CANARY_VERIFY", "failed", 1)
+
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("PASS",), plan_one), sample_count="1",
+            plan_data=plan_one, pilot_samples_data=[{"id": "sample_1"}],
+            env_overrides={"FAKE_ADB_SAMPLE_FAIL": "1"},
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertIn("External instrumentation failed with exit status 1", proc.stderr)
+        self.assert_diagnostic(files, "EXTERNAL_RESULT_CHECK", "failed", 1)
 
         # A leaky external summary must not overwrite/produce upload artifacts;
         # the earlier verified self artifacts remain, and only its raw temp copy existed.
@@ -1363,10 +1503,25 @@ class CanaryTests(unittest.TestCase):
 
 
 class WorkflowAndPilotContractTests(unittest.TestCase):
-    def test_workflow_is_read_only_branch_gated_and_default_zero_external(self):
+    def test_workflow_is_read_only_branch_gated_with_minimum_external_trial(self):
         text = WORKFLOW.read_text("utf-8")
-        self.assertIn("branches:\n      - ci/md3-pilot\n", text)
-        self.assertNotIn("ci/md3-pilot-external", text)
+        self.assertIn(
+            "branches:\n      - ci/md3-pilot\n      - ci/md3-pilot-external\n",
+            text,
+        )
+        self.assertEqual(
+            re.findall(r"^      - (ci/md3-pilot(?:-external)?)$", text, re.M),
+            ["ci/md3-pilot", "ci/md3-pilot-external"],
+        )
+        sample_count_expr = (
+            'SAMPLE_COUNT: "${{ github.ref == '
+            "'refs/heads/ci/md3-pilot-external' && '1' || '0' }}\""
+        )
+        self.assertEqual(len(re.findall(r"^  SAMPLE_COUNT:", text, re.M)), 1)
+        self.assertIn(sample_count_expr, text)
+        self.assertNotIn("'2' || '0'", text)
+        self.assertNotIn("'3' || '0'", text)
+        self.assertEqual(md3_pilot.MAX_SAMPLES, 3)
         self.assertNotIn("workflow_dispatch", text)
         self.assertNotIn("pull_request", text)
         self.assertNotIn("schedule:", text)
@@ -1381,8 +1536,7 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("target: google_apis", text)
         self.assertIn("arch: x86_64", text)
         self.assertIn("/dev/kvm", text)
-        self.assertIn('SAMPLE_COUNT: "0"', text)
-        self.assertNotIn("'3' || '0'", text)
+        self.assertIn(sample_count_expr, text)
         self.assertIn("repository: LegadoTeam/legado", text)
         self.assertIn(":app:assembleAppDebug", text)
         self.assertIn(":app:assembleAppDebugAndroidTest", text)
@@ -1441,6 +1595,8 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         key_step = text.split("Compute debug APK pair cache key", 1)[1].split(
             "Restore cached debug APK pair", 1
         )[0]
+        self.assertNotIn("SAMPLE_COUNT", key_step)
+        self.assertNotIn("github.ref", key_step)
         for arg in (
             '--repo "$GITHUB_WORKSPACE"',
             '--upstream "$GITHUB_WORKSPACE/upstream"',
@@ -1492,7 +1648,11 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("java-version: '21'", text)
         self.assertIn("platforms;android-36", text)
         self.assertIn("build-tools;36.0.0", text)
-        self.assertIn('SAMPLE_COUNT: "0"', text)
+        self.assertIn(
+            'SAMPLE_COUNT: "${{ github.ref == '
+            "'refs/heads/ci/md3-pilot-external' && '1' || '0' }}\"",
+            text,
+        )
         upload_block = text.split("uses: actions/upload-artifact", 1)[1]
         self.assertNotIn("pilot-apk-cache", upload_block)
         self.assertNotIn("app-debug.apk", upload_block)

@@ -1,4 +1,4 @@
-# Legado Android 隔离小样（新引擎：LegadoTeam/legado，首轮仅自建）
+# Legado Android 隔离小样（新引擎：LegadoTeam/legado，普通分支仅自建、外部试验分支 1 例）
 
 本小样只用于 `#303` 自动更新的分阶段可执行候选验证，独立于现有
 `Verify and refresh sources` 工作流。`sources.yml`、`main`、订阅、定时发布及发布写权限均未修改。
@@ -41,16 +41,22 @@
     精确同键保存；保存步骤仅在本次确实重建且此前步骤成功时执行，保存异常不阻断本轮模拟器验证。
     缓存目录不接收日志、密钥、书源、计划或 `pilot-output` 制品；每轮仍由既有模拟器脚本安装两包
     并执行零外部自建 5 例与观测门禁，不因命中而跳过设备验证。
-- 首轮外部保持关闭：工作流只触发 `ci/md3-pilot`，固定 `SAMPLE_COUNT=0`，只运行自建样例；
-  `ci/md3-pilot-external` 不触发、不启用真实书源。脚本中原有外部抽样代码继续 fail-closed 保留，
-  但首轮 CI 不可达；重新启用外部抽样须另行审查并修改工作流。
+- 外部抽样严格按分支区分：工作流只监听 push 到普通分支 `ci/md3-pilot` 与专用临时分支
+  `ci/md3-pilot-external`；`SAMPLE_COUNT` 仅由
+  `github.ref == 'refs/heads/ci/md3-pilot-external'` 决定。普通分支固定为 `0`，只运行自建样例；
+  外部试验分支固定为 `1`，即现有脚本允许的 `1..3` 最小正数（仍在原已定的最多 3 条、
+  按 static/JS/WebView 分层优先选取的范围内）。不使用 `workflow_dispatch`、输入参数或 secrets；
+  脚本中原有外部抽样代码的门禁保持 fail-closed，未到外部分支前不可达。
 
 ## 触发与启用方式
 
-- 推送到 `ci/md3-pilot`：临时分支自测触发，固定 `SAMPLE_COUNT=0`，运行 5 个原版自建用例
+- 推送到 `ci/md3-pilot`：普通临时分支自测触发，固定 `SAMPLE_COUNT=0`，运行 5 个原版自建用例
   和 1 个路径观测回归用例，**不访问任何外部书源**。观测回归必须在设备上实际执行且通过，
   其结果写入自建摘要的 `observation_guard` 门禁；缺失、未执行或失败时 `verify-self` 直接拒绝。
-- 工作流只监听 `ci/md3-pilot` 的 `push`，不监听 `main`、PR 或定时触发；顶部和 job 权限均为
+- 推送到 `ci/md3-pilot-external`：仅用于独立审查通过后的外部试验，同一完整提交、同一工作流，
+  固定 `SAMPLE_COUNT=1`；仍先通过同一自建 5 例与 `observation_guard`，再在外部隔离、代理清理、
+  canary 与脱敏门禁全部通过后执行 1 条受控真实书源抽样。普通分支始终仍为 0 外部。
+- 工作流只监听上述两个分支的 `push`，不监听 `main`、PR 或定时触发；顶部和 job 权限均为
   `contents: read`，checkout 均 `persist-credentials: false`，不使用 secrets 或写凭据。
 - 工作流核对实际 `HEAD` 为 pinned 提交后，应用 `ci/md3-pilot/upstream-observation.patch`
   （仅测试观测点），再复制 `ci/md3-pilot/LegadoPilotInstrumentedTest.kt`；补丁不改变固定上游
@@ -70,9 +76,10 @@ python -B tools/md3_pilot.py select \
 ## 受控书源选择与计划绑定
 
 - 快照只读使用 `dist/refresh-20261220/legado-free-text-sources.json`（211 条，只读不写回），
-  按静态/JS/WebView 分层、固定种子 `20261224` 稳定选取最多 3 条，优先每层各一条；首轮工作流
-  固定 `--count 0 --strict`，不加载任何外部样本。外部抽样关闭期间，`sample-plan.json` 仅含
-  `selected=0` 的空计划；脚本的外部门禁代码仅为后续审查保留。
+  按静态/JS/WebView 分层、固定种子 `20261224` 稳定选取最多 3 条，优先每层各一条；普通分支
+  固定 `--count 0 --strict`，不加载任何外部样本；外部试验分支固定 `--count 1 --strict`，
+  从 195 条合格源中选中 1 条 `sample_1`（`static`/`search`），`sample-plan.json` 仅含该例。
+  含规则的设备计划 `pilot-samples.json` 仅用于推入模拟器，普通分支不产生也不推送。
 - 仅接受启用、文字类型、HTTP(S)、`bookSourceUrl`/入口 URL/规则 URL 均为公开字面量地址的
   书源；拒绝 localhost、`.local/.internal/.home.arpa/.lan/.corp/.intranet/.test/.invalid/
   .example/.onion`、私网、回环、链路本地、CGNAT、保留/组播及其他非全局 IP 字面量。
@@ -108,7 +115,8 @@ python -B tools/md3_pilot.py select \
   均阻断抽样。只使用进程内 `127.0.0.1` 假服务，不加载抽样计划。
 - `LegadoPilotSampleInstrumentedTest`：仅外部受控抽样，必须收到 `md3Mode=external`、
   `md3NetworkPolicyVerified=true`、预期抽样数和宿主 canary 参数才启动，不启动本地假服务。
-  首轮工作流固定 `SAMPLE_COUNT=0`，该路径不会在 CI 执行。
+  普通分支 `SAMPLE_COUNT=0` 不进入该路径；外部试验分支 `SAMPLE_COUNT=1` 才在自建门禁通过后
+  执行 1 例。
 
 实际执行入口保持新引擎原生调用链：
 
@@ -157,11 +165,29 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   `CONTENT_EMPTY`、`TIMEOUT`、`DNS_ERROR`、`TLS_ERROR`、`CONNECT_ERROR`、`RULE_ERROR`
   等分类记 `FAIL` 或 `UNVERIFIED`。每例抽样超时 90 秒，外层 instrumentation 30 分钟，job 120 分钟。
 
+### 书源问题与环境错误的区分
+
+- 书源/内容问题：`TIMEOUT`、`DNS_ERROR`、`TLS_ERROR`、`CONNECT_ERROR`、`RULE_ERROR`、
+  `SEARCH_EMPTY`、`EXPLORE_EMPTY`、`TOC_EMPTY`、`TOC_TOO_SHORT`、`CONTENT_EMPTY`、
+  `CONTENT_QUALITY_LOW` 等只记入该样本的 `FAIL`/`UNVERIFIED` 分类；隔离、计划和摘要白名单
+  门禁均通过后，`verify-samples` 仍返回 `ok=true`，在 `sample-summary.json`/`sample-gate.json`
+  中保留 `sample_failed` 与分类计数，工作流据此交付脱敏结果。失败样本不会被计为 `PASS`。
+- 环境/隔离/配置错误：`ISOLATION_MODE_MISMATCH`、`SYSTEM_PROXY_ACTIVE`、
+  `NETWORK_POLICY_UNVERIFIED`、`ISOLATION_CANARY_*`、`ISOLATION_HOST_REACHABLE`、
+  `SAMPLE_COUNT_INVALID`、`SAMPLE_PLAN_COUNT_MISMATCH`、canary 正对照/监听器/命中计数异常、
+  代理/iptables/日志属性读回失败及外部 instrumentation 非零退出，均由脚本在推送计划前或在
+  `CANARY_VERIFY`/`EXTERNAL_RESULT_CHECK` 等阶段失败关闭；不安装 `sample-summary.json`/
+  `sample-gate.json`，由工作流回退写通用 `ok=false` 的 `sample-gate.json`。环境错误不会伪装成
+  书源失败摘要。
+- `ENGINE_ERROR_*` 作为单独的引擎异常分类保留在样本 `FAIL` 中，不与上述书源分类或环境隔离错误
+  混同。
+
 ## 隔离、重定向与失败关闭
 
 - 自建阶段：仅对目标应用 UID 通过专用 `MD3_PILOT_OUT` 链放行
   `-o lo -d 127.0.0.1/32`，其余 IPv4 拒绝，IPv6 拒绝（不支持则禁用）；不修改其他 UID。
-- 外部阶段（首轮 CI 关闭，仅在后续审查后启用）：先移除自建链，再对目标应用 UID、应用 UID 段
+- 外部阶段（仅 `ci/md3-pilot-external` 且 `SAMPLE_COUNT=1`，普通分支不执行）：先移除自建链，
+  再对目标应用 UID、应用 UID 段
   `10000-19999` 与隔离 UID 段 `90000-99999`（覆盖 WebView/Chromium 隔离进程）挂接
   `MD3_EXT_GUARD`：仅放行到模拟器虚拟 DNS `10.0.2.3` 的 UDP/TCP 53，拒绝 `0.0.0.0/8`、
   `10.0.0.0/8`（因此阻断宿主 `10.0.2.2` 与 `10.0.2.3` 非 DNS 端口）、`100.64.0.0/10`（含云元数据）、
@@ -242,9 +268,11 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   标记/目录计数）以及独立 `observation_guard` 执行/通过门禁；`gate.json`：`verify-self` 硬门禁。
 - `sample-summary.json`：外部抽样摘要（schema 2、phase `external`、隔离四个布尔证明、每例
   计划/实际入口与模式、`observed_modes`、`verification`、失败分类、前/中/后质量、耗时）；
-  首轮外部关闭，不产生该文件。`sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验
-  计划数量/绑定、隔离标志、模式与观察证据一致性、质量和允许字段，并统计通过/失败/未验证；
-  `sample-plan.json` 为脱敏计划。
+  普通分支 `SAMPLE_COUNT=0` 不产生该文件，外部试验分支固定产生 1 例的已验证摘要。
+  `sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验计划数量/绑定（1 例）、
+  隔离标志、模式与观察证据一致性、质量和允许字段，并统计通过/失败/未验证；`sample-plan.json`
+  为脱敏计划。外部环境/隔离/canary/instrumentation 失败时不安装上述外部摘要，由工作流回退写
+  通用 `ok=false` 的 `sample-gate.json`。
 - `pilot-diagnostic.json`：固定枚举阶段、状态（`running/failed/ok`）与退出码；不含命令参数或
   原始日志，用于在失败时仍从制品定位最后步骤（含模拟器脚本执行前的 `PRE_SCRIPT`）。
 - `emulator-network-policy.txt`。
@@ -252,5 +280,6 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 本机只验证了离线 Python 单测、选择/门禁/脱敏逻辑、工作流静态契约、脚本语法、假 adb 的异常
 制品拦截、阶段/退出码诊断与 canary 计数行为；新引擎 Android 构建、Android 16 模拟器、新引擎
 观测补丁在实际源码上的编译、WebView/Rhino/搜索/发现/详情/目录/正文调用链、iptables 实机规则
-和真实书源站点均未在本机运行。旧 MD3 fork 的运行结果不能替代上述新引擎实测；首轮外部保持关闭，
-未通过的样本不会被当作已验证成功。
+和真实书源站点均未在本机运行。旧 MD3 fork 的运行结果不能替代上述新引擎实测。普通分支
+`ci/md3-pilot` 仍固定 `0` 外部，专用临时分支 `ci/md3-pilot-external` 仅固定 `1` 例且须经
+独立审查通过后由维护者推送同一完整提交触发；未通过的样本不会被当作已验证成功。
