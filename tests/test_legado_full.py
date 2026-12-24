@@ -305,11 +305,8 @@ def synthetic_snapshot():
     ]
 
 
-def synthetic_plan_and_summaries(batch_size=2, kinds_by_batch=None):
-    snapshot = synthetic_snapshot()
+def plan_and_summaries_for(snapshot, batch_size=2, kinds_by_batch=None):
     sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
-    # build_full_plan needs raw snapshot bytes hash; JSON serialization is the
-    # canonical bytes used by CLI helpers here.
     plan = legado_full.build_full_plan(snapshot, sha, batch_size=batch_size)
     summaries = {}
     for batch in plan["batches"]:
@@ -317,6 +314,12 @@ def synthetic_plan_and_summaries(batch_size=2, kinds_by_batch=None):
         kinds = (kinds_by_batch or {}).get(batch_id)
         summaries[batch_id] = batch_summary(plan, batch_id, kinds)
     return snapshot, sha, plan, summaries
+
+
+def synthetic_plan_and_summaries(batch_size=2, kinds_by_batch=None):
+    return plan_and_summaries_for(
+        synthetic_snapshot(), batch_size=batch_size, kinds_by_batch=kinds_by_batch
+    )
 
 
 class FullPlanTests(unittest.TestCase):
@@ -940,6 +943,209 @@ class FullAggregateAndMappingTests(unittest.TestCase):
 
 
 class FullMergeTests(unittest.TestCase):
+    def test_network_group_rewrite_two_way_dedupe_idempotent_and_strip_without_conclusion(self):
+        append = legado_full._append_group
+        rewrite = legado_full._rewrite_network_group
+        # Reported defect: opposite automatic tags must not accumulate.
+        self.assertEqual(append("网络异常", "网络可达"), "网络可达")
+        self.assertEqual(append("网络可达", "网络异常"), "网络异常")
+        self.assertEqual(append("网络异常,原组", "网络可达"), "网络可达,原组")
+        self.assertEqual(append("原组,网络异常,书源", "网络可达"), "原组,网络可达,书源")
+        self.assertEqual(append("网络异常,网络可达,原组", "网络可达"), "网络可达,原组")
+        self.assertEqual(append("网络可达,网络异常,原组", "网络异常"), "网络异常,原组")
+        # Duplicate automatic tags collapse to one while other original
+        # groups (including intentional repeats) are preserved verbatim.
+        self.assertEqual(
+            append("网络异常,原组,网络异常,原组,书源", "网络可达"),
+            "网络可达,原组,原组,书源",
+        )
+        # Same-verdict repeat is idempotent and preserves original separators/spacing.
+        once = append("原组,网络异常", "网络可达")
+        self.assertEqual(once, "原组,网络可达")
+        self.assertEqual(append(once, "网络可达"), once)
+        self.assertEqual(append("已有，分组，网络异常", "网络可达"), "已有，分组，网络可达")
+        self.assertEqual(
+            append("快速书源 ,通常书源,网络异常", "网络可达"),
+            "快速书源 ,通常书源,网络可达",
+        )
+        self.assertEqual(append("", "网络可达"), "网络可达")
+        self.assertEqual(append(None, "网络异常"), "网络异常")
+        with self.assertRaises(ValueError):
+            append("原组", "自定义标签")
+
+        # No current conclusion (unmeasured/environment failure) strips stale
+        # automatic tags while preserving other groups and missing fields.
+        self.assertEqual(rewrite("网络异常,原组", None), "原组")
+        self.assertEqual(
+            rewrite("原组,网络可达,网络异常,原组,书源", None),
+            "原组,原组,书源",
+        )
+        self.assertEqual(rewrite("网络异常", None), "")
+        self.assertEqual(rewrite("原组", None), "原组")
+        self.assertIsNone(rewrite(None, None))
+
+    def test_merge_replaces_existing_auto_tags_strip_on_unjudged_and_is_idempotent(self):
+        snapshot = copy.deepcopy(synthetic_snapshot())
+        snapshot[0]["bookSourceGroup"] = "网络异常,原组A"
+        snapshot[1]["bookSourceGroup"] = "原组B,网络可达"
+        snapshot[2]["bookSourceGroup"] = "网络异常,网络可达,原组C"
+        snapshot[3]["bookSourceGroup"] = "原组D,网络异常,网络异常"
+        snapshot[5]["bookSourceGroup"] = "原组E,网络可达"
+        snapshot[6]["bookSourceGroup"] = "原组F,网络异常"
+        original = copy.deepcopy(snapshot)
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        plan = legado_full.build_full_plan(snapshot, sha, batch_size=2)
+        b1, b2, b3 = [batch["batch_id"] for batch in plan["batches"]]
+        kinds = {
+            b1: ["PASS", "TIMEOUT"],
+            b2: ["EMPTY_AFTER_RETRY", "UNVERIFIED"],
+            b3: ["QUALITY_LOW", "CANCELLED"],
+        }
+        summaries = {
+            batch_id: batch_summary(plan, batch_id, kinds[batch_id])
+            for batch_id in (b1, b2, b3)
+        }
+        document, gate = legado_full.aggregate_full_results(
+            plan, snapshot, sha, COMMIT, summaries
+        )
+        self.assertTrue(gate["ok"], gate)
+        imported, report = legado_full.merge_results(snapshot, sha, document)
+        self.assertEqual(snapshot, original)
+        self.assertEqual(report["network_groups"], {"网络可达": 3, "网络异常": 1, "未判定": 2})
+        expected_groups = {
+            0: "网络可达,原组A",
+            1: "原组B,网络异常",
+            2: "网络可达,原组C",
+            3: "原组D",
+            5: "原组E,网络可达",
+            6: "原组F",
+            4: "原分组",
+        }
+        for index, expected in expected_groups.items():
+            self.assertEqual(imported[index]["bookSourceGroup"], expected, index)
+            self.assertEqual(
+                {k: v for k, v in imported[index].items() if k != "bookSourceGroup"},
+                {k: v for k, v in original[index].items() if k != "bookSourceGroup"},
+            )
+        self.assertEqual(imported[7], original[7])
+        self.assertEqual(imported[8], original[8])
+        for item in imported:
+            tokens = [
+                token.strip()
+                for token in re.split(r"[,，]", item.get("bookSourceGroup") or "")
+                if token.strip()
+            ]
+            self.assertFalse("网络可达" in tokens and "网络异常" in tokens)
+            self.assertLessEqual(tokens.count("网络可达"), 1)
+            self.assertLessEqual(tokens.count("网络异常"), 1)
+        # Re-merging the same explicit conclusions is byte-for-byte idempotent.
+        again, report_again = legado_full.merge_results(imported, sha, document)
+        self.assertEqual(again, imported)
+        self.assertEqual(report_again["import_sha256"], report["import_sha256"])
+        self.assertEqual(report_again["network_groups"], report["network_groups"])
+
+        # Opposite current conclusions switch both ways in-place while retaining
+        # original groups and all non-group fields.
+        switched_kinds = {
+            b1: ["TIMEOUT", "PASS"],
+            b2: ["PASS", "TIMEOUT"],
+            b3: ["TIMEOUT", "PASS"],
+        }
+        switched_summaries = {
+            batch_id: batch_summary(plan, batch_id, switched_kinds[batch_id])
+            for batch_id in (b1, b2, b3)
+        }
+        switched_doc, switched_gate = legado_full.aggregate_full_results(
+            plan, snapshot, sha, COMMIT, switched_summaries
+        )
+        self.assertTrue(switched_gate["ok"], switched_gate)
+        switched, switched_report = legado_full.merge_results(
+            imported, sha, switched_doc
+        )
+        self.assertEqual(
+            switched_report["network_groups"],
+            {"网络可达": 3, "网络异常": 3, "未判定": 0},
+        )
+        self.assertEqual(switched[0]["bookSourceGroup"], "网络异常,原组A")
+        self.assertEqual(switched[1]["bookSourceGroup"], "原组B,网络可达")
+        self.assertEqual(switched[2]["bookSourceGroup"], "网络可达,原组C")
+        self.assertEqual(switched[3]["bookSourceGroup"], "原组D,网络异常")
+        self.assertEqual(switched[5]["bookSourceGroup"], "原组E,网络异常")
+        self.assertEqual(switched[6]["bookSourceGroup"], "原组F,网络可达")
+        for index in (0, 1, 2, 3, 5, 6):
+            self.assertEqual(
+                {k: v for k, v in switched[index].items() if k != "bookSourceGroup"},
+                {k: v for k, v in original[index].items() if k != "bookSourceGroup"},
+            )
+        self.assertEqual(switched[4], original[4])
+
+    def test_real_211_mapping_regression_and_repeated_merge_idempotent(self):
+        raw = SNAPSHOT.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        snapshot = json.loads(raw.decode("utf-8"))
+        original = copy.deepcopy(snapshot)
+        plan = legado_full.build_full_plan(snapshot, sha)
+        search_cycle = [
+            "PASS", "HTTP_403", "EMPTY_AFTER_RETRY", "UNVERIFIED", "TIMEOUT",
+            "QUALITY_LOW", "STATUS_UNKNOWN", "INTERCEPTED",
+            "DIAGNOSTIC_MISSING", "CONTENT_EMPTY",
+        ]
+        explore_cycle = ["PASS", "UNVERIFIED", "TIMEOUT", "CANCELLED"]
+        summaries = {}
+        for batch in plan["batches"]:
+            batch_id = batch["batch_id"]
+            batch_items = legado_full.batch_plan_for(plan, batch_id)["samples"]
+            kinds = []
+            for item in batch_items:
+                planned = next(
+                    sample for sample in batch["samples"] if sample["id"] == item["id"]
+                )
+                index = planned["snapshot_index"]
+                cycle = explore_cycle if item["entry"] == "explore" else search_cycle
+                kinds.append(cycle[index % len(cycle)])
+            summaries[batch_id] = batch_summary(plan, batch_id, kinds)
+        document, gate = legado_full.aggregate_full_results(
+            plan, snapshot, sha, COMMIT, summaries
+        )
+        self.assertTrue(gate["ok"], gate)
+        imported, report = legado_full.merge_results(snapshot, sha, document)
+        self.assertEqual(snapshot, original)
+        self.assertEqual(len(imported), 211)
+        verdicts = {entry["snapshot_index"]: entry for entry in document["results"]}
+        expected_counts = {"网络可达": 0, "网络异常": 0, "未判定": 0}
+        for index, source in enumerate(snapshot):
+            entry = verdicts[index]
+            if entry["state"] == "REJECTED":
+                self.assertEqual(imported[index], source)
+                continue
+            verdict = entry["network_verdict"]
+            expected_counts[verdict or "未判定"] += 1
+            if verdict is None:
+                self.assertEqual(imported[index], source)
+            else:
+                self.assertEqual(
+                    imported[index]["bookSourceGroup"],
+                    legado_full._append_group(source.get("bookSourceGroup"), verdict),
+                )
+                self.assertEqual(
+                    {k: v for k, v in imported[index].items() if k != "bookSourceGroup"},
+                    {k: v for k, v in source.items() if k != "bookSourceGroup"},
+                )
+            tokens = [
+                token.strip()
+                for token in re.split(r"[,，]", imported[index].get("bookSourceGroup") or "")
+                if token.strip()
+            ]
+            self.assertFalse("网络可达" in tokens and "网络异常" in tokens)
+        self.assertEqual(report["network_groups"], expected_counts)
+        self.assertEqual(sum(expected_counts.values()), 195)
+        self.assertTrue(all(count > 0 for count in expected_counts.values()))
+        # Re-merging the 211-entry result over its own output is idempotent.
+        again, report_again = legado_full.merge_results(imported, sha, document)
+        self.assertEqual(again, imported)
+        self.assertEqual(report_again["import_sha256"], report["import_sha256"])
+        self.assertEqual(hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest(), sha)
+
     def test_merge_preserves_fields_and_existing_groups_and_only_appends_evidence(self):
         snapshot, sha, plan, summaries = synthetic_plan_and_summaries(batch_size=2)
         b1, b2, b3 = [b["batch_id"] for b in plan["batches"]]

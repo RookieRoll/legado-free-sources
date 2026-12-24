@@ -746,14 +746,65 @@ def build_progress(
     }
 
 
-def _append_group(existing: Any, token: str) -> str:
+AUTOMATIC_NETWORK_GROUPS = (GROUP_REACHABLE, GROUP_ABNORMAL)
+
+
+def _rewrite_network_group(existing: Any, token: str | None) -> Any:
+    """Replace both automatic network tags with the current explicit verdict.
+
+    Only the two automatic network tags are rewritten.  Every other original
+    group token, separator and non-group field is preserved.  A token of None
+    means the current run has no explicit network conclusion: stale automatic
+    tags are removed, while other groups are left untouched.
+    """
+    if token is not None and token not in AUTOMATIC_NETWORK_GROUPS:
+        raise ValueError("unsupported automatic network group")
     if not isinstance(existing, str) or not existing.strip():
-        return token
-    tokens = [part.strip() for part in re.split(r"[,，]", existing) if part.strip()]
-    if token in tokens:
-        return existing
+        return existing if token is None else token
+    parts = re.split(r"[,，]", existing)
+    auto_positions = [
+        index
+        for index, part in enumerate(parts)
+        if part.strip() in AUTOMATIC_NETWORK_GROUPS
+    ]
     separator = "，" if "，" in existing and "," not in existing else ","
-    return existing + separator + token
+    if token is None:
+        if not auto_positions:
+            return existing
+        kept = [
+            part for index, part in enumerate(parts) if index not in auto_positions
+        ]
+        return separator.join(kept)
+    if len(auto_positions) == 1 and parts[auto_positions[0]] == token:
+        return existing
+    if not auto_positions:
+        return existing + separator + token
+    first = auto_positions[0]
+    rewritten = [
+        token if index == first else part
+        for index, part in enumerate(parts)
+        if index == first or index not in auto_positions
+    ]
+    return separator.join(rewritten)
+
+
+def _append_group(existing: Any, token: str) -> str:
+    if token not in AUTOMATIC_NETWORK_GROUPS:
+        raise ValueError("unsupported automatic network group")
+    result = _rewrite_network_group(existing, token)
+    return result if isinstance(result, str) else token
+
+
+def _set_network_group(item: Any, token: str | None) -> None:
+    if not isinstance(item, dict):
+        return
+    has_key = "bookSourceGroup" in item
+    existing = item.get("bookSourceGroup")
+    rewritten = _rewrite_network_group(existing, token)
+    if token is not None:
+        item["bookSourceGroup"] = rewritten
+    elif has_key and rewritten != existing:
+        item["bookSourceGroup"] = rewritten
 
 
 def _validate_case_shape(case: Any) -> None:
@@ -852,26 +903,24 @@ def merge_results(
             status_counts[status] += 1
             classification_counts[classification] += 1
             network_reason_counts[reason] += 1
-            if verdict in (GROUP_REACHABLE, GROUP_ABNORMAL):
+            if verdict in AUTOMATIC_NETWORK_GROUPS:
                 network_groups[verdict] += 1
-                if isinstance(item, dict):
-                    item["bookSourceGroup"] = _append_group(
-                        item.get("bookSourceGroup"), verdict
-                    )
+                _set_network_group(item, verdict)
                 if verdict == GROUP_REACHABLE and status != "PASS":
                     reading_failed_reachable += 1
             else:
                 network_groups[UNJUDGED] += 1
+                _set_network_group(item, None)
                 unclassified.append({
                     "snapshot_index": index,
                     "classification": classification,
                     "network_reason": reason,
                 })
             expected_item = copy.deepcopy(source)
-            if verdict in (GROUP_REACHABLE, GROUP_ABNORMAL):
-                expected_item["bookSourceGroup"] = _append_group(
-                    expected_item.get("bookSourceGroup"), verdict
-                )
+            _set_network_group(
+                expected_item,
+                verdict if verdict in AUTOMATIC_NETWORK_GROUPS else None,
+            )
             if item != expected_item:
                 raise ValueError(f"unexpected field mutation at snapshot index: {index}")
             entries_report.append({
