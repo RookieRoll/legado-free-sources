@@ -4,7 +4,21 @@ umask 077
 
 OUT="$GITHUB_WORKSPACE/pilot-output"
 UPSTREAM="$GITHUB_WORKSPACE/upstream"
+TOOLS="$GITHUB_WORKSPACE/tools/md3_pilot.py"
+RAW_DIR="${RUNNER_TEMP:-/tmp}"
+SAMPLE_COUNT="${SAMPLE_COUNT:-0}"
+UPSTREAM_COMMIT="${UPSTREAM_COMMIT:?UPSTREAM_COMMIT is required}"
+BLOCKED_V4_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4"
 mkdir -p "$OUT"
+
+case "$SAMPLE_COUNT" in
+  0|1|2|3) ;;
+  *) echo "Invalid SAMPLE_COUNT; refusing to run." >&2; exit 1 ;;
+esac
+if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Invalid UPSTREAM_COMMIT; refusing to run." >&2
+  exit 1
+fi
 
 adb root >/dev/null
 adb wait-for-device
@@ -20,10 +34,6 @@ test -n "$TEST_APK"
 adb install -r "$APP_APK"
 adb install -r "$TEST_APK"
 
-# External sampling is locked off. Resolve the installed app UID and restrict
-# only that UID via a dedicated chain, leaving adb/emulator control (other UIDs)
-# untouched. The self-built cases may reach only 127.0.0.1 on loopback; every
-# other app outbound path (DNS, private networks, public internet, IPv6) is rejected.
 APP_UID=$(adb shell pm list packages -U io.legato.kazusa.debug | tr -d '\r' \
   | sed -n 's/^package:io\.legato\.kazusa\.debug uid:\([0-9][0-9]*\)$/\1/p' | head -n 1)
 case "$APP_UID" in
@@ -32,59 +42,267 @@ case "$APP_UID" in
     exit 1
     ;;
 esac
-adb shell 'iptables -N MD3_PILOT_OUT'
-adb shell 'iptables -A MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT'
-adb shell 'iptables -A MD3_PILOT_OUT -j REJECT'
-adb shell "iptables -I OUTPUT 1 -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT"
-{
-  printf 'target_uid=%s\n' "$APP_UID"
-  adb shell 'iptables -S OUTPUT'
-  adb shell 'iptables -S MD3_PILOT_OUT'
-} > "$OUT/emulator-network-policy.txt"
-if adb shell 'command -v ip6tables >/dev/null 2>&1'; then
-  adb shell 'ip6tables -N MD3_PILOT_OUT6'
-  adb shell 'ip6tables -A MD3_PILOT_OUT6 -j REJECT'
-  adb shell "ip6tables -I OUTPUT 1 -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT6"
-  {
-    adb shell 'ip6tables -S OUTPUT'
-    adb shell 'ip6tables -S MD3_PILOT_OUT6'
-  } >> "$OUT/emulator-network-policy.txt"
-else
-  adb shell 'sysctl -w net.ipv6.conf.all.disable_ipv6=1' \
-    >> "$OUT/emulator-network-policy.txt"
-fi
-
-adb shell mkdir -p /sdcard/Android/data/io.legato.kazusa.debug/files
-adb push "$OUT/pilot-samples.json" \
-  /sdcard/Android/data/io.legato.kazusa.debug/files/md3-pilot-samples.json
 
 RUNNER=$(adb shell pm list instrumentation | tr -d '\r' \
   | grep 'target=io.legato.kazusa.debug)' \
   | head -n 1 | awk '{sub(/^instrumentation:/, "", $1); print $1}')
 test -n "$RUNNER"
 
-# Raw instrumentation output can contain upstream Debug.log bodies. Keep it out
-# of artifacts/logs and delete it after the runner captures the exit status.
-RAW_LOG="$RUNNER_TEMP/md3-instrumentation.raw"
+clear_proxy_and_logs() {
+  adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
+  for key in global_http_proxy_host global_http_proxy_port \
+    global_http_proxy_exclusion_list global_proxy_pac_url \
+    global_http_proxy_username global_http_proxy_password; do
+    adb shell settings delete global "$key" >/dev/null 2>&1 || true
+  done
+  adb shell setprop log.tag.sourceDebug ERROR >/dev/null 2>&1 || true
+  adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true
+  adb shell logcat -G 256K >/dev/null 2>&1 || true
+  adb shell logcat -c >/dev/null 2>&1 || true
+}
+
+require_proxy_disabled() {
+  local value
+  value=$(adb shell settings get global http_proxy | tr -d '\r')
+  case "$value" in
+    ''|'null'|':0') ;;
+    *) echo "System proxy is still configured; refusing sampling." >&2; exit 1 ;;
+  esac
+  for key in global_http_proxy_host global_http_proxy_port \
+    global_http_proxy_exclusion_list global_proxy_pac_url; do
+    value=$(adb shell settings get global "$key" | tr -d '\r')
+    case "$value" in
+      ''|'null') ;;
+      *) echo "System proxy field is still active: $key" >&2; exit 1 ;;
+    esac
+  done
+}
+
+require_iptables_rule() {
+  if ! adb shell "$1" >/dev/null 2>&1; then
+    echo "Network policy verification failed: $1" >&2
+    exit 1
+  fi
+}
+
+apply_self_policy() {
+  adb shell 'iptables -N MD3_PILOT_OUT'
+  adb shell 'iptables -A MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT'
+  adb shell 'iptables -A MD3_PILOT_OUT -j REJECT'
+  adb shell "iptables -I OUTPUT 1 -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT"
+  {
+    printf 'phase=self\ntarget_uid=%s\n' "$APP_UID"
+    adb shell 'iptables -S OUTPUT'
+    adb shell 'iptables -S MD3_PILOT_OUT'
+  } > "$OUT/emulator-network-policy.txt"
+  if adb shell 'command -v ip6tables >/dev/null 2>&1'; then
+    adb shell 'ip6tables -N MD3_PILOT_OUT6'
+    adb shell 'ip6tables -A MD3_PILOT_OUT6 -j REJECT'
+    adb shell "ip6tables -I OUTPUT 1 -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT6"
+    {
+      adb shell 'ip6tables -S OUTPUT'
+      adb shell 'ip6tables -S MD3_PILOT_OUT6'
+    } >> "$OUT/emulator-network-policy.txt"
+  else
+    adb shell 'sysctl -w net.ipv6.conf.all.disable_ipv6=1' \
+      >> "$OUT/emulator-network-policy.txt"
+  fi
+}
+
+require_self_policy() {
+  require_iptables_rule 'iptables -C MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT'
+  require_iptables_rule 'iptables -C MD3_PILOT_OUT -j REJECT'
+  require_iptables_rule "iptables -C OUTPUT -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT"
+  if adb shell 'command -v ip6tables >/dev/null 2>&1'; then
+    require_iptables_rule 'ip6tables -C MD3_PILOT_OUT6 -j REJECT'
+    require_iptables_rule "ip6tables -C OUTPUT -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT6"
+  else
+    test "$(adb shell 'sysctl -n net.ipv6.conf.all.disable_ipv6' | tr -d '\r')" = "1"
+  fi
+}
+
+remove_self_policy() {
+  adb shell "iptables -D OUTPUT -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT" >/dev/null 2>&1 || true
+  adb shell 'iptables -F MD3_PILOT_OUT' >/dev/null 2>&1 || true
+  adb shell 'iptables -X MD3_PILOT_OUT' >/dev/null 2>&1 || true
+  if adb shell 'command -v ip6tables >/dev/null 2>&1'; then
+    adb shell "ip6tables -D OUTPUT -m owner --uid-owner $APP_UID -j MD3_PILOT_OUT6" >/dev/null 2>&1 || true
+    adb shell 'ip6tables -F MD3_PILOT_OUT6' >/dev/null 2>&1 || true
+    adb shell 'ip6tables -X MD3_PILOT_OUT6' >/dev/null 2>&1 || true
+  fi
+}
+
+apply_external_policy() {
+  adb shell 'iptables -N MD3_EXT_GUARD'
+  adb shell 'iptables -A MD3_EXT_GUARD -d 10.0.2.3/32 -p udp --dport 53 -j ACCEPT'
+  adb shell 'iptables -A MD3_EXT_GUARD -d 10.0.2.3/32 -p tcp --dport 53 -j ACCEPT'
+  for net in $BLOCKED_V4_NETS; do
+    adb shell "iptables -A MD3_EXT_GUARD -d $net -j REJECT"
+  done
+  adb shell 'iptables -A MD3_EXT_GUARD -j ACCEPT'
+  adb shell "iptables -I OUTPUT 1 -m owner --uid-owner $APP_UID -j MD3_EXT_GUARD"
+  adb shell "iptables -I OUTPUT 2 -m owner --uid-owner 10000-19999 -j MD3_EXT_GUARD"
+  adb shell "iptables -I OUTPUT 3 -m owner --uid-owner 90000-99999 -j MD3_EXT_GUARD"
+  {
+    printf 'phase=external\ntarget_uid=%s\nhttp_proxy_disabled=true\n' "$APP_UID"
+    adb shell 'iptables -S OUTPUT'
+    adb shell 'iptables -S MD3_EXT_GUARD'
+  } >> "$OUT/emulator-network-policy.txt"
+  if adb shell 'command -v ip6tables >/dev/null 2>&1'; then
+    adb shell 'ip6tables -N MD3_EXT_GUARD6'
+    adb shell 'ip6tables -A MD3_EXT_GUARD6 -j REJECT'
+    adb shell "ip6tables -I OUTPUT 1 -m owner --uid-owner $APP_UID -j MD3_EXT_GUARD6"
+    adb shell "ip6tables -I OUTPUT 2 -m owner --uid-owner 10000-19999 -j MD3_EXT_GUARD6"
+    adb shell "ip6tables -I OUTPUT 3 -m owner --uid-owner 90000-99999 -j MD3_EXT_GUARD6"
+    {
+      adb shell 'ip6tables -S OUTPUT'
+      adb shell 'ip6tables -S MD3_EXT_GUARD6'
+    } >> "$OUT/emulator-network-policy.txt"
+  else
+    adb shell 'sysctl -w net.ipv6.conf.all.disable_ipv6=1' \
+      >> "$OUT/emulator-network-policy.txt"
+  fi
+}
+
+require_external_policy() {
+  require_iptables_rule 'iptables -C MD3_EXT_GUARD -d 10.0.2.3/32 -p udp --dport 53 -j ACCEPT'
+  require_iptables_rule 'iptables -C MD3_EXT_GUARD -d 10.0.2.3/32 -p tcp --dport 53 -j ACCEPT'
+  for net in $BLOCKED_V4_NETS; do
+    require_iptables_rule "iptables -C MD3_EXT_GUARD -d $net -j REJECT"
+  done
+  require_iptables_rule 'iptables -C MD3_EXT_GUARD -j ACCEPT'
+  require_iptables_rule "iptables -C OUTPUT -m owner --uid-owner $APP_UID -j MD3_EXT_GUARD"
+  require_iptables_rule 'iptables -C OUTPUT -m owner --uid-owner 10000-19999 -j MD3_EXT_GUARD'
+  require_iptables_rule 'iptables -C OUTPUT -m owner --uid-owner 90000-99999 -j MD3_EXT_GUARD'
+  if adb shell 'command -v ip6tables >/dev/null 2>&1'; then
+    require_iptables_rule 'ip6tables -C MD3_EXT_GUARD6 -j REJECT'
+    require_iptables_rule "ip6tables -C OUTPUT -m owner --uid-owner $APP_UID -j MD3_EXT_GUARD6"
+    require_iptables_rule 'ip6tables -C OUTPUT -m owner --uid-owner 10000-19999 -j MD3_EXT_GUARD6'
+    require_iptables_rule 'ip6tables -C OUTPUT -m owner --uid-owner 90000-99999 -j MD3_EXT_GUARD6'
+  else
+    test "$(adb shell 'sysctl -n net.ipv6.conf.all.disable_ipv6' | tr -d '\r')" = "1"
+  fi
+}
+
+CANARY_PID=""
+CANARY_DIR="$RAW_DIR/md3-canary"
+cleanup_canary() {
+  if [ -n "${CANARY_PID:-}" ]; then
+    kill "$CANARY_PID" >/dev/null 2>&1 || true
+    wait "$CANARY_PID" >/dev/null 2>&1 || true
+    CANARY_PID=""
+  fi
+  rm -rf "$CANARY_DIR"
+}
+
+clear_proxy_and_logs
+require_proxy_disabled
+apply_self_policy
+require_self_policy
+
+DEVICE_FILES=/sdcard/Android/data/io.legato.kazusa.debug/files
+adb shell mkdir -p "$DEVICE_FILES"
+
+# Self-built cases run under the loopback-only policy and never load a sample
+# plan. Raw instrumentation output is redirected and deleted; only the sanitized
+# summary is pulled.
+RAW_LOG="$RAW_DIR/md3-instrumentation.raw"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
   -e class io.legado.app.Md3PilotInstrumentedTest \
-  -e md3Samples /sdcard/Android/data/io.legato.kazusa.debug/files/md3-pilot-samples.json \
   -e md3Upstream "$UPSTREAM_COMMIT" \
   "$RUNNER" > "$RAW_LOG" 2>&1
-INSTRUMENT_STATUS=$?
+SELF_STATUS=$?
 set -e
 rm -f "$RAW_LOG"
-
-adb pull /sdcard/Android/data/io.legato.kazusa.debug/files/md3-pilot-summary.json \
-  "$OUT/pilot-summary.json" || true
-if [ "$INSTRUMENT_STATUS" -ne 0 ]; then
-  echo "Instrumentation failed with exit status $INSTRUMENT_STATUS; raw output was not retained or uploaded." >&2
-  exit "$INSTRUMENT_STATUS"
+adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$OUT/pilot-summary.json" || true
+adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json" >/dev/null 2>&1 || true
+if [ "$SELF_STATUS" -ne 0 ]; then
+  echo "Self instrumentation failed with exit status $SELF_STATUS; raw output was not retained or uploaded." >&2
+  exit "$SELF_STATUS"
 fi
 test -f "$OUT/pilot-summary.json"
-python3 -B "$GITHUB_WORKSPACE/tools/md3_pilot.py" verify-summary \
+python3 -B "$TOOLS" verify-self \
   --summary "$OUT/pilot-summary.json" \
-  --expected-samples "$SAMPLE_COUNT" \
   --upstream-commit "$UPSTREAM_COMMIT" \
   --output "$OUT/gate.json"
+
+if [ "$SAMPLE_COUNT" = "0" ]; then
+  rm -f "$OUT/pilot-samples.json" "$OUT/sample-summary.json" "$OUT/sample-gate.json"
+  adb shell logcat -c >/dev/null 2>&1 || true
+  exit 0
+fi
+
+test -f "$OUT/pilot-samples.json"
+test -s "$OUT/sample-plan.json"
+python3 - "$OUT/pilot-samples.json" "$SAMPLE_COUNT" <<'PY'
+import json, pathlib, sys
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected = int(sys.argv[2])
+if not isinstance(plan, list) or len(plan) != expected or not 1 <= len(plan) <= 3:
+    raise SystemExit("pilot plan count mismatch; refusing external sampling")
+PY
+
+# Switch from the self-test loopback policy to the external public-only policy.
+remove_self_policy
+clear_proxy_and_logs
+require_proxy_disabled
+apply_external_policy
+require_external_policy
+
+rm -rf "$CANARY_DIR"
+mkdir -p "$CANARY_DIR"
+trap cleanup_canary EXIT
+python3 -B "$GITHUB_WORKSPACE/ci/md3-pilot/isolation-canary.py" \
+  --port-file "$CANARY_DIR/port" \
+  --hit-file "$CANARY_DIR/hits" &
+CANARY_PID=$!
+for _ in $(seq 1 50); do
+  [ -s "$CANARY_DIR/port" ] && break
+  sleep 0.1
+done
+CANARY_PORT=$(cat "$CANARY_DIR/port" 2>/dev/null || true)
+test -n "$CANARY_PORT"
+
+adb push "$OUT/pilot-samples.json" "$DEVICE_FILES/md3-pilot-samples.json" >/dev/null
+rm -f "$OUT/pilot-samples.json"
+
+# External samples execute in a separate instrumentation class under the
+# verified public-only policy. No self-built local server exists in this class.
+set +e
+timeout --foreground 1800 adb shell am instrument -w -r \
+  -e class io.legado.app.Md3PilotSampleInstrumentedTest \
+  -e md3Mode external \
+  -e md3NetworkPolicyVerified true \
+  -e md3ExpectedSamples "$SAMPLE_COUNT" \
+  -e md3CanaryHost 10.0.2.2 \
+  -e md3CanaryPort "$CANARY_PORT" \
+  -e md3Samples "$DEVICE_FILES/md3-pilot-samples.json" \
+  -e md3Upstream "$UPSTREAM_COMMIT" \
+  "$RUNNER" > "$RAW_LOG" 2>&1
+SAMPLE_STATUS=$?
+set -e
+rm -f "$RAW_LOG"
+adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$OUT/sample-summary.json" || true
+adb shell rm -f "$DEVICE_FILES/md3-pilot-samples.json" \
+  "$DEVICE_FILES/md3-pilot-sample-summary.json" >/dev/null 2>&1 || true
+adb shell logcat -c >/dev/null 2>&1 || true
+CANARY_HITS=$(cat "$CANARY_DIR/hits" 2>/dev/null || echo "missing")
+cleanup_canary
+trap - EXIT
+
+if [ "$CANARY_HITS" != "0" ]; then
+  echo "Host canary was reached; external sampling evidence rejected." >&2
+  exit 1
+fi
+if [ "$SAMPLE_STATUS" -ne 0 ]; then
+  echo "External instrumentation failed with exit status $SAMPLE_STATUS; raw output was not retained or uploaded." >&2
+  exit "$SAMPLE_STATUS"
+fi
+test -f "$OUT/sample-summary.json"
+python3 -B "$TOOLS" verify-samples \
+  --summary "$OUT/sample-summary.json" \
+  --plan "$OUT/sample-plan.json" \
+  --expected-samples "$SAMPLE_COUNT" \
+  --upstream-commit "$UPSTREAM_COMMIT" \
+  --output "$OUT/sample-gate.json"

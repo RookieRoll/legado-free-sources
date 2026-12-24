@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - ci/md3-pilot
-  workflow_dispatch:
+      - ci/md3-pilot-external
 
 permissions:
   contents: read
@@ -15,8 +15,10 @@ concurrency:
 
 env:
   UPSTREAM_COMMIT: b63553c9c59436c1eb95900814c019776f830f12
-  # External sampling is intentionally disabled until its isolation and plan checks are complete.
-  SAMPLE_COUNT: '0'
+  # Default branch ci/md3-pilot is self-tests only (0 external samples).
+  # After independent review approval, pushing the approved commit to the
+  # dedicated temporary branch ci/md3-pilot-external enables exactly 3 samples.
+  SAMPLE_COUNT: "${{ github.ref == 'refs/heads/ci/md3-pilot-external' && '3' || '0' }}"
 
 jobs:
   android-pilot:
@@ -51,6 +53,7 @@ jobs:
             --snapshot dist/refresh-20261220/legado-free-text-sources.json \
             --count "$SAMPLE_COUNT" \
             --seed 20261224 \
+            --strict \
             --output pilot-output/pilot-samples.json \
             | tee pilot-output/sample-plan.json
 
@@ -142,6 +145,10 @@ jobs:
             printf '%s\n' '{"ok":false,"errors":["no verified summary; raw instrumentation and build logs were not copied into artifacts"]}' \
               > pilot-output/gate.json
           fi
+          if [ "${SAMPLE_COUNT:-0}" != "0" ] && [ ! -f pilot-output/sample-gate.json ]; then
+            printf '%s\n' '{"ok":false,"errors":["no verified external sample summary; raw instrumentation and build logs were not copied into artifacts"]}' \
+              > pilot-output/sample-gate.json
+          fi
 
       - name: Upload sanitized pilot evidence
         if: always()
@@ -152,6 +159,8 @@ jobs:
             pilot-output/pilot-summary.json
             pilot-output/gate.json
             pilot-output/sample-plan.json
+            pilot-output/sample-summary.json
+            pilot-output/sample-gate.json
             pilot-output/emulator-network-policy.txt
             pilot-output/upstream-submodules.txt
           if-no-files-found: warn

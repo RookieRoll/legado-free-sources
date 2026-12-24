@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Controlled snapshot sampling and summary gate for the isolated MD3 Android pilot.
+"""Controlled snapshot sampling and sanitized summary gates for the MD3 pilot.
 
-This module never calls a source or stores chapter text. It only selects existing
-snapshot entries, writes the selected plan, and validates the sanitized summary
-produced by the on-device instrumentation test.
+This module never runs a book source or stores chapter text.  It only reads the
+pinned snapshot, writes a device-only execution plan plus a sanitized plan
+summary, and verifies the sanitized self-test/external-sample summaries.
 """
 from __future__ import annotations
 
@@ -16,10 +16,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 MODES = ("static", "js", "webview")
+ENTRIES = ("search", "explore")
 RULE_KEYS = ("ruleSearch", "ruleExplore", "ruleBookInfo", "ruleToc", "ruleContent")
+JS_FIELDS = {"webJs", "formatJs", "preUpdateJs", "bodyJs", "callBackJs"}
 MAX_SAMPLES = 3
 DEFAULT_KEYWORD = "诡秘之主"
 SELF_CASES: dict[str, dict[str, Any]] = {
@@ -47,67 +49,317 @@ SELF_CASES: dict[str, dict[str, Any]] = {
 FORBIDDEN_SUMMARY_KEYS = {
     "content", "body", "html", "text", "raw_content", "raw_body",
     "chapter_text", "book_text", "chapter_content", "book_content",
+    "source", "sources", "rules", "rule", "ruleSearch", "ruleExplore",
+    "ruleBookInfo", "ruleToc", "ruleContent", "bookSourceUrl", "searchUrl",
+    "exploreUrl", "url", "urls", "header", "headers", "cookie", "cookies",
+    "token", "authorization",
 }
-_WEBVIEW_OPTION = re.compile(r'"webView"\s*:\s*(?:true|"true"|1)\b', re.IGNORECASE)
-_URL_OPTION_START = re.compile(r",\s*\{")
+_FORBIDDEN_VALUE = re.compile(r"https?://|@js:|<js>|<html|<!doctype", re.IGNORECASE)
+_CLASSIFICATION_RE = re.compile(r"^[A-Z][A-Za-z0-9_]{1,79}$")
+_URL_OPTION = re.compile(r",\s*(\{.*\})\s*$", re.DOTALL)
+_URL_LITERAL = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+_SENSITIVE_HEADER_KEYS = {
+    "authorization", "cookie", "proxy-authorization", "x-api-key", "token", "proxy",
+}
+_CREDENTIAL_FIELDS = ("loginUrl", "loginUi", "loginJs", "loginCheckJs")
+_QUALITY_VALUES = {"GOOD", "SHORT", "LOW_VARIETY", "EMPTY"}
+_STAGES = {"not_started", "search", "explore", "detail", "toc", "content"}
+_TOP_KEYS = {
+    "schema_version", "generated_at", "phase", "upstream_commit", "device",
+    "isolation", "summary", "only_summary_no_content", "cases",
+}
+_SELF_TOP_KEYS = _TOP_KEYS - {"isolation"}
+_EXTERNAL_TOP_KEYS = _TOP_KEYS
+_DEVICE_KEYS = {"sdk_int", "webview_package", "webview_version"}
+_ISOLATION_KEYS = {
+    "external_mode", "system_proxy_direct", "host_canary_blocked",
+    "network_policy_verified",
+}
+_SUMMARY_KEYS = {
+    "self_total", "positive_passed", "negative_passed", "sample_total",
+    "sample_passed", "sample_failed", "sample_verified", "sample_unverified",
+}
+_SELF_CASE_KEYS = {
+    "id", "kind", "engine", "entry", "status", "classification",
+    "expected_classification", "expected_stage", "observed_stage",
+    "required_request_hits_matched", "expected_chapter_count",
+    "expected_marker_count", "chapter_count", "chapter_positions",
+    "content_markers_matched", "duration_ms",
+}
+_SAMPLE_CASE_KEYS = {
+    "id", "kind", "planned_entry", "planned_mode", "entry", "mode",
+    "observed_modes", "verification", "path_verified", "status",
+    "classification", "stage", "chapter_count", "chapter_positions",
+    "content_quality", "duration_ms",
+}
 
 
-def classify_mode(source: dict[str, Any]) -> str:
-    """Classify a source by the first execution feature it needs."""
-    for key in ("searchUrl", "exploreUrl"):
-        value = source.get(key)
-        if isinstance(value, str) and _WEBVIEW_OPTION.search(value):
-            return "webview"
-    for key in ("searchUrl", "exploreUrl"):
-        value = source.get(key)
-        if isinstance(value, str) and ("@js:" in value or "<js>" in value):
-            return "js"
+_TEMPLATE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+_SIMPLE_TEMPLATE = re.compile(
+    r"^\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*\s*$"
+)
+
+
+def _has_js_marker(value: str) -> bool:
+    lower = value.lower()
+    if "@js:" in lower or "<js>" in lower:
+        return True
+    # Ordinary Legado URL/rule placeholders (key, page, chapter.title, $.field)
+    # are substitutions, not explicit JS rule expressions.
+    for match in _TEMPLATE.finditer(value):
+        if not _SIMPLE_TEMPLATE.match(match.group(1)):
+            return True
+    return False
+
+
+def _split_url_option(raw: str) -> tuple[str, dict[str, Any] | None, bool]:
+    text = raw.strip()
+    match = _URL_OPTION.search(text)
+    if not match:
+        open_match = re.search(r",\s*\{", text)
+        if open_match:
+            return text[:open_match.start()].strip(), None, True
+        return text, None, False
+    base = text[:match.start()].strip()
+    try:
+        option = json.loads(match.group(1))
+    except Exception:
+        return base, None, True
+    if not isinstance(option, dict):
+        return base, None, True
+    return base, option, False
+
+
+def _url_modes(raw: Any) -> tuple[bool, bool, bool]:
+    """Return (uses_webview, uses_js, ambiguous) for a URL or template string."""
+    if not isinstance(raw, str) or not raw.strip():
+        return False, False, False
+    _, option, malformed = _split_url_option(raw)
+    webview = False
+    js = _has_js_marker(raw)
+    ambiguous = malformed and (
+        "webview" in raw.lower() or "bodyjs" in raw.lower() or '"js"' in raw.lower()
+    )
+    if option is not None:
+        web_value = option.get("webView")
+        if isinstance(web_value, bool):
+            webview = web_value
+        elif isinstance(web_value, (int, float)):
+            webview = int(web_value) == 1
+        elif isinstance(web_value, str):
+            webview = web_value.strip().lower() in {"true", "1"}
+        for key in ("js", "bodyJs"):
+            value = option.get(key)
+            if isinstance(value, str) and value.strip():
+                js = True
+    return webview, js, ambiguous
+
+
+def _rule_modes(value: Any, key: str | None = None) -> tuple[bool, bool, bool]:
+    webview = js = ambiguous = False
+    if isinstance(value, str):
+        if key in JS_FIELDS and value.strip():
+            js = True
+        w, j, a = _url_modes(value)
+        return webview or w, js or j, ambiguous or a
+    if isinstance(value, list):
+        for item in value:
+            w, j, a = _rule_modes(item)
+            webview = webview or w
+            js = js or j
+            ambiguous = ambiguous or a
+    elif isinstance(value, dict):
+        for item_key, item in value.items():
+            w, j, a = _rule_modes(item, str(item_key))
+            webview = webview or w
+            js = js or j
+            ambiguous = ambiguous or a
+    return webview, js, ambiguous
+
+
+def _source_modes(source: dict[str, Any], explore_url: str | None = None) -> tuple[bool, bool, bool]:
+    webview = js = ambiguous = False
+    candidates: list[Any] = [source.get("searchUrl")]
+    if explore_url is not None:
+        candidates.append(explore_url)
+    else:
+        candidates.append(first_explore_entry(source.get("exploreUrl")))
+    for raw in candidates:
+        w, j, a = _url_modes(raw)
+        webview = webview or w
+        js = js or j
+        ambiguous = ambiguous or a
     for key in RULE_KEYS:
-        rule = source.get(key)
-        if not isinstance(rule, dict):
-            continue
-        for key2, value in rule.items():
-            if key2 in {"webJs", "formatJs", "preUpdateJs"} and value:
-                return "js"
-            if isinstance(value, str) and ("@js:" in value or "<js>" in value):
-                return "js"
+        w, j, a = _rule_modes(source.get(key))
+        webview = webview or w
+        js = js or j
+        ambiguous = ambiguous or a
+    return webview, js, ambiguous
+
+
+def _mode_for_entry(source: dict[str, Any], entry: str, explore_url: str) -> tuple[str, bool]:
+    """Mode for the chosen entry plus the downstream chain stages only."""
+    webview = js = ambiguous = False
+    if entry == "search":
+        pairs = [(source.get("searchUrl"), False), (source.get("ruleSearch"), True)]
+    else:
+        explore_rule = source.get("ruleExplore")
+        if not isinstance(explore_rule, dict) or not str(explore_rule.get("bookList") or "").strip():
+            explore_rule = source.get("ruleSearch")
+        pairs = [(explore_url, False), (explore_rule, True)]
+    for value, is_rule in pairs:
+        if is_rule:
+            w, j, a = _rule_modes(value)
+        else:
+            w, j, a = _url_modes(value)
+        webview = webview or w
+        js = js or j
+        ambiguous = ambiguous or a
+    for key in ("ruleBookInfo", "ruleToc", "ruleContent"):
+        w, j, a = _rule_modes(source.get(key))
+        webview = webview or w
+        js = js or j
+        ambiguous = ambiguous or a
+    mode = "webview" if webview else "js" if js else "static"
+    return mode, ambiguous
+
+
+def classify_mode(source: dict[str, Any], explore_url: str | None = None) -> str:
+    """Primary execution path using the same precedence as the device tracker."""
+    webview, js, _ = _source_modes(source, explore_url)
+    if webview:
+        return "webview"
+    if js:
+        return "js"
     return "static"
 
 
+def _resolved_url(base_url: str, raw: str) -> str | None:
+    base, _, malformed = _split_url_option(raw)
+    if malformed or not base:
+        return None
+    try:
+        return urljoin(base_url, base)
+    except ValueError:
+        return None
+
+
 def is_public_source_url(value: Any) -> bool:
-    """Reject non-HTTP, local, private, link-local and other non-public literals."""
+    """Reject non-HTTP and local/private/link-local/metadata literal destinations."""
     if not isinstance(value, str) or not value.strip():
         return False
+    raw = value.strip()
+    base, _, malformed = _split_url_option(raw)
+    if malformed:
+        return False
     try:
-        parsed = urlparse(value.strip())
+        parsed = urlparse(base)
         if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
             return False
         host = parsed.hostname.rstrip(".").lower()
     except ValueError:
         return False
-    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+    if host == "localhost" or host.endswith((
+        ".localhost", ".local", ".internal", ".home.arpa", ".lan", ".corp",
+        ".intranet", ".test", ".invalid", ".example", ".onion",
+    )):
         return False
     try:
-        return ipaddress.ip_address(host).is_global
+        ip = ipaddress.ip_address(host)
+        return ip.is_global
     except ValueError:
-        # DNS names are still bounded at runtime by the emulator network policy.
-        return True
+        # A public DNS name must at least be qualified; the runtime firewall is
+        # still authoritative for resolved addresses and redirects.
+        return "." in host
 
 
 def first_explore_entry(raw: Any) -> str:
-    """Take the first explore menu URL, keeping a multiline JSON URL option."""
+    """Take the first non-empty explore URL, including multiline URL options."""
     if not isinstance(raw, str) or not raw.strip():
         return ""
-    first, _, rest = raw.strip().partition("\n")
-    entry = first.split("::", 1)[1] if "::" in first else first
-    entry = entry.strip()
-    if _URL_OPTION_START.search(entry):
-        depth = entry.count("{") - entry.count("}")
-        while depth > 0 and rest:
-            line, _, rest = rest.partition("\n")
-            entry += "\n" + line
-            depth += line.count("{") - line.count("}")
-    return entry.strip()
+    text = raw.strip()
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        parsed = None
+    if isinstance(parsed, list):
+        for item in parsed:
+            if isinstance(item, dict):
+                url = item.get("url")
+                if isinstance(url, str) and url.strip():
+                    return url.strip()
+    # Legacy line-oriented fallback for fixtures and older source formats.
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        candidate = line.split("::", 1)[1] if "::" in line else line
+        candidate = candidate.strip()
+        if not candidate or candidate.startswith("[") or candidate.startswith("{"):
+            continue
+        rest = "\n".join(lines[index + 1:])
+        if re.search(r",\s*\{", candidate) or candidate.count("{") > candidate.count("}"):
+            depth = candidate.count("{") - candidate.count("}")
+            while depth > 0 and rest:
+                next_line, _, rest = rest.partition("\n")
+                candidate += "\n" + next_line
+                depth += next_line.count("{") - next_line.count("}")
+        return candidate.strip()
+    return ""
+
+
+def _public_url_literals(value: Any) -> bool:
+    if isinstance(value, str):
+        for match in _URL_LITERAL.findall(value):
+            candidate = match.rstrip("),.;")
+            base, _, _ = _split_url_option(candidate)
+            if not is_public_source_url(base):
+                return False
+    elif isinstance(value, list):
+        return all(_public_url_literals(item) for item in value)
+    elif isinstance(value, dict):
+        return all(_public_url_literals(item) for item in value.values())
+    return True
+
+
+def _has_credentials(source: dict[str, Any]) -> bool:
+    for field in _CREDENTIAL_FIELDS:
+        if str(source.get(field) or "").strip():
+            return True
+    if source.get("enabledCookieJar") is True:
+        return True
+    header = source.get("header")
+    if isinstance(header, str) and header.strip():
+        try:
+            parsed = json.loads(header)
+        except Exception:
+            return True
+        if not isinstance(parsed, dict):
+            return True
+        for key, value in parsed.items():
+            if str(key).lower() in _SENSITIVE_HEADER_KEYS and str(value or "").strip():
+                return True
+    return False
+
+
+def _choose_entry(source: dict[str, Any]) -> tuple[str, str]:
+    search_url = str(source.get("searchUrl") or "").strip()
+    search_rule = source.get("ruleSearch")
+    if (
+        search_url
+        and isinstance(search_rule, dict)
+        and str(search_rule.get("bookList") or "").strip()
+    ):
+        return "search", ""
+    explore_url = first_explore_entry(source.get("exploreUrl"))
+    explore_rule = source.get("ruleExplore")
+    if not isinstance(explore_rule, dict) or not str(explore_rule.get("bookList") or "").strip():
+        explore_rule = search_rule
+    if (
+        explore_url
+        and isinstance(explore_rule, dict)
+        and str(explore_rule.get("bookList") or "").strip()
+    ):
+        return "explore", explore_url
+    return "", ""
 
 
 def _eligible(source: dict[str, Any]) -> bool:
@@ -115,7 +367,10 @@ def _eligible(source: dict[str, Any]) -> bool:
         return False
     if source.get("bookSourceType") != 0 or source.get("enabled") is not True:
         return False
-    if not is_public_source_url(source.get("bookSourceUrl")):
+    if _has_credentials(source):
+        return False
+    base = source.get("bookSourceUrl")
+    if not is_public_source_url(base):
         return False
     toc = source.get("ruleToc")
     content = source.get("ruleContent")
@@ -123,9 +378,31 @@ def _eligible(source: dict[str, Any]) -> bool:
         return False
     if not isinstance(content, dict) or not str(content.get("content") or "").strip():
         return False
-    search_url = str(source.get("searchUrl") or "").strip()
-    explore_url = first_explore_entry(source.get("exploreUrl"))
-    return bool(search_url or explore_url)
+    entry, explore_url = _choose_entry(source)
+    if entry == "search":
+        entry_url = _resolved_url(str(base), str(source.get("searchUrl") or ""))
+    else:
+        entry_url = _resolved_url(str(base), explore_url)
+    if not entry_url or not is_public_source_url(entry_url):
+        return False
+    # Every mode must be provable from explicit source syntax; ambiguous URL
+    # options are excluded rather than guessed.
+    for key in RULE_KEYS:
+        _, _, ambiguous = _rule_modes(source.get(key))
+        if ambiguous:
+            return False
+    _, _, ambiguous = _url_modes(source.get("searchUrl"))
+    if ambiguous:
+        return False
+    _, _, ambiguous = _url_modes(explore_url)
+    if ambiguous:
+        return False
+    # Reject rules/entry fields carrying explicit private/loopback/metadata URL
+    # literals, including unused explore menu entries.
+    for value in (source.get("searchUrl"), source.get("exploreUrl"), *(source.get(k) for k in RULE_KEYS)):
+        if not _public_url_literals(value):
+            return False
+    return True
 
 
 def _sample_keyword(source: dict[str, Any]) -> str:
@@ -146,7 +423,9 @@ def select_samples(
     groups: dict[str, list[dict[str, Any]]] = {mode: [] for mode in MODES}
     for source in snapshot:
         if _eligible(source):
-            groups[classify_mode(source)].append(source)
+            entry, explore_url = _choose_entry(source)
+            mode, _ = _mode_for_entry(source, entry, explore_url)
+            groups[mode].append(source)
     for mode in MODES:
         groups[mode].sort(key=lambda item: (
             hashlib.sha256(f"{seed}:{item.get('bookSourceUrl', '')}".encode("utf-8")).hexdigest(),
@@ -163,15 +442,13 @@ def select_samples(
                 continue
             source = groups[mode][cursor[mode]]
             cursor[mode] += 1
-            search_url = str(source.get("searchUrl") or "").strip()
-            explore_url = first_explore_entry(source.get("exploreUrl"))
-            entry = "search" if search_url else "explore"
+            entry, explore_url = _choose_entry(source)
             selected.append({
                 "id": f"sample_{len(selected) + 1}",
                 "mode": mode,
                 "entry": entry,
                 "keyword": _sample_keyword(source) if entry == "search" else "",
-                "exploreUrl": explore_url if entry == "explore" else "",
+                "exploreUrl": explore_url,
                 "source": source,
             })
             progressed = True
@@ -180,38 +457,88 @@ def select_samples(
     return selected
 
 
-def _find_forbidden_keys(value: Any, path: str = "$") -> list[str]:
-    found: list[str] = []
+def plan_summary(
+    selected: list[dict[str, Any]], seed: str, snapshot_sha256: str
+) -> dict[str, Any]:
+    return {
+        "schema_version": 2,
+        "selected": len(selected),
+        "seed": seed,
+        "snapshot_sha256": snapshot_sha256,
+        "samples": [
+            {"id": item["id"], "mode": item["mode"], "entry": item["entry"]}
+            for item in selected
+        ],
+    }
+
+
+def _scan_summary(value: Any, path: str = "$") -> list[str]:
+    errors: list[str] = []
     if isinstance(value, dict):
         for key, item in value.items():
-            if str(key).lower() in FORBIDDEN_SUMMARY_KEYS:
-                found.append(f"{path}.{key}")
-            found.extend(_find_forbidden_keys(item, f"{path}.{key}"))
+            key_text = str(key)
+            if key_text.lower() in {k.lower() for k in FORBIDDEN_SUMMARY_KEYS}:
+                errors.append(f"{path}.{key_text}: forbidden key")
+            errors.extend(_scan_summary(item, f"{path}.{key_text}"))
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            found.extend(_find_forbidden_keys(item, f"{path}[{index}]"))
-    return found
+            errors.extend(_scan_summary(item, f"{path}[{index}]"))
+    elif isinstance(value, str):
+        if _FORBIDDEN_VALUE.search(value):
+            errors.append(f"{path}: forbidden URL/script/body-like value")
+    return errors
 
 
-def verify_summary(
-    summary: dict[str, Any], expected_samples: int, upstream_commit: str
-) -> dict[str, Any]:
-    """Gate self-test results and account for expected sample outcomes."""
+def _check_keys(value: Any, allowed: set[str], path: str, errors: list[str]) -> None:
+    if not isinstance(value, dict):
+        errors.append(f"{path}: expected object")
+        return
+    for key in value:
+        if str(key) not in allowed:
+            errors.append(f"{path}.{key}: unexpected field")
+
+
+def _check_device(summary: dict[str, Any], errors: list[str]) -> None:
+    device = summary.get("device")
+    _check_keys(device, _DEVICE_KEYS, "$.device", errors)
+    if isinstance(device, dict):
+        if not isinstance(device.get("sdk_int"), int):
+            errors.append("$.device.sdk_int must be an integer")
+        for key in ("webview_package", "webview_version"):
+            if not isinstance(device.get(key), str) or not device[key]:
+                errors.append(f"$.device.{key} must be a non-empty string")
+
+
+def _base_summary_errors(
+    summary: dict[str, Any], upstream_commit: str, *, phase: str, allowed_top: set[str]
+) -> list[str]:
     errors: list[str] = []
-    if not isinstance(expected_samples, int) or not 0 <= expected_samples <= MAX_SAMPLES:
-        errors.append("expected_samples out of range")
     if not isinstance(summary, dict):
-        return {"ok": False, "errors": ["summary is not an object"]}
-    if summary.get("schema_version") != 1:
-        errors.append("schema_version must be 1")
+        return ["summary is not an object"]
+    _check_keys(summary, allowed_top, "$", errors)
+    if summary.get("schema_version") != 2:
+        errors.append("schema_version must be 2")
+    if summary.get("phase") != phase:
+        errors.append(f"phase must be {phase}")
     if summary.get("upstream_commit") != upstream_commit:
         errors.append("upstream_commit mismatch")
-    forbidden = _find_forbidden_keys(summary)
-    if forbidden:
-        errors.append("forbidden body/content fields: " + ", ".join(forbidden[:5]))
+    if summary.get("only_summary_no_content") is not True:
+        errors.append("only_summary_no_content must be true")
+    _check_device(summary, errors)
+    _check_keys(summary.get("summary"), _SUMMARY_KEYS, "$.summary", errors)
+    errors.extend(_scan_summary(summary))
+    return errors
+
+
+def verify_self(summary: dict[str, Any], upstream_commit: str) -> dict[str, Any]:
+    errors = _base_summary_errors(
+        summary, upstream_commit, phase="self", allowed_top=_SELF_TOP_KEYS
+    )
+    if not isinstance(summary, dict):
+        return {"ok": False, "errors": errors}
     cases = summary.get("cases")
     if not isinstance(cases, list):
-        return {"ok": False, "errors": errors + ["cases must be a list"]}
+        return {"ok": False, "errors": errors + ["cases must be a list"], "phase": "self"}
     by_id: dict[str, dict[str, Any]] = {}
     for case in cases:
         if not isinstance(case, dict) or not isinstance(case.get("id"), str):
@@ -221,6 +548,10 @@ def verify_summary(
         if case_id in by_id:
             errors.append(f"duplicate case id: {case_id}")
         by_id[case_id] = case
+        _check_keys(case, _SELF_CASE_KEYS, f"$.cases[{case_id}]", errors)
+    for case_id in by_id:
+        if case_id not in SELF_CASES:
+            errors.append(f"unexpected self case id: {case_id}")
 
     self_passed = 0
     negative_total = 0
@@ -267,51 +598,218 @@ def verify_summary(
             negative_passed += 1
         self_passed += 1
 
-    sample_cases = [case for case in cases if isinstance(case, dict) and case.get("kind") == "sample"]
-    expected_ids = [f"sample_{index}" for index in range(1, (expected_samples or 0) + 1)]
-    sample_ids = [str(case.get("id")) for case in sample_cases]
-    if isinstance(expected_samples, int) and expected_samples >= 0:
-        if sorted(sample_ids) != sorted(expected_ids):
-            errors.append(
-                f"sample case ids mismatch: expected {expected_ids}, got {sample_ids}"
-            )
-    sample_passed = 0
-    sample_failed = 0
-    for case in sample_cases:
-        if case.get("status") == "PASS":
-            if case.get("classification") != "OK":
-                errors.append(f"{case.get('id')}: PASS sample must be class OK")
-            elif case.get("chapter_positions") != ["early", "mid", "late"]:
-                errors.append(f"{case.get('id')}: sample positions incomplete")
-            else:
-                sample_passed += 1
-        elif case.get("status") == "FAIL":
-            if not case.get("classification") or case.get("classification") == "OK":
-                errors.append(f"{case.get('id')}: failed sample lacks a classification")
-            else:
-                sample_failed += 1
-        else:
-            errors.append(f"{case.get('id')}: unknown sample status")
-
     self_total = len(SELF_CASES)
-    result = {
+    return {
         "ok": not errors,
         "errors": errors,
+        "phase": "self",
         "upstream_commit": upstream_commit,
         "self_total": self_total,
         "self_passed": self_passed,
         "self_failed": self_total - self_passed,
         "negative_total": negative_total,
         "negative_passed": negative_passed,
-        "sample_total": len(sample_cases),
-        "sample_passed": sample_passed,
-        "sample_failed": sample_failed,
+        "sample_total": 0,
         "classifications": dict(sorted(Counter(
-            str(case.get("classification", "UNKNOWN")) for case in cases
+            str(case.get("classification", "UNKNOWN"))
+            for case in by_id.values()
         ).items())),
         "only_summary_checked": True,
     }
-    return result
+
+
+def _extract_plan_samples(plan: Any) -> list[dict[str, str]]:
+    if isinstance(plan, dict):
+        items = plan.get("samples")
+    else:
+        items = plan
+    if not isinstance(items, list):
+        raise ValueError("plan samples must be a list")
+    cleaned: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("plan sample must be an object")
+        case_id = item.get("id")
+        mode = item.get("mode")
+        entry = item.get("entry")
+        if not isinstance(case_id, str) or not re.fullmatch(r"sample_[1-9][0-9]*", case_id):
+            raise ValueError("invalid sample id")
+        if mode not in MODES:
+            raise ValueError(f"{case_id}: invalid mode")
+        if entry not in ENTRIES:
+            raise ValueError(f"{case_id}: invalid entry")
+        if case_id in seen:
+            raise ValueError(f"duplicate plan id: {case_id}")
+        seen.add(case_id)
+        cleaned.append({"id": case_id, "mode": mode, "entry": entry})
+    return cleaned
+
+
+def _check_quality(value: Any, case_id: str, errors: list[str]) -> bool:
+    if not isinstance(value, dict):
+        errors.append(f"{case_id}: content_quality must be an object")
+        return False
+    if set(value.keys()) != {"early", "mid", "late"}:
+        errors.append(f"{case_id}: content_quality must have early/mid/late")
+        return False
+    valid = True
+    for position in ("early", "mid", "late"):
+        if value.get(position) not in _QUALITY_VALUES:
+            errors.append(f"{case_id}: invalid content quality for {position}")
+            valid = False
+    return valid
+
+
+def verify_samples(
+    summary: dict[str, Any],
+    plan: Any,
+    upstream_commit: str,
+    expected_samples: int | None = None,
+) -> dict[str, Any]:
+    errors = _base_summary_errors(
+        summary, upstream_commit, phase="external", allowed_top=_EXTERNAL_TOP_KEYS
+    )
+    try:
+        plan_items = _extract_plan_samples(plan)
+    except ValueError as exc:
+        return {"ok": False, "errors": errors + [f"invalid plan: {exc}"], "phase": "external"}
+    if not 1 <= len(plan_items) <= MAX_SAMPLES:
+        errors.append(f"plan must select between 1 and {MAX_SAMPLES} samples")
+    if expected_samples is not None and len(plan_items) != expected_samples:
+        errors.append(
+            f"plan sample count mismatch: expected {expected_samples}, got {len(plan_items)}"
+        )
+    expected_ids = [item["id"] for item in plan_items]
+    if expected_ids != [f"sample_{index}" for index in range(1, len(plan_items) + 1)]:
+        errors.append("plan sample ids must be sequential sample_1..sample_n")
+    if not isinstance(summary, dict):
+        return {"ok": False, "errors": errors, "phase": "external"}
+
+    isolation = summary.get("isolation")
+    _check_keys(isolation, _ISOLATION_KEYS, "$.isolation", errors)
+    if isinstance(isolation, dict):
+        for key in sorted(_ISOLATION_KEYS):
+            if isolation.get(key) is not True:
+                errors.append(f"isolation requires {key}=true")
+
+    cases = summary.get("cases")
+    if not isinstance(cases, list):
+        return {"ok": False, "errors": errors + ["cases must be a list"], "phase": "external"}
+    by_id: dict[str, dict[str, Any]] = {}
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            errors.append("malformed sample case entry")
+            continue
+        case_id = case["id"]
+        if case_id in by_id:
+            errors.append(f"duplicate case id: {case_id}")
+        by_id[case_id] = case
+        if case.get("kind") != "sample":
+            errors.append(f"{case_id}: external summary contains non-sample case")
+        _check_keys(case, _SAMPLE_CASE_KEYS, f"$.cases[{case_id}]", errors)
+    for case_id in by_id:
+        if case_id not in expected_ids:
+            errors.append(f"unexpected sample case id: {case_id}")
+
+    sample_passed = 0
+    sample_failed = 0
+    unverified_ids: list[str] = []
+    for item in plan_items:
+        case_id = item["id"]
+        case = by_id.get(case_id)
+        if case is None:
+            errors.append(f"missing sample case: {case_id}")
+            continue
+        planned_entry = case.get("planned_entry")
+        planned_mode = case.get("planned_mode")
+        entry = case.get("entry")
+        mode = case.get("mode")
+        verification = case.get("verification")
+        path_verified = case.get("path_verified")
+        if verification == "VERIFIED" and path_verified is True:
+            verification_consistent = True
+        elif verification == "UNVERIFIED" and path_verified is False:
+            verification_consistent = False
+        else:
+            errors.append(f"{case_id}: inconsistent verification/path_verified fields")
+            verification_consistent = False
+        binding_ok = (
+            entry == item["entry"]
+            and mode == item["mode"]
+            and planned_entry == item["entry"]
+            and planned_mode == item["mode"]
+        )
+        effective_verified = verification_consistent and binding_ok
+        if not effective_verified:
+            unverified_ids.append(case_id)
+        observed_modes = case.get("observed_modes")
+        if not isinstance(observed_modes, list) or any(m not in MODES for m in observed_modes):
+            errors.append(f"{case_id}: observed_modes must be a list of known modes")
+        stage = case.get("stage")
+        if stage is not None and stage not in _STAGES:
+            errors.append(f"{case_id}: invalid stage")
+        quality = case.get("content_quality")
+        quality_valid = True
+        if quality is not None:
+            quality_valid = _check_quality(quality, case_id, errors)
+        status = case.get("status")
+        classification = case.get("classification")
+        if not isinstance(classification, str) or not _CLASSIFICATION_RE.fullmatch(classification):
+            errors.append(f"{case_id}: invalid classification")
+        elif status == "PASS":
+            if classification != "OK":
+                errors.append(f"{case_id}: PASS must be classification OK")
+        elif status == "FAIL":
+            if classification == "OK":
+                errors.append(f"{case_id}: FAIL must not be classification OK")
+        elif status == "UNVERIFIED":
+            if classification != "PATH_UNVERIFIED":
+                errors.append(f"{case_id}: UNVERIFIED must be classification PATH_UNVERIFIED")
+        else:
+            errors.append(f"{case_id}: unknown status")
+
+        if status == "PASS":
+            sample_passed += 1
+            if not effective_verified:
+                errors.append(f"{case_id}: PASS without verified plan binding")
+            if not quality_valid or quality is None:
+                errors.append(f"{case_id}: PASS requires full content_quality")
+            elif any(quality.get(pos) != "GOOD" for pos in ("early", "mid", "late")):
+                errors.append(f"{case_id}: PASS requires GOOD content at early/mid/late")
+            if case.get("chapter_positions") != ["early", "mid", "late"]:
+                errors.append(f"{case_id}: early/mid/late positions incomplete")
+            chapter_count = case.get("chapter_count")
+            if not isinstance(chapter_count, int) or chapter_count < 3:
+                errors.append(f"{case_id}: PASS requires at least three chapters")
+            if not observed_modes or item["mode"] not in observed_modes:
+                errors.append(f"{case_id}: PASS requires observed mode proof")
+        elif status == "FAIL":
+            sample_failed += 1
+            if classification == "CONTENT_QUALITY_LOW" and (quality is None or not quality_valid):
+                errors.append(f"{case_id}: content quality failure lacks valid quality record")
+        elif status == "UNVERIFIED":
+            if effective_verified:
+                errors.append(f"{case_id}: UNVERIFIED result has a verified plan binding")
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "phase": "external",
+        "upstream_commit": upstream_commit,
+        "plan_selected": len(plan_items),
+        "sample_total": len(by_id),
+        "sample_passed": sample_passed,
+        "sample_failed": sample_failed,
+        "sample_verified": len(plan_items) - len(unverified_ids),
+        "sample_unverified": len(unverified_ids),
+        "unverified_ids": sorted(unverified_ids),
+        "classifications": dict(sorted(Counter(
+            str(case.get("classification", "UNKNOWN"))
+            for case in by_id.values()
+        ).items())),
+        "only_summary_checked": True,
+    }
 
 
 def _load_json(path: Path) -> Any:
@@ -326,31 +824,44 @@ def main(argv: list[str] | None = None) -> int:
     select.add_argument("--count", type=int, required=True)
     select.add_argument("--seed", default="20261224")
     select.add_argument("--output", type=Path, required=True)
-    verify = sub.add_parser("verify-summary", help="gate the sanitized device summary")
-    verify.add_argument("--summary", type=Path, required=True)
-    verify.add_argument("--expected-samples", type=int, required=True)
-    verify.add_argument("--upstream-commit", required=True)
-    verify.add_argument("--output", type=Path)
+    select.add_argument("--strict", action="store_true",
+                        help="fail unless exactly count samples were selected")
+    verify_self_parser = sub.add_parser("verify-self", help="gate the self-test summary")
+    verify_self_parser.add_argument("--summary", type=Path, required=True)
+    verify_self_parser.add_argument("--upstream-commit", required=True)
+    verify_self_parser.add_argument("--output", type=Path)
+    verify_samples_parser = sub.add_parser("verify-samples", help="gate the external sample summary")
+    verify_samples_parser.add_argument("--summary", type=Path, required=True)
+    verify_samples_parser.add_argument("--plan", type=Path, required=True)
+    verify_samples_parser.add_argument("--upstream-commit", required=True)
+    verify_samples_parser.add_argument("--expected-samples", type=int)
+    verify_samples_parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "select":
-        snapshot = _load_json(args.snapshot)
+        raw = args.snapshot.read_bytes()
+        snapshot = json.loads(raw.decode("utf-8"))
         if not isinstance(snapshot, list):
             raise SystemExit("snapshot root must be an array")
         selected = select_samples(snapshot, args.count, args.seed)
+        if args.strict and len(selected) != args.count:
+            raise SystemExit(
+                f"selected {len(selected)} samples, requested {args.count}; refusing plan"
+            )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(selected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        plan = {
-            "selected": len(selected),
-            "ids": [item["id"] for item in selected],
-            "modes": [item["mode"] for item in selected],
-            "entries": [item["entry"] for item in selected],
-        }
+        plan = plan_summary(selected, args.seed, hashlib.sha256(raw).hexdigest())
         print(json.dumps(plan, ensure_ascii=False))
         return 0
 
     summary = _load_json(args.summary)
-    result = verify_summary(summary, args.expected_samples, args.upstream_commit)
+    if args.command == "verify-self":
+        result = verify_self(summary, args.upstream_commit)
+    else:
+        plan = _load_json(args.plan)
+        result = verify_samples(
+            summary, plan, args.upstream_commit, args.expected_samples
+        )
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

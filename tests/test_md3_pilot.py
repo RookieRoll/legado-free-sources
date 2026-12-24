@@ -2,9 +2,12 @@ import contextlib
 import hashlib
 import io
 import json
-import re
+import os
+import socket
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -16,13 +19,14 @@ SNAPSHOT = ROOT / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
 CHECKSUM = ROOT / "dist" / "refresh-20261220" / "SHA256SUMS.txt"
 WORKFLOW = ROOT / ".github" / "workflows" / "md3-pilot.yml"
 EMU_SCRIPT = ROOT / "ci" / "md3-pilot" / "run-emulator-pilot.sh"
+CANARY = ROOT / "ci" / "md3-pilot" / "isolation-canary.py"
 SOURCES_WORKFLOW = ROOT / ".github" / "workflows" / "sources.yml"
 KOTLIN = ROOT / "ci" / "md3-pilot" / "Md3PilotInstrumentedTest.kt"
 COMMIT = "b63553c9c59436c1eb95900814c019776f830f12"
 
 
-def source(url, search="https://example.org/s?q={{key}}", explore=""):
-    return {
+def source(url="https://example.org", search="/s?q=key", explore="", **extra):
+    result = {
         "bookSourceName": "fixture",
         "bookSourceUrl": url,
         "bookSourceType": 0,
@@ -33,9 +37,11 @@ def source(url, search="https://example.org/s?q={{key}}", explore=""):
         "ruleToc": {"chapterList": "li", "chapterName": "a@text", "chapterUrl": "a@href"},
         "ruleContent": {"content": "div@text"},
     }
+    result.update(extra)
+    return result
 
 
-def case(case_id, kind, engine, entry, status="PASS", classification="OK", **extra):
+def self_case(case_id, kind, engine, entry, status="PASS", classification="OK", **extra):
     result = {
         "id": case_id, "kind": kind, "engine": engine, "entry": entry,
         "status": status, "classification": classification,
@@ -44,42 +50,113 @@ def case(case_id, kind, engine, entry, status="PASS", classification="OK", **ext
     return result
 
 
-def summary(sample_statuses=("PASS",)):
-    cases = [
-        case("static_search_chain", "positive", "STATIC", "search",
-             expected_chapter_count=7, expected_marker_count=3,
-             chapter_count=7, chapter_positions=["early", "mid", "late"],
-             content_markers_matched=3),
-        case("js_search_chain", "positive", "JS", "search",
-             expected_chapter_count=5, expected_marker_count=3,
-             chapter_count=5, chapter_positions=["early", "mid", "late"],
-             content_markers_matched=3),
-        case("webview_explore_chain", "positive", "WEBVIEW", "explore",
-             expected_chapter_count=5, expected_marker_count=3,
-             chapter_count=5, chapter_positions=["early", "mid", "late"],
-             content_markers_matched=3),
-        case("negative_empty_content", "negative", "STATIC", "search",
-             classification="CONTENT_EMPTY", expected_classification="CONTENT_EMPTY",
-             expected_stage="content", observed_stage="content",
-             required_request_hits_matched=True),
-        case("negative_empty_search", "negative", "STATIC", "search",
-             classification="SEARCH_EMPTY", expected_classification="SEARCH_EMPTY",
-             expected_stage="search", observed_stage="search",
-             required_request_hits_matched=True),
-    ]
-    for index, status in enumerate(sample_statuses, 1):
+def self_summary():
+    return {
+        "schema_version": 2,
+        "phase": "self",
+        "generated_at": "2026-12-24T00:00:00Z",
+        "upstream_commit": COMMIT,
+        "device": {"sdk_int": 35, "webview_package": "com.google.android.webview", "webview_version": "1"},
+        "summary": {"self_total": 5, "positive_passed": 3, "negative_passed": 2},
+        "only_summary_no_content": True,
+        "cases": [
+            self_case("static_search_chain", "positive", "STATIC", "search",
+                      expected_chapter_count=7, expected_marker_count=3,
+                      chapter_count=7, chapter_positions=["early", "mid", "late"],
+                      content_markers_matched=3),
+            self_case("js_search_chain", "positive", "JS", "search",
+                      expected_chapter_count=5, expected_marker_count=3,
+                      chapter_count=5, chapter_positions=["early", "mid", "late"],
+                      content_markers_matched=3),
+            self_case("webview_explore_chain", "positive", "WEBVIEW", "explore",
+                      expected_chapter_count=5, expected_marker_count=3,
+                      chapter_count=5, chapter_positions=["early", "mid", "late"],
+                      content_markers_matched=3),
+            self_case("negative_empty_content", "negative", "STATIC", "search",
+                      classification="CONTENT_EMPTY", expected_classification="CONTENT_EMPTY",
+                      expected_stage="content", observed_stage="content",
+                      required_request_hits_matched=True),
+            self_case("negative_empty_search", "negative", "STATIC", "search",
+                      classification="SEARCH_EMPTY", expected_classification="SEARCH_EMPTY",
+                      expected_stage="search", observed_stage="search",
+                      required_request_hits_matched=True),
+        ],
+    }
+
+
+def plan_fixture():
+    return {
+        "schema_version": 2,
+        "selected": 3,
+        "seed": "20261224",
+        "snapshot_sha256": "0" * 64,
+        "samples": [
+            {"id": "sample_1", "mode": "static", "entry": "search"},
+            {"id": "sample_2", "mode": "js", "entry": "search"},
+            {"id": "sample_3", "mode": "webview", "entry": "explore"},
+        ],
+    }
+
+
+def sample_case(item, status="PASS", classification="OK", **extra):
+    case = {
+        "id": item["id"], "kind": "sample",
+        "planned_entry": item["entry"], "planned_mode": item["mode"],
+        "entry": item["entry"], "mode": item["mode"],
+        "observed_modes": [item["mode"]] if item["mode"] == "static" else [item["mode"]],
+        "verification": "VERIFIED", "path_verified": True,
+        "status": status, "classification": classification,
+        "stage": "content", "duration_ms": 10,
+    }
+    if status == "PASS":
+        case.update({
+            "chapter_count": 20, "chapter_positions": ["early", "mid", "late"],
+            "content_quality": {"early": "GOOD", "mid": "GOOD", "late": "GOOD"},
+        })
+    elif status == "FAIL" and classification == "CONTENT_QUALITY_LOW":
+        case.update({
+            "chapter_count": 20, "chapter_positions": ["early", "mid", "late"],
+            "content_quality": {"early": "GOOD", "mid": "GOOD", "late": "SHORT"},
+        })
+    case.update(extra)
+    return case
+
+
+def sample_summary(statuses=("PASS", "FAIL", "PASS"), plan=None):
+    plan = plan or plan_fixture()
+    cases = []
+    for item, status in zip(plan["samples"], statuses):
         if status == "PASS":
-            cases.append(case(
-                f"sample_{index}", "sample", "STATIC", "search",
-                chapter_count=4, chapter_positions=["early", "mid", "late"],
-                content_markers_matched=3,
+            cases.append(sample_case(item))
+        elif status == "UNVERIFIED":
+            cases.append(sample_case(
+                item, status="UNVERIFIED", classification="PATH_UNVERIFIED",
+                verification="UNVERIFIED", path_verified=False, observed_modes=[],
             ))
+        elif status == "QUALITY":
+            cases.append(sample_case(item, status="FAIL", classification="CONTENT_QUALITY_LOW"))
         else:
-            cases.append(case(
-                f"sample_{index}", "sample", "STATIC", "search",
-                status="FAIL", classification="TIMEOUT",
-            ))
-    return {"schema_version": 1, "upstream_commit": COMMIT, "cases": cases}
+            cases.append(sample_case(item, status="FAIL", classification="TIMEOUT", stage="search"))
+    return {
+        "schema_version": 2,
+        "phase": "external",
+        "generated_at": "2026-12-24T00:00:00Z",
+        "upstream_commit": COMMIT,
+        "device": {"sdk_int": 35, "webview_package": "com.google.android.webview", "webview_version": "1"},
+        "isolation": {
+            "external_mode": True, "system_proxy_direct": True,
+            "host_canary_blocked": True, "network_policy_verified": True,
+        },
+        "summary": {
+            "sample_total": len(cases),
+            "sample_passed": sum(1 for c in cases if c["status"] == "PASS"),
+            "sample_failed": sum(1 for c in cases if c["status"] == "FAIL"),
+            "sample_verified": sum(1 for c in cases if c["path_verified"]),
+            "sample_unverified": sum(1 for c in cases if not c["path_verified"]),
+        },
+        "only_summary_no_content": True,
+        "cases": cases,
+    }
 
 
 class SampleSelectionTests(unittest.TestCase):
@@ -92,105 +169,179 @@ class SampleSelectionTests(unittest.TestCase):
         after = hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest()
         self.assertEqual(expected, after)
 
-    def test_controlled_sample_is_deterministic_and_stratified(self):
+    def test_controlled_sample_is_deterministic_stratified_and_credential_free(self):
         snapshot = json.loads(SNAPSHOT.read_text("utf-8"))
         first = md3_pilot.select_samples(snapshot, 3, "20261224")
         second = md3_pilot.select_samples(snapshot, 3, "20261224")
         self.assertEqual(first, second)
         self.assertEqual([item["id"] for item in first], ["sample_1", "sample_2", "sample_3"])
         self.assertEqual([item["mode"] for item in first], ["static", "js", "webview"])
-        self.assertTrue(all(item["source"]["bookSourceType"] == 0 for item in first))
         self.assertTrue(all(item["entry"] in {"search", "explore"} for item in first))
+        self.assertTrue(all(not md3_pilot._has_credentials(item["source"]) for item in first))
+        self.assertTrue(all(item["source"]["bookSourceType"] == 0 for item in first))
         self.assertEqual(md3_pilot.select_samples(snapshot, 0), [])
 
-    def test_cli_plan_contains_only_summary_fields(self):
+    def test_cli_plan_is_sanitized_and_strict_allows_exact_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "samples.json"
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 code = md3_pilot.main([
-                    "select", "--snapshot", str(SNAPSHOT), "--count", "2",
-                    "--seed", "20261224", "--output", str(output),
+                    "select", "--snapshot", str(SNAPSHOT), "--count", "3",
+                    "--seed", "20261224", "--strict", "--output", str(output),
                 ])
             self.assertEqual(code, 0)
             plan = json.loads(stdout.getvalue())
-            self.assertEqual(plan, {
-                "selected": 2, "ids": ["sample_1", "sample_2"],
-                "modes": ["static", "js"], "entries": ["search", "search"],
-            })
-            selected = json.loads(output.read_text("utf-8"))
-            self.assertEqual(len(selected), 2)
+            self.assertEqual(plan["schema_version"], 2)
+            self.assertEqual(plan["selected"], 3)
+            self.assertEqual(plan["seed"], "20261224")
+            self.assertEqual(len(plan["snapshot_sha256"]), 64)
+            self.assertEqual([s["id"] for s in plan["samples"]],
+                             ["sample_1", "sample_2", "sample_3"])
+            self.assertEqual([s["mode"] for s in plan["samples"]],
+                             ["static", "js", "webview"])
+            self.assertEqual([s["entry"] for s in plan["samples"]],
+                             ["search", "search", "search"])
             self.assertNotIn("http", stdout.getvalue())
+            self.assertNotIn("@js:", stdout.getvalue())
+            self.assertNotIn("source", plan["samples"][0])
+            self.assertNotIn("bookSourceUrl", stdout.getvalue())
+            selected = json.loads(output.read_text("utf-8"))
+            self.assertEqual(len(selected), 3)
             self.assertIn("source", selected[0])
+            # Strict mode refuses a short plan (only one eligible fixture).
+            tiny = Path(tmp) / "tiny.json"
+            tiny.write_text(json.dumps([source()]), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                md3_pilot.main([
+                    "select", "--snapshot", str(tiny), "--count", "2",
+                    "--strict", "--output", str(Path(tmp) / "unused.json"),
+                ])
 
-    def test_private_and_local_literals_are_not_eligible(self):
+    def test_private_local_metadata_and_host_literals_are_not_eligible(self):
         blocked = [
-            "http://127.0.0.1", "http://10.0.0.5", "http://192.168.1.10",
-            "http://169.254.169.254", "http://localhost", "http://[fe80::1]",
-            "http://100.64.0.1", "ftp://example.org", "not a url",
+            "http://127.0.0.1", "http://10.0.0.5", "http://10.0.2.2",
+            "http://192.168.1.10", "http://169.254.169.254", "http://localhost",
+            "http://[fe80::1]", "http://100.64.0.1", "http://100.100.100.200",
+            "http://intranet/", "ftp://example.org", "not a url",
         ]
         for url in blocked:
             self.assertFalse(md3_pilot.is_public_source_url(url), url)
-        self.assertTrue(md3_pilot.is_public_source_url("https://example.org"))
-        snap = [source("https://example.org")] + [source(url) for url in blocked]
+        self.assertTrue(md3_pilot.is_public_source_url("https://example.org/path"))
+        public = source("https://example.org")
+        snap = [public] + [source(url) for url in blocked]
+        # Search/explore/rules with private literals are rejected too.
+        snap.append(source("https://example.org", search="http://10.0.2.2/s"))
+        snap.append(source("https://example.org", explore='[{"title":"x","url":"http://127.0.0.1/x"}]'))
+        snap.append(source("https://example.org", ruleSearch={
+            "bookList": "li", "name": "a", "bookUrl": "http://169.254.169.254/x"}))
         selected = md3_pilot.select_samples(snap, 3)
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0]["source"]["bookSourceUrl"], "https://example.org")
+        relative = source("https://example.org", search="/search?q=key")
+        self.assertEqual(len(md3_pilot.select_samples([relative], 1)), 1)
 
-    def test_mode_classification_and_count_limit(self):
-        web = source("https://web.example.org", search='https://web.example.org/s,{\n  "webView": true\n}')
-        js = source("https://js.example.org")
-        js["ruleContent"]["content"] = "@js:result.split('>')[1]"
-        static = source("https://static.example.org")
-        snap = [static, js, web]
+    def test_credentials_are_excluded(self):
+        bad = [
+            source(loginUrl="https://example.org/login"),
+            source(loginJs="login()"),
+            source(loginUi="login ui"),
+            source(loginCheckJs="check()"),
+            source(enabledCookieJar=True),
+            source(header='{"Authorization":"Bearer x"}'),
+            source(header='{"Cookie":"sid=1"}'),
+            source(header='{"proxy":"http://example.org:8080"}'),
+            source(header="not-json"),
+        ]
+        self.assertEqual(md3_pilot.select_samples(bad, 3), [])
+        safe = source(header='{"User-Agent":"Mozilla/5.0"}')
+        self.assertEqual(len(md3_pilot.select_samples([safe], 1)), 1)
+
+    def test_entry_and_mode_classification_matches_source_features(self):
+        static = source("https://static.example.org", search="/s?q=key")
+        static_placeholder = source("https://static2.example.org", search="/s?q={{key}}&page={{page}}")
+        js_expr = source("https://jsexpr.example.org", search="/s?q={{String(3+4)}}")
+        js_rule = source("https://js2.example.org", search="/s?q=key")
+        js_rule["ruleContent"]["content"] = "@js:result.split('>')[1]"
+        web = source("https://web.example.org",
+                     search='https://web.example.org/s,{\n  "webView": true\n}')
+        snap = [static, static_placeholder, js_expr, js_rule, web]
         selected = md3_pilot.select_samples(snap, 3)
-        self.assertEqual([item["mode"] for item in selected], ["static", "js", "webview"])
+        self.assertEqual([item["mode"] for item in selected],
+                         ["static", "js", "webview"])
+        self.assertEqual([item["mode"] for item in selected],
+                         [md3_pilot._mode_for_entry(item["source"], item["entry"], item["exploreUrl"])[0]
+                          for item in selected])
         self.assertEqual(md3_pilot.classify_mode(web), "webview")
-        self.assertEqual(md3_pilot.classify_mode(js), "js")
+        self.assertEqual(md3_pilot.classify_mode(static_placeholder), "static")
+        self.assertEqual(md3_pilot.classify_mode(js_expr), "js")
+        self.assertEqual(md3_pilot.classify_mode(js_rule), "js")
         self.assertEqual(md3_pilot.classify_mode(static), "static")
+        # Malformed webView option is ambiguous and excluded.
+        malformed = source("https://bad.example.org",
+                           search='https://bad.example.org/s, {"webView": true')
+        self.assertEqual(md3_pilot.select_samples([malformed], 1), [])
         with self.assertRaises(ValueError):
             md3_pilot.select_samples(snap, 4)
         with self.assertRaises(ValueError):
             md3_pilot.select_samples(snap, -1)
 
-    def test_multiline_webview_option_is_kept_for_explore(self):
+    def test_explore_only_entry_and_multiline_option(self):
         raw = '玄幻::https://example.org/list, {\n  "webView": true\n}\n历史::https://example.org/old'
         self.assertEqual(
             md3_pilot.first_explore_entry(raw),
             'https://example.org/list, {\n  "webView": true\n}',
         )
+        explore_json = json.dumps([
+            {"title": "header", "url": ""},
+            {"title": "list", "url": "/list?page={{page}}"},
+        ])
+        explore_only = source("https://example.org", search="", explore=explore_json)
+        selected = md3_pilot.select_samples([explore_only], 1)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["entry"], "explore")
+        self.assertEqual(selected[0]["mode"], "static")
+        self.assertEqual(selected[0]["exploreUrl"], "/list?page={{page}}")
+        legacy = source("https://example.org", search="", explore=raw,
+                        ruleExplore={"bookList": "li", "name": "a", "bookUrl": "a@href"})
+        legacy_selected = md3_pilot.select_samples([legacy], 1)
+        self.assertEqual(legacy_selected[0]["mode"], "webview")
+        self.assertEqual(
+            legacy_selected[0]["exploreUrl"],
+            'https://example.org/list, {\n  "webView": true\n}',
+        )
 
 
-class SummaryGateTests(unittest.TestCase):
-    def test_self_gate_and_sample_accounting(self):
-        result = md3_pilot.verify_summary(summary(("PASS", "FAIL")), 2, COMMIT)
+class SelfGateTests(unittest.TestCase):
+    def test_valid_self_gate(self):
+        result = md3_pilot.verify_self(self_summary(), COMMIT)
         self.assertTrue(result["ok"], result["errors"])
-        self.assertEqual((result["self_passed"], result["self_failed"]), (5, 0))
-        self.assertEqual((result["negative_passed"], result["negative_total"]), (2, 2))
-        self.assertEqual((result["sample_passed"], result["sample_failed"]), (1, 1))
-
-    def test_zero_samples_and_sample_failure_do_not_hide_self_gate(self):
-        result = md3_pilot.verify_summary(summary(()), 0, COMMIT)
-        self.assertTrue(result["ok"], result["errors"])
-        self.assertEqual(result["sample_total"], 0)
+        self.assertEqual((result["self_total"], result["self_passed"], result["self_failed"]), (5, 5, 0))
+        self.assertEqual((result["negative_total"], result["negative_passed"]), (2, 2))
+        self.assertEqual(result["phase"], "self")
 
     def test_missing_or_failed_positive_breaks_gate(self):
-        broken = summary(())
+        broken = self_summary()
         broken["cases"] = [item for item in broken["cases"] if item["id"] != "js_search_chain"]
-        self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
-        broken = summary(())
+        self.assertFalse(md3_pilot.verify_self(broken, COMMIT)["ok"])
+        broken = self_summary()
         broken["cases"][0]["status"] = "FAIL"
         broken["cases"][0]["classification"] = "TIMEOUT"
-        result = md3_pilot.verify_summary(broken, 0, COMMIT)
+        result = md3_pilot.verify_self(broken, COMMIT)
         self.assertFalse(result["ok"])
         self.assertTrue(any("static_search_chain" in error for error in result["errors"]))
 
-    def test_wrong_negative_classification_breaks_gate(self):
-        broken = summary(())
-        for item in broken["cases"]:
-            if item["id"] == "negative_empty_content":
-                item["classification"] = "RULE_ERROR"
-        self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
+    def test_wrong_negative_classification_stage_hits_break_gate(self):
+        for mutate in (
+            lambda item: item.update(classification="RULE_ERROR"),
+            lambda item: item.update(observed_stage="search"),
+            lambda item: item.update(expected_stage="setup"),
+            lambda item: item.update(required_request_hits_matched=False),
+            lambda item: item.pop("observed_stage", None),
+        ):
+            broken = self_summary()
+            mutate(broken["cases"][3])
+            self.assertFalse(md3_pilot.verify_self(broken, COMMIT)["ok"])
 
     def test_positive_requires_exact_chapters_and_all_three_markers(self):
         for index, chapters in ((0, 7), (1, 5), (2, 5)):
@@ -201,42 +352,192 @@ class SummaryGateTests(unittest.TestCase):
                 lambda item: item.pop("expected_marker_count", None),
                 lambda item: item.update(chapter_positions=["early", "late"]),
             ):
-                broken = summary(())
+                broken = self_summary()
                 mutate(broken["cases"][index])
-                self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
+                self.assertFalse(md3_pilot.verify_self(broken, COMMIT)["ok"])
 
-    def test_negative_requires_stage_and_request_hit_proof(self):
-        for index in (3, 4):
-            for mutate in (
-                lambda item: item.update(observed_stage="setup"),
-                lambda item: item.update(expected_stage="setup"),
-                lambda item: item.update(required_request_hits_matched=False),
-                lambda item: item.pop("required_request_hits_matched", None),
-                lambda item: item.pop("observed_stage", None),
-            ):
-                broken = summary(())
-                mutate(broken["cases"][index])
-                self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
-
-    def test_sample_count_commit_and_content_key_are_checked(self):
-        self.assertFalse(md3_pilot.verify_summary(summary(("PASS",)), 0, COMMIT)["ok"])
-        self.assertFalse(md3_pilot.verify_summary(summary(("PASS",)), 2, COMMIT)["ok"])
-        self.assertFalse(md3_pilot.verify_summary(summary(("PASS",)), 1, "0" * 40)["ok"])
-        leaked = summary(("PASS",))
+    def test_summary_sanitization_and_phase_are_enforced(self):
+        leaked = self_summary()
         leaked["cases"][0]["content"] = "do not store chapter text"
-        result = md3_pilot.verify_summary(leaked, 1, COMMIT)
+        self.assertFalse(md3_pilot.verify_self(leaked, COMMIT)["ok"])
+        leaked = self_summary()
+        leaked["cases"][0]["status"] = "https://example.org/private"
+        self.assertFalse(md3_pilot.verify_self(leaked, COMMIT)["ok"])
+        leaked = self_summary()
+        leaked["cases"][0]["rules"] = "x"
+        self.assertFalse(md3_pilot.verify_self(leaked, COMMIT)["ok"])
+        wrong_phase = self_summary()
+        wrong_phase["phase"] = "external"
+        self.assertFalse(md3_pilot.verify_self(wrong_phase, COMMIT)["ok"])
+        wrong_schema = self_summary()
+        wrong_schema["schema_version"] = 1
+        self.assertFalse(md3_pilot.verify_self(wrong_schema, COMMIT)["ok"])
+        unexpected = self_summary()
+        unexpected["cases"].append(sample_case(plan_fixture()["samples"][0]))
+        self.assertFalse(md3_pilot.verify_self(unexpected, COMMIT)["ok"])
+
+
+class SampleGateTests(unittest.TestCase):
+    def test_valid_external_gate_and_counts(self):
+        plan = plan_fixture()
+        summary = sample_summary(("PASS", "FAIL", "PASS"), plan)
+        result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["sample_total"], 3)
+        self.assertEqual(result["sample_passed"], 2)
+        self.assertEqual(result["sample_failed"], 1)
+        self.assertEqual(result["sample_verified"], 3)
+        self.assertEqual(result["sample_unverified"], 0)
+        self.assertEqual(result["classifications"], {"OK": 2, "TIMEOUT": 1})
+
+    def test_isolation_flags_are_mandatory(self):
+        plan = plan_fixture()
+        for key in ("external_mode", "system_proxy_direct", "host_canary_blocked", "network_policy_verified"):
+            summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+            summary["isolation"][key] = False
+            result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("isolation" in error for error in result["errors"]))
+            summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+            summary["isolation"].pop(key)
+            self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+
+    def test_plan_binding_mismatch_marks_unverified_and_pass_requires_binding(self):
+        plan = plan_fixture()
+        summary = sample_summary(("PASS", "FAIL", "PASS"), plan)
+        summary["cases"][0]["mode"] = "js"  # actual differs from static plan
+        result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
         self.assertFalse(result["ok"])
-        self.assertTrue(any("forbidden" in error for error in result["errors"]))
-        extra = summary(("PASS",))
-        extra["cases"].append(case("sample_2", "sample", "STATIC", "search", status="FAIL", classification="TIMEOUT"))
-        self.assertFalse(md3_pilot.verify_summary(extra, 1, COMMIT)["ok"])
+        self.assertIn("sample_1", result["unverified_ids"])
+        self.assertTrue(any("PASS without verified plan binding" in e for e in result["errors"]))
+        # A failed sample with an unverified path is reported as unverified, not as a forged pass.
+        summary = sample_summary(("FAIL", "FAIL", "PASS"), plan)
+        summary["cases"][0]["mode"] = "unverified"
+        summary["cases"][0]["observed_modes"] = []
+        summary["cases"][0]["verification"] = "UNVERIFIED"
+        summary["cases"][0]["path_verified"] = False
+        result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertIn("sample_1", result["unverified_ids"])
+        self.assertEqual(result["sample_unverified"], 1)
+        self.assertEqual(result["sample_verified"], 2)
+
+    def test_unverified_status_and_verified_consistency(self):
+        plan = plan_fixture()
+        summary = sample_summary(("UNVERIFIED", "PASS", "PASS"), plan)
+        result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["sample_unverified"], 1)
+        self.assertEqual(result["sample_passed"], 2)
+        bad = sample_summary(("PASS", "PASS", "PASS"), plan)
+        bad["cases"][0]["path_verified"] = False
+        self.assertFalse(md3_pilot.verify_samples(bad, plan, COMMIT, 3)["ok"])
+        bad = sample_summary(("UNVERIFIED", "PASS", "PASS"), plan)
+        bad["cases"][0]["classification"] = "TIMEOUT"
+        self.assertFalse(md3_pilot.verify_samples(bad, plan, COMMIT, 3)["ok"])
+
+    def test_pass_requires_good_quality_all_positions_and_observed_mode(self):
+        plan = plan_fixture()
+        for mutate in (
+            lambda item: item["content_quality"].update(late="SHORT"),
+            lambda item: item["content_quality"].update(mid="LOW_VARIETY"),
+            lambda item: item["content_quality"].pop("late"),
+            lambda item: item.pop("content_quality", None),
+            lambda item: item.update(chapter_count=2),
+            lambda item: item.update(chapter_positions=["early", "late"]),
+            lambda item: item.update(observed_modes=["js"]),
+        ):
+            summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+            mutate(summary["cases"][0])
+            self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        quality = sample_summary(("QUALITY", "PASS", "PASS"), plan)
+        result = md3_pilot.verify_samples(quality, plan, COMMIT, 3)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["sample_failed"], 1)
+        broken = sample_summary(("QUALITY", "PASS", "PASS"), plan)
+        broken["cases"][0].pop("content_quality")
+        self.assertFalse(md3_pilot.verify_samples(broken, plan, COMMIT, 3)["ok"])
+
+    def test_plan_count_ids_and_extra_fields_are_checked(self):
+        plan = plan_fixture()
+        self.assertFalse(md3_pilot.verify_samples(sample_summary(("PASS", "PASS", "PASS"), plan), plan, COMMIT, 2)["ok"])
+        bad_plan = plan_fixture()
+        bad_plan["samples"][0]["mode"] = "unknown"
+        self.assertFalse(md3_pilot.verify_samples(sample_summary(("PASS", "PASS", "PASS"), plan), bad_plan, COMMIT, 3)["ok"])
+        summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+        summary["cases"].pop()
+        self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+        summary["cases"][0]["rules"] = "secret"
+        self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+        summary["cases"][0]["unexpected"] = 1
+        self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+        summary["cases"][0]["stage"] = "https://example.org/"
+        self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        wrong_phase = sample_summary(("PASS", "PASS", "PASS"), plan)
+        wrong_phase["phase"] = "self"
+        self.assertFalse(md3_pilot.verify_samples(wrong_phase, plan, COMMIT, 3)["ok"])
+
+    def test_cli_verify_commands_write_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            self_path = tmp_path / "self.json"
+            self_out = tmp_path / "self-gate.json"
+            self_path.write_text(json.dumps(self_summary()), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-self", "--summary", str(self_path),
+                    "--upstream-commit", COMMIT, "--output", str(self_out),
+                ])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(self_out.read_text("utf-8"))["ok"])
+            plan_path = tmp_path / "plan.json"
+            sample_path = tmp_path / "sample.json"
+            sample_out = tmp_path / "sample-gate.json"
+            plan_path.write_text(json.dumps(plan_fixture()), encoding="utf-8")
+            sample_path.write_text(json.dumps(sample_summary()), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-samples", "--summary", str(sample_path),
+                    "--plan", str(plan_path), "--upstream-commit", COMMIT,
+                    "--expected-samples", "3", "--output", str(sample_out),
+                ])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(sample_out.read_text("utf-8"))["ok"])
+
+
+class CanaryTests(unittest.TestCase):
+    def test_canary_counts_connections_without_reading_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            port_file = Path(tmp) / "port"
+            hit_file = Path(tmp) / "hits"
+            proc = subprocess.Popen([
+                sys.executable, "-B", str(CANARY),
+                "--port-file", str(port_file), "--hit-file", str(hit_file),
+            ])
+            try:
+                deadline = time.time() + 5
+                while time.time() < deadline and not port_file.exists():
+                    time.sleep(0.05)
+                port = int(port_file.read_text("utf-8").strip())
+                with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
+                    conn.sendall(b"GET / HTTP/1.1\r\nHost: canary\r\n\r\n")
+                deadline = time.time() + 5
+                while time.time() < deadline and hit_file.read_text("utf-8").strip() != "1":
+                    time.sleep(0.05)
+                self.assertEqual(hit_file.read_text("utf-8").strip(), "1")
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
 
 
 class WorkflowAndPilotContractTests(unittest.TestCase):
-    def test_workflow_is_read_only_bounded_and_branch_scoped(self):
+    def test_workflow_is_read_only_branch_gated_and_default_zero_external(self):
         text = WORKFLOW.read_text("utf-8")
-        self.assertIn("branches:\n      - ci/md3-pilot", text)
-        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("branches:\n      - ci/md3-pilot\n      - ci/md3-pilot-external", text)
+        self.assertNotIn("workflow_dispatch", text)
         self.assertNotIn("pull_request", text)
         self.assertNotIn("schedule:", text)
         self.assertNotIn("contents: write", text)
@@ -250,38 +551,21 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("target: google_apis", text)
         self.assertIn("arch: x86_64", text)
         self.assertIn("/dev/kvm", text)
-        self.assertIn("SAMPLE_COUNT: '0'", text)
-        self.assertNotIn("sample_count", text)
+        self.assertIn("ci/md3-pilot-external", text)
+        self.assertIn("'3' || '0'", text)
         self.assertNotIn("inputs:", text)
-        self.assertIn('--count "$SAMPLE_COUNT"', text)
+        self.assertIn("--strict", text)
         self.assertIn("script: bash ci/md3-pilot/run-emulator-pilot.sh", text)
-        self.assertIn("pilot-summary.json", text)
+        self.assertIn("sample-gate.json", text)
         self.assertIn("raw instrumentation and build logs were not copied into artifacts", text)
+        self.assertIn("no verified external sample summary", text)
         upload_block = text.split("uses: actions/upload-artifact", 1)[1]
+        for name in ("pilot-summary.json", "gate.json", "sample-plan.json",
+                     "sample-summary.json", "sample-gate.json",
+                     "emulator-network-policy.txt", "upstream-submodules.txt"):
+            self.assertIn(name, upload_block)
         self.assertNotIn("instrumentation.txt", upload_block)
         self.assertNotIn("pilot-samples.json", upload_block)
-        script = EMU_SCRIPT.read_text("utf-8")
-        self.assertIn("verify-summary", script)
-        self.assertIn("adb pull", script)
-        self.assertIn("pm list packages -U io.legato.kazusa.debug", script)
-        self.assertIn('--uid-owner $APP_UID', script)
-        self.assertIn("iptables -N MD3_PILOT_OUT", script)
-        self.assertIn("iptables -A MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT", script)
-        self.assertIn("iptables -A MD3_PILOT_OUT -j REJECT", script)
-        self.assertIn("ip6tables -N MD3_PILOT_OUT6", script)
-        self.assertIn("ip6tables -A MD3_PILOT_OUT6 -j REJECT", script)
-        self.assertNotIn("iptables -F OUTPUT", script)
-        self.assertNotIn("iptables -P OUTPUT", script)
-        self.assertNotIn("ip6tables -F OUTPUT", script)
-        self.assertNotIn("ip6tables -P OUTPUT", script)
-        self.assertNotIn("iptables -F INPUT", script)
-        self.assertNotIn("10.0.2.3", script)
-        self.assertNotIn("instrumentation.txt", script)
-        self.assertNotIn("tee ", script)
-        self.assertIn('RAW_LOG="$RUNNER_TEMP/md3-instrumentation.raw"', script)
-        self.assertIn('> "$RAW_LOG" 2>&1', script)
-        self.assertIn('rm -f "$RAW_LOG"', script)
-        self.assertIn("raw output was not retained or uploaded", script)
         for line in text.splitlines():
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
@@ -293,7 +577,66 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("cron: '17 19 * * 5'", text)
         self.assertNotIn("md3-pilot", text)
 
-    def test_kotlin_pilot_calls_native_chain_and_keeps_only_summary(self):
+    def test_emulator_script_separates_phases_fails_closed_and_never_uploads_raw_logs(self):
+        script = EMU_SCRIPT.read_text("utf-8")
+        self.assertIn("verify-self", script)
+        self.assertIn("verify-samples", script)
+        self.assertIn("io.legado.app.Md3PilotInstrumentedTest", script)
+        self.assertIn("io.legado.app.Md3PilotSampleInstrumentedTest", script)
+        self.assertIn("md3Mode external", script)
+        self.assertIn("md3NetworkPolicyVerified true", script)
+        self.assertIn("md3CanaryHost 10.0.2.2", script)
+        self.assertIn("isolation-canary.py", script)
+        self.assertIn("sample-plan.json", script)
+        self.assertIn("--plan \"$OUT/sample-plan.json\"", script)
+        self.assertIn("pm list packages -U io.legato.kazusa.debug", script)
+        self.assertIn("--uid-owner $APP_UID", script)
+        self.assertIn("iptables -N MD3_PILOT_OUT", script)
+        self.assertIn("iptables -A MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT", script)
+        self.assertIn("iptables -A MD3_PILOT_OUT -j REJECT", script)
+        self.assertIn("iptables -N MD3_EXT_GUARD", script)
+        self.assertIn("iptables -A MD3_EXT_GUARD -d 10.0.2.3/32 -p udp --dport 53 -j ACCEPT", script)
+        self.assertIn("iptables -A MD3_EXT_GUARD -d 10.0.2.3/32 -p tcp --dport 53 -j ACCEPT", script)
+        self.assertIn("iptables -A MD3_EXT_GUARD -j ACCEPT", script)
+        for net in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+                    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+                    "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"):
+            self.assertIn(net, script)
+        self.assertIn("10000-19999", script)
+        self.assertIn("90000-99999", script)
+        self.assertIn("ip6tables -N MD3_EXT_GUARD6", script)
+        self.assertIn("ip6tables -A MD3_EXT_GUARD6 -j REJECT", script)
+        self.assertNotIn("iptables -F OUTPUT", script)
+        self.assertNotIn("iptables -P OUTPUT", script)
+        self.assertNotIn("ip6tables -F OUTPUT", script)
+        self.assertNotIn("ip6tables -P OUTPUT", script)
+        self.assertNotIn("iptables -F INPUT", script)
+        self.assertNotIn("10.0.2.2/32", script)
+        self.assertNotIn("tee ", script)
+        self.assertNotIn("instrumentation.txt", script)
+        self.assertIn('RAW_LOG="$RAW_DIR/md3-instrumentation.raw"', script)
+        self.assertIn('> "$RAW_LOG" 2>&1', script)
+        self.assertIn('rm -f "$RAW_LOG"', script)
+        self.assertIn("raw output was not retained or uploaded", script)
+        self.assertIn("clear_proxy_and_logs", script)
+        self.assertIn("require_proxy_disabled", script)
+        self.assertIn("apply_external_policy", script)
+        self.assertIn("require_external_policy", script)
+        self.assertIn("settings put global http_proxy :0", script)
+        self.assertIn("setprop log.tag.sourceDebug ERROR", script)
+        self.assertIn("logcat -c", script)
+        self.assertNotIn("logcat -d", script)
+        self.assertNotIn("adb logcat", script)
+        self.assertIn('rm -f "$OUT/pilot-samples.json"', script)
+        self.assertIn("md3-pilot-samples.json", script)
+        self.assertIn("Host canary was reached", script)
+        self.assertIn("if [ \"$SAMPLE_COUNT\" = \"0\" ]", script)
+        # External policy must be applied and verified before the plan is pushed/sampled.
+        self.assertLess(script.index("apply_external_policy"), script.index("adb push \"$OUT/pilot-samples.json\""))
+        self.assertLess(script.index("require_external_policy"), script.index("adb push \"$OUT/pilot-samples.json\""))
+        self.assertLess(script.index("require_external_policy"), script.index("io.legado.app.Md3PilotSampleInstrumentedTest"))
+
+    def test_kotlin_separates_self_and_external_and_has_path_quality_guards(self):
         text = KOTLIN.read_text("utf-8")
         for symbol in (
             "WebBook.searchBookAwait", "WebBook.exploreBookAwait",
@@ -304,9 +647,6 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         for case_id in md3_pilot.SELF_CASES:
             self.assertIn(f'"{case_id}"', text)
         self.assertEqual(text.count("@Test"), 6)
-        self.assertIn('\\"webView\\":true', text)
-        self.assertIn("webViewDelayTime", text)
-        self.assertIn("@js:", text)
         self.assertIn('"only_summary_no_content", true', text)
         self.assertNotIn("Log.d(", text)
         self.assertNotIn("print(", text)
@@ -314,17 +654,38 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertNotIn("instrumentation.arguments", text)
         self.assertIn("import androidx.test.ext.junit.runners.AndroidJUnit4", text)
         self.assertIn("@RunWith(AndroidJUnit4::class)", text)
+        self.assertIn("class Md3PilotInstrumentedTest", text)
+        self.assertIn("class Md3PilotSampleInstrumentedTest", text)
+        self.assertIn('.put("schema_version", 2)', text)
+        self.assertIn('.put("phase", "self")', text)
+        self.assertIn('.put("phase", "external")', text)
+        self.assertIn("md3-pilot-sample-summary.json", text)
+        self.assertIn("md3Mode", text)
+        self.assertIn("md3NetworkPolicyVerified", text)
+        self.assertIn("md3CanaryHost", text)
+        self.assertIn("hasCredentialConfig", text)
+        self.assertIn("pilot sample credentials are not allowed", text)
+        self.assertIn("file.delete()", text)
+        self.assertIn("SYSTEM_PROXY_ACTIVE", text)
+        self.assertIn("ISOLATION_HOST_REACHABLE", text)
+        self.assertIn("NETWORK_POLICY_UNVERIFIED", text)
+        self.assertIn("ProxySelector.getDefault()", text)
+        self.assertIn("QUALITY_MIN_CHARS = 100", text)
+        self.assertIn("QUALITY_MIN_UNIQUE = 20", text)
+        self.assertIn("CONTENT_QUALITY_LOW", text)
+        self.assertIn("PATH_UNVERIFIED", text)
+        self.assertIn("content_quality", text)
+        self.assertIn("planned_entry", text)
+        self.assertIn("planned_mode", text)
+        self.assertIn("observed_modes", text)
+        self.assertIn("verification", text)
+        self.assertIn("path_verified", text)
         self.assertIn("TOC_COUNT_MISMATCH", text)
         self.assertIn("requireMarkers = true", text)
         self.assertIn("expectedMarkers.size == 3", text)
         self.assertIn("CONTENT_MARKER_MISSING_", text)
         self.assertIn("requirePilot(content.contains(expected!!), markerCategory)", text)
         self.assertNotIn("val valid = if (expected != null)", text)
-        self.assertIn("expected_stage", text)
-        self.assertIn("observed_stage", text)
-        self.assertIn("required_request_hits_matched", text)
-        self.assertIn('expectedStage = "content"', text)
-        self.assertIn('expectedStage = "search"', text)
         self.assertIn("requiredHits.all { (path, count) -> server.hitCount(path) >= count }", text)
         self.assertIn("category == expectedCategory && observedStage == expectedStage && hitsMatched", text)
 
@@ -347,6 +708,14 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             self.assertIn(f"expectedChapterCount = {chapters}", positive)
             self.assertIn("expectedMarkers = mapOf(", positive)
             self.assertIn("requireMarkers = true", positive)
+        # The self class must not load or execute snapshot samples.
+        self_start = text.index("class Md3PilotInstrumentedTest")
+        self_end = text.index("private fun requirePilot")
+        self_section = text[self_start:self_end]
+        self.assertNotIn("loadSamples", self_section)
+        self.assertNotIn("md3Samples", self_section)
+        self.assertNotIn("snapshot_samples", self_section)
+        self.assertNotIn("PilotServer", block_after("class Md3PilotSampleInstrumentedTest"))
 
 
 if __name__ == "__main__":

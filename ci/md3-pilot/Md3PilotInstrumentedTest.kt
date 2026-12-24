@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonElement
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.BookInfoRule
@@ -34,8 +35,13 @@ import java.io.InputStreamReader
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -47,10 +53,59 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
 private const val CASE_TIMEOUT_MS = 60_000L
-private const val SAMPLE_TIMEOUT_MS = 60_000L
+private const val SAMPLE_TIMEOUT_MS = 90_000L
 private const val DEFAULT_KEYWORD = "诡秘之主"
+private const val QUALITY_MIN_CHARS = 100
+private const val QUALITY_MIN_UNIQUE = 20
+private val SAMPLE_MODES = setOf("static", "js", "webview")
+private val JS_ALWAYS_FIELDS = setOf("webJs", "formatJs", "preUpdateJs", "bodyJs", "callBackJs")
+private val URL_OPTION_START = Regex(",\\s*\\{")
+private val TEMPLATE_EXPRESSION = Regex("\\{\\{(.*?)\\}\\}", RegexOption.DOT_MATCHES_ALL)
+private val SIMPLE_TEMPLATE = Regex(
+    "^\\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*\\s*$"
+)
 
 private class PilotRejection(val category: String) : Exception(category)
+
+private data class UrlFeatures(
+    val webview: Boolean = false,
+    val js: Boolean = false,
+    val ambiguous: Boolean = false,
+) {
+    fun merge(other: UrlFeatures) =
+        UrlFeatures(webview || other.webview, js || other.js, ambiguous || other.ambiguous)
+}
+
+private data class SamplePathResult(
+    val entry: String,
+    val mode: String,
+    val observedModes: List<String>,
+    val verified: Boolean,
+)
+
+private data class SampleChainStats(
+    val chapterCount: Int,
+    val chapterPositions: List<String>,
+    val contentQuality: Map<String, String>,
+)
+
+private data class SampleCase(
+    val id: String,
+    val plannedEntry: String,
+    val plannedMode: String,
+    val entry: String,
+    val mode: String,
+    val observedModes: List<String>,
+    val verification: String,
+    val pathVerified: Boolean,
+    val status: String,
+    val classification: String,
+    val stage: String? = null,
+    val chapterCount: Int? = null,
+    val chapterPositions: List<String>? = null,
+    val contentQuality: Map<String, String>? = null,
+    val durationMs: Long = 0,
+)
 
 private data class ChainStats(
     val chapterCount: Int,
@@ -126,9 +181,9 @@ private object PilotRuntime {
         }
         val positive = cases.filter { it.kind == "positive" }
         val negative = cases.filter { it.kind == "negative" }
-        val samples = cases.filter { it.kind == "sample" }
         val summary = JSONObject()
-            .put("schema_version", 1)
+            .put("schema_version", 2)
+            .put("phase", "self")
             .put("generated_at", Instant.now().toString())
             .put("upstream_commit", args.getString("md3Upstream") ?: "unknown")
             .put("device", JSONObject()
@@ -138,10 +193,7 @@ private object PilotRuntime {
             .put("summary", JSONObject()
                 .put("self_total", positive.size + negative.size)
                 .put("positive_passed", positive.count { it.status == "PASS" })
-                .put("negative_passed", negative.count { it.status == "PASS" })
-                .put("sample_total", samples.size)
-                .put("sample_passed", samples.count { it.status == "PASS" })
-                .put("sample_failed", samples.count { it.status == "FAIL" }))
+                .put("negative_passed", negative.count { it.status == "PASS" }))
             .put("only_summary_no_content", true)
         val array = JSONArray()
         cases.forEach { item ->
@@ -333,6 +385,250 @@ private val webExplorePage = """
     </script></body></html>
 """.trimIndent()
 
+private fun hasJsMarker(value: String): Boolean {
+    val lower = value.lowercase(Locale.US)
+    if (lower.contains("@js:") || lower.contains("<js>")) return true
+    for (match in TEMPLATE_EXPRESSION.findAll(value)) {
+        if (!SIMPLE_TEMPLATE.matches(match.groupValues[1])) return true
+    }
+    return false
+}
+
+private fun urlOption(raw: String): JSONObject? {
+    val match = URL_OPTION_START.find(raw) ?: return null
+    return runCatching { JSONObject(raw.substring(match.range.last)) }.getOrNull()
+}
+
+private fun urlFeatures(raw: String?): UrlFeatures {
+    if (raw.isNullOrBlank()) return UrlFeatures()
+    var webview = false
+    var js = hasJsMarker(raw)
+    var ambiguous = false
+    if (URL_OPTION_START.containsMatchIn(raw)) {
+        val option = urlOption(raw)
+        if (option == null) {
+            if (raw.contains("webView", ignoreCase = true) ||
+                raw.contains("bodyJs", ignoreCase = true) ||
+                raw.contains("\"js\"", ignoreCase = true)
+            ) {
+                ambiguous = true
+            }
+        } else {
+            val webValue = option.opt("webView")
+            webview = when (webValue) {
+                is Boolean -> webValue
+                is Number -> webValue.toInt() == 1
+                is String -> webValue.trim().equals("true", ignoreCase = true) || webValue.trim() == "1"
+                else -> false
+            }
+            val jsOption = option.opt("js")
+            val bodyJsOption = option.opt("bodyJs")
+            if ((jsOption is String && jsOption.isNotBlank()) ||
+                (bodyJsOption is String && bodyJsOption.isNotBlank())
+            ) {
+                js = true
+            }
+        }
+    }
+    return UrlFeatures(webview = webview, js = js, ambiguous = ambiguous)
+}
+
+private fun ruleFeatures(rule: Any?): UrlFeatures {
+    if (rule == null) return UrlFeatures()
+    var result = UrlFeatures()
+    fun visit(element: JsonElement, key: String?) {
+        when {
+            element.isJsonObject -> {
+                for (entry in element.asJsonObject.entrySet()) {
+                    visit(entry.value, entry.key)
+                }
+            }
+            element.isJsonArray -> {
+                for (item in element.asJsonArray) visit(item, null)
+            }
+            element.isJsonPrimitive -> {
+                val primitive = element.asJsonPrimitive
+                if (primitive.isString) {
+                    val value = primitive.asString
+                    if (key in JS_ALWAYS_FIELDS && value.isNotBlank()) {
+                        result = result.merge(UrlFeatures(js = true))
+                    }
+                    result = result.merge(urlFeatures(value))
+                }
+            }
+        }
+    }
+    visit(GSON.toJsonTree(rule), null)
+    return result
+}
+
+private fun sampleStageFeatures(sample: SampleSpec): Map<String, UrlFeatures> {
+    val source = sample.source
+    val search = urlFeatures(source.searchUrl).merge(ruleFeatures(source.ruleSearch))
+    val exploreRule = if (source.ruleExplore?.bookList.isNullOrBlank()) {
+        source.ruleSearch
+    } else {
+        source.ruleExplore
+    }
+    val explore = urlFeatures(sample.exploreUrl).merge(ruleFeatures(exploreRule))
+    return mapOf(
+        "search" to search,
+        "explore" to explore,
+        "detail" to ruleFeatures(source.ruleBookInfo),
+        "toc" to ruleFeatures(source.ruleToc),
+        "content" to ruleFeatures(source.ruleContent),
+    )
+}
+
+private class PathTracker(
+    private val plannedEntry: String,
+    private val plannedMode: String,
+    private val stageFeatures: Map<String, UrlFeatures>,
+) {
+    private val stages = LinkedHashSet<String>()
+    private var actualEntry = "unverified"
+    private var webview = false
+    private var js = false
+    private var ambiguous = false
+
+    private fun add(features: UrlFeatures) {
+        webview = webview || features.webview
+        js = js || features.js
+        ambiguous = ambiguous || features.ambiguous
+    }
+
+    fun beginEntry(entry: String) {
+        actualEntry = entry
+        observe(entry)
+    }
+
+    fun observe(stage: String, extraUrl: String? = null) {
+        stages.add(stage)
+        add(stageFeatures[stage] ?: UrlFeatures())
+        if (!extraUrl.isNullOrBlank()) add(urlFeatures(extraUrl))
+    }
+
+    fun snapshot(): SamplePathResult {
+        if (stages.isEmpty()) {
+            return SamplePathResult(actualEntry, "unverified", emptyList(), false)
+        }
+        val modes = ArrayList<String>()
+        if (webview) modes.add("webview")
+        if (js) modes.add("js")
+        if (modes.isEmpty()) modes.add("static")
+        val primary = modes.first()
+        val verified = actualEntry == plannedEntry && !ambiguous && primary == plannedMode
+        return SamplePathResult(actualEntry, primary, modes, verified)
+    }
+}
+
+private fun assessContentQuality(content: String): String {
+    val trimmed = content.trim()
+    if (trimmed.isEmpty()) return "EMPTY"
+    if (trimmed.length < QUALITY_MIN_CHARS) return "SHORT"
+    if (trimmed.toSet().size < QUALITY_MIN_UNIQUE) return "LOW_VARIETY"
+    return "GOOD"
+}
+
+private object SampleRuntime {
+    private val cases = ArrayList<SampleCase>()
+    private var externalMode = false
+    private var systemProxyDirect = false
+    private var hostCanaryBlocked = false
+    private var networkPolicyVerified = false
+
+    @Synchronized
+    fun setExternalMode(value: Boolean) {
+        externalMode = value
+    }
+
+    @Synchronized
+    fun setSystemProxyDirect(value: Boolean) {
+        systemProxyDirect = value
+    }
+
+    @Synchronized
+    fun setHostCanaryBlocked(value: Boolean) {
+        hostCanaryBlocked = value
+    }
+
+    @Synchronized
+    fun setNetworkPolicyVerified(value: Boolean) {
+        networkPolicyVerified = value
+    }
+
+    @Synchronized
+    fun record(case: SampleCase) {
+        cases.add(case)
+    }
+
+    @Synchronized
+    fun finish() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val args = InstrumentationRegistry.getArguments()
+        val directory = context.getExternalFilesDir(null) ?: context.filesDir
+        directory.mkdirs()
+        val webPackage = try {
+            WebView.getCurrentWebViewPackage()
+        } catch (_: Throwable) {
+            null
+        }
+        val passed = cases.count { it.status == "PASS" }
+        val failed = cases.count { it.status == "FAIL" }
+        val unverified = cases.count { !it.pathVerified }
+        val summary = JSONObject()
+            .put("schema_version", 2)
+            .put("phase", "external")
+            .put("generated_at", Instant.now().toString())
+            .put("upstream_commit", args.getString("md3Upstream") ?: "unknown")
+            .put("device", JSONObject()
+                .put("sdk_int", Build.VERSION.SDK_INT)
+                .put("webview_package", webPackage?.packageName ?: "unknown")
+                .put("webview_version", webPackage?.versionName ?: "unknown"))
+            .put("isolation", JSONObject()
+                .put("external_mode", externalMode)
+                .put("system_proxy_direct", systemProxyDirect)
+                .put("host_canary_blocked", hostCanaryBlocked)
+                .put("network_policy_verified", networkPolicyVerified))
+            .put("summary", JSONObject()
+                .put("sample_total", cases.size)
+                .put("sample_passed", passed)
+                .put("sample_failed", failed)
+                .put("sample_verified", cases.size - unverified)
+                .put("sample_unverified", unverified))
+            .put("only_summary_no_content", true)
+        val array = JSONArray()
+        cases.forEach { item ->
+            val obj = JSONObject()
+                .put("id", item.id)
+                .put("kind", "sample")
+                .put("planned_entry", item.plannedEntry)
+                .put("planned_mode", item.plannedMode)
+                .put("entry", item.entry)
+                .put("mode", item.mode)
+                .put("observed_modes", JSONArray(item.observedModes))
+                .put("verification", item.verification)
+                .put("path_verified", item.pathVerified)
+                .put("status", item.status)
+                .put("classification", item.classification)
+                .put("duration_ms", item.durationMs)
+            item.stage?.let { obj.put("stage", it) }
+            item.chapterCount?.let { obj.put("chapter_count", it) }
+            item.chapterPositions?.let { obj.put("chapter_positions", JSONArray(it)) }
+            item.contentQuality?.let { quality ->
+                val qualityObj = JSONObject()
+                quality.forEach { (position, value) -> qualityObj.put(position, value) }
+                obj.put("content_quality", qualityObj)
+            }
+            array.put(obj)
+        }
+        summary.put("cases", array)
+        File(directory, "md3-pilot-sample-summary.json")
+            .writeText(summary.toString(2), StandardCharsets.UTF_8)
+    }
+}
+
 @RunWith(AndroidJUnit4::class)
 class Md3PilotInstrumentedTest {
     private lateinit var server: PilotServer
@@ -483,56 +779,6 @@ class Md3PilotInstrumentedTest {
             onStage("search")
             val books = WebBook.searchBookAwait(source, "NEGQ")
             requirePilot(books.isNotEmpty(), "SEARCH_EMPTY")
-        }
-    }
-
-    @Test
-    fun snapshot_samples() {
-        val samples = loadSamples()
-        for (sample in samples) {
-            val started = SystemClock.elapsedRealtime()
-            try {
-                val stats = runBlocking {
-                    withTimeout(SAMPLE_TIMEOUT_MS) {
-                        executeChain(
-                            source = sample.source,
-                            entry = sample.entry,
-                            query = if (sample.entry == "search") sample.keyword else sample.exploreUrl,
-                            expectedBookName = null,
-                            expectedDetailName = null,
-                            expectedChapterCount = null,
-                            expectedMarkers = null,
-                            requireMarkers = false,
-                        )
-                    }
-                }
-                PilotRuntime.record(
-                    PilotCase(
-                        id = sample.id,
-                        kind = "sample",
-                        engine = sample.mode.uppercase(Locale.US),
-                        entry = sample.entry,
-                        status = "PASS",
-                        classification = "OK",
-                        chapterCount = stats.chapterCount,
-                        chapterPositions = stats.chapterPositions,
-                        contentMarkersMatched = stats.contentMarkersMatched,
-                        durationMs = SystemClock.elapsedRealtime() - started,
-                    ),
-                )
-            } catch (error: Throwable) {
-                PilotRuntime.record(
-                    PilotCase(
-                        id = sample.id,
-                        kind = "sample",
-                        engine = sample.mode.uppercase(Locale.US),
-                        entry = sample.entry,
-                        status = "FAIL",
-                        classification = classify(error),
-                        durationMs = SystemClock.elapsedRealtime() - started,
-                    ),
-                )
-            }
         }
     }
 
@@ -802,63 +1048,6 @@ class Md3PilotInstrumentedTest {
         }
     }
 
-    private fun requirePilot(condition: Boolean, category: String) {
-        if (!condition) throw PilotRejection(category)
-    }
-
-    private fun classify(error: Throwable): String = when (error) {
-        is PilotRejection -> error.category
-        is TimeoutCancellationException, is SocketTimeoutException, is InterruptedIOException -> "TIMEOUT"
-        is UnknownHostException -> "DNS_ERROR"
-        is SSLException -> "TLS_ERROR"
-        is ConnectException -> "CONNECT_ERROR"
-        is ContentEmptyException -> "CONTENT_EMPTY"
-        is TocEmptyException -> "TOC_EMPTY"
-        is CancellationException -> "CANCELLED"
-        is NoStackTraceException -> {
-            val message = error.message.orEmpty()
-            when {
-                message.contains("timeout", ignoreCase = true) -> "TIMEOUT"
-                message.contains("内容为空") -> "CONTENT_EMPTY"
-                message.contains("目录") -> "TOC_EMPTY"
-                else -> "RULE_ERROR"
-            }
-        }
-        is AssertionError -> "ASSERTION_MISMATCH"
-        else -> "ENGINE_ERROR_" + error.javaClass.simpleName
-    }
-
-    private fun loadSamples(): List<SampleSpec> {
-        val path = InstrumentationRegistry.getArguments().getString("md3Samples") ?: return emptyList()
-        if (path.isBlank()) return emptyList()
-        val file = File(path)
-        if (!file.isFile) throw AssertionError("pilot sample plan is missing")
-        val array = JSONArray(file.readText(StandardCharsets.UTF_8))
-        val result = ArrayList<SampleSpec>()
-        for (index in 0 until array.length()) {
-            val obj = array.getJSONObject(index)
-            val entry = obj.getString("entry")
-            if (entry != "search" && entry != "explore") {
-                throw AssertionError("pilot sample entry is invalid")
-            }
-            val source = GSON.fromJson(
-                obj.getJSONObject("source").toString(),
-                BookSource::class.java,
-            )
-            result.add(
-                SampleSpec(
-                    id = obj.getString("id"),
-                    mode = obj.getString("mode"),
-                    entry = entry,
-                    keyword = obj.optString("keyword").ifBlank { DEFAULT_KEYWORD },
-                    exploreUrl = obj.optString("exploreUrl"),
-                    source = source,
-                ),
-            )
-        }
-        return result
-    }
-
     companion object {
         @JvmStatic
         @BeforeClass
@@ -870,6 +1059,277 @@ class Md3PilotInstrumentedTest {
         @AfterClass
         fun stopHarness() {
             PilotRuntime.finish()
+        }
+    }
+}
+
+private fun requirePilot(condition: Boolean, category: String) {
+    if (!condition) throw PilotRejection(category)
+}
+
+private fun classify(error: Throwable): String = when (error) {
+    is PilotRejection -> error.category
+    is TimeoutCancellationException, is SocketTimeoutException, is InterruptedIOException -> "TIMEOUT"
+    is UnknownHostException -> "DNS_ERROR"
+    is SSLException -> "TLS_ERROR"
+    is ConnectException -> "CONNECT_ERROR"
+    is ContentEmptyException -> "CONTENT_EMPTY"
+    is TocEmptyException -> "TOC_EMPTY"
+    is CancellationException -> "CANCELLED"
+    is NoStackTraceException -> {
+        val message = error.message.orEmpty()
+        when {
+            message.contains("timeout", ignoreCase = true) -> "TIMEOUT"
+            message.contains("内容为空") -> "CONTENT_EMPTY"
+            message.contains("目录") -> "TOC_EMPTY"
+            else -> "RULE_ERROR"
+        }
+    }
+    is AssertionError -> "ASSERTION_MISMATCH"
+    else -> "ENGINE_ERROR_" + error.javaClass.simpleName
+}
+
+private fun hasCredentialConfig(source: BookSource): Boolean {
+    if (!source.loginUrl.isNullOrBlank() || !source.loginUi.isNullOrBlank() ||
+        !source.loginCheckJs.isNullOrBlank()
+    ) {
+        return true
+    }
+    if (source.enabledCookieJar == true) return true
+    val header = source.header
+    if (!header.isNullOrBlank()) {
+        val parsed = runCatching { JSONObject(header) }.getOrNull() ?: return true
+        for (key in parsed.keys()) {
+            if (key.lowercase(Locale.US) in setOf(
+                    "authorization", "cookie", "proxy-authorization",
+                    "x-api-key", "token", "proxy",
+                )
+            ) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+private fun loadSamples(): List<SampleSpec> {
+    val path = InstrumentationRegistry.getArguments().getString("md3Samples") ?: ""
+    if (path.isBlank()) throw AssertionError("pilot sample plan is missing")
+    val file = File(path)
+    if (!file.isFile) throw AssertionError("pilot sample plan is missing")
+    val array = JSONArray(file.readText(StandardCharsets.UTF_8))
+    // Keep rules only in memory while sources run; never leave the plan file on
+    // shared storage during external source execution.
+    file.delete()
+    val result = ArrayList<SampleSpec>()
+    for (index in 0 until array.length()) {
+        val obj = array.getJSONObject(index)
+        val entry = obj.getString("entry")
+        if (entry != "search" && entry != "explore") {
+            throw AssertionError("pilot sample entry is invalid")
+        }
+        val mode = obj.getString("mode")
+        if (mode !in SAMPLE_MODES) throw AssertionError("pilot sample mode is invalid")
+        val exploreUrl = obj.optString("exploreUrl")
+        if (entry == "explore" && exploreUrl.isBlank()) {
+            throw AssertionError("pilot sample explore entry is invalid")
+        }
+        val source = GSON.fromJson(
+            obj.getJSONObject("source").toString(),
+            BookSource::class.java,
+        )
+        if (hasCredentialConfig(source)) {
+            throw AssertionError("pilot sample credentials are not allowed")
+        }
+        result.add(
+            SampleSpec(
+                id = obj.getString("id"),
+                mode = mode,
+                entry = entry,
+                keyword = obj.optString("keyword").ifBlank { DEFAULT_KEYWORD },
+                exploreUrl = exploreUrl,
+                source = source,
+            ),
+        )
+    }
+    return result
+}
+
+private fun isSystemProxyDirect(): Boolean {
+    val selector = ProxySelector.getDefault() ?: return true
+    return try {
+        val proxies = selector.select(URI("https://example.org"))
+        proxies.isNotEmpty() && proxies.all { it.type() == Proxy.Type.DIRECT }
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+private fun isHostCanaryBlocked(args: android.os.Bundle): Boolean {
+    val host = args.getString("md3CanaryHost").orEmpty()
+    val port = args.getString("md3CanaryPort")?.toIntOrNull() ?: return false
+    if (host.isBlank() || port !in 1..65535) return false
+    return try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), 1500)
+        }
+        false
+    } catch (_: Throwable) {
+        true
+    }
+}
+
+private suspend fun executeSampleChain(
+    sample: SampleSpec,
+    tracker: PathTracker,
+    stage: Array<String>,
+): SampleChainStats {
+    val entry = sample.entry
+    stage[0] = entry
+    tracker.beginEntry(entry)
+    val books = when (entry) {
+        "search" -> WebBook.searchBookAwait(sample.source, sample.keyword)
+        "explore" -> WebBook.exploreBookAwait(sample.source, sample.exploreUrl)
+        else -> throw PilotRejection("UNSUPPORTED_ENTRY")
+    }
+    requirePilot(books.isNotEmpty(), if (entry == "search") "SEARCH_EMPTY" else "EXPLORE_EMPTY")
+    val book = books.first().toBook()
+    stage[0] = "detail"
+    tracker.observe("detail", book.bookUrl)
+    WebBook.getBookInfoAwait(sample.source, book)
+    stage[0] = "toc"
+    tracker.observe("toc", book.tocUrl)
+    val chapters = WebBook.getChapterListAwait(sample.source, book).getOrElse { throw it }
+    requirePilot(chapters.size >= 3, "TOC_TOO_SHORT")
+    val picks = listOf(
+        "early" to 0,
+        "mid" to chapters.size / 2,
+        "late" to chapters.lastIndex,
+    )
+    requirePilot(picks.map { it.second }.distinct().size == 3, "TOC_TOO_SHORT")
+    val quality = LinkedHashMap<String, String>()
+    for ((position, index) in picks) {
+        val chapter = chapters[index]
+        val nextChapterUrl = chapters.getOrNull(index + 1)?.url
+        stage[0] = "content"
+        tracker.observe("content", chapter.url)
+        val content = WebBook.getContentAwait(
+            bookSource = sample.source,
+            book = book,
+            bookChapter = chapter,
+            nextChapterUrl = nextChapterUrl,
+            needSave = false,
+        )
+        quality[position] = assessContentQuality(content)
+    }
+    return SampleChainStats(
+        chapterCount = chapters.size,
+        chapterPositions = picks.map { it.first },
+        contentQuality = quality,
+    )
+}
+
+private fun runSample(sample: SampleSpec) {
+    val started = SystemClock.elapsedRealtime()
+    val stage = arrayOf("not_started")
+    val tracker = PathTracker(sample.entry, sample.mode, sampleStageFeatures(sample))
+    try {
+        val stats = runBlocking {
+            withTimeout(SAMPLE_TIMEOUT_MS) {
+                executeSampleChain(sample, tracker, stage)
+            }
+        }
+        val path = tracker.snapshot()
+        val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
+        val qualityGood = listOf("early", "mid", "late").all {
+            stats.contentQuality[it] == "GOOD"
+        }
+        val status: String
+        val classification: String
+        when {
+            !path.verified -> {
+                status = "UNVERIFIED"
+                classification = "PATH_UNVERIFIED"
+            }
+            !qualityGood -> {
+                status = "FAIL"
+                classification = "CONTENT_QUALITY_LOW"
+            }
+            else -> {
+                status = "PASS"
+                classification = "OK"
+            }
+        }
+        SampleRuntime.record(
+            SampleCase(
+                id = sample.id,
+                plannedEntry = sample.entry,
+                plannedMode = sample.mode,
+                entry = path.entry,
+                mode = path.mode,
+                observedModes = path.observedModes,
+                verification = verification,
+                pathVerified = path.verified,
+                status = status,
+                classification = classification,
+                stage = stage[0],
+                chapterCount = stats.chapterCount,
+                chapterPositions = stats.chapterPositions,
+                contentQuality = stats.contentQuality,
+                durationMs = SystemClock.elapsedRealtime() - started,
+            ),
+        )
+    } catch (error: Throwable) {
+        val path = tracker.snapshot()
+        val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
+        SampleRuntime.record(
+            SampleCase(
+                id = sample.id,
+                plannedEntry = sample.entry,
+                plannedMode = sample.mode,
+                entry = path.entry,
+                mode = path.mode,
+                observedModes = path.observedModes,
+                verification = verification,
+                pathVerified = path.verified,
+                status = "FAIL",
+                classification = classify(error),
+                stage = stage[0],
+                durationMs = SystemClock.elapsedRealtime() - started,
+            ),
+        )
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class Md3PilotSampleInstrumentedTest {
+    @Test
+    fun controlled_snapshot_samples() {
+        val args = InstrumentationRegistry.getArguments()
+        val externalMode = args.getString("md3Mode") == "external"
+        SampleRuntime.setExternalMode(externalMode)
+        requirePilot(externalMode, "ISOLATION_MODE_MISMATCH")
+        val policyVerified = args.getString("md3NetworkPolicyVerified") == "true"
+        SampleRuntime.setNetworkPolicyVerified(policyVerified)
+        val proxyDirect = isSystemProxyDirect()
+        SampleRuntime.setSystemProxyDirect(proxyDirect)
+        requirePilot(proxyDirect, "SYSTEM_PROXY_ACTIVE")
+        val canaryBlocked = isHostCanaryBlocked(args)
+        SampleRuntime.setHostCanaryBlocked(canaryBlocked)
+        requirePilot(canaryBlocked, "ISOLATION_HOST_REACHABLE")
+        requirePilot(policyVerified, "NETWORK_POLICY_UNVERIFIED")
+        val expected = args.getString("md3ExpectedSamples")?.toIntOrNull() ?: -1
+        requirePilot(expected in 1..3, "SAMPLE_COUNT_INVALID")
+        val samples = loadSamples()
+        requirePilot(samples.size == expected, "SAMPLE_PLAN_COUNT_MISMATCH")
+        for (sample in samples) runSample(sample)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun stopHarness() {
+            SampleRuntime.finish()
         }
     }
 }
