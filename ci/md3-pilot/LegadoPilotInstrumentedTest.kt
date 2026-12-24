@@ -225,7 +225,7 @@ private class PilotServer {
     private val running = AtomicBoolean(true)
     val port: Int = socket.localPort
 
-    private val acceptThread = Thread(Runnable { acceptLoop() }, "md3-pilot-http").apply {
+    private val acceptThread = Thread(Runnable { acceptLoop() }, "legado-pilot-http").apply {
         isDaemon = true
         start()
     }
@@ -527,7 +527,7 @@ private object SampleRuntime {
 }
 
 @RunWith(AndroidJUnit4::class)
-class Md3PilotInstrumentedTest {
+class LegadoPilotInstrumentedTest {
     private lateinit var server: PilotServer
 
     @Before
@@ -1266,7 +1266,7 @@ private fun runSample(sample: SampleSpec) {
 }
 
 @RunWith(AndroidJUnit4::class)
-class Md3PilotSampleInstrumentedTest {
+class LegadoPilotSampleInstrumentedTest {
     @Test
     fun controlled_snapshot_samples() {
         val args = InstrumentationRegistry.getArguments()

@@ -1,24 +1,42 @@
-# MD3 Android 隔离小样（第二阶段：受控真实抽样候选）
+# Legado Android 隔离小样（新引擎：LegadoTeam/legado，首轮仅自建）
 
 本小样只用于 `#303` 自动更新的分阶段可执行候选验证，独立于现有
 `Verify and refresh sources` 工作流。`sources.yml`、`main`、订阅、定时发布及发布写权限均未修改。
+本轮引擎由原 `HapeLee/legado-with-MD3` 切换为 **`LegadoTeam/legado`**，旧引擎的构建/运行结果
+不再作为新引擎的实测依据，仅保留旧交付证据用于审计。
+
+## 新引擎版本依据与构建核对
+
+- 上游固定为 `LegadoTeam/legado` 的 master 提交
+  `8cd66ced42bb8452ae811859b49bcd8c62be4049`（已用 `git ls-remote` 核对 master HEAD 与锁定值一致）。
+- 构建入口：JDK 21、Gradle wrapper 8.14.4、任务 `:app:assembleAppDebug` 与
+  `:app:assembleAppDebugAndroidTest`（见上游 `app/build.gradle` 与
+  `.github/workflows/source-browser-test.yml`）。
+- Android 配置：`compileSdk=36`、`targetSdk=36`、`minSdk=23`、AGP 8.13.2、Kotlin 2.4.21；
+  flavor 维度 `mode` 下仅 `app`，调试变体为 `app` + `debug`。
+- 包名/命名空间：`namespace=io.legado.app`，`applicationId=com.legado.app`，debug 后缀
+  `.debug`，实际目标包名为 **`com.legado.app.debug`**；设备摘要目录为
+  `/sdcard/Android/data/com.legado.app.debug/files`。
+- 测试框架：JUnit 4 + `AndroidJUnit4`，instrumentation runner 为
+  `androidx.test.runner.AndroidJUnitRunner`（测试 APK 由 `assembleAppDebugAndroidTest` 产出）。
+- 已移除旧 MD3 fork 专属适配：`scripts/prepare-ui-forks.py`、`settings.gradle` 的
+  `maven.aliyun.com` 清理、递归 submodule 检查/`upstream-submodules.txt`、`appCore` 变体及
+  `io.legato.kazusa.debug` 包名；观测补丁仅针对新引擎 `8cd66ced...` 的真实文件路径重放。
+- 首轮外部保持关闭：工作流只触发 `ci/md3-pilot`，固定 `SAMPLE_COUNT=0`，只运行自建样例；
+  `ci/md3-pilot-external` 不触发、不启用真实书源。脚本中原有外部抽样代码继续 fail-closed 保留，
+  但首轮 CI 不可达；重新启用外部抽样须另行审查并修改工作流。
 
 ## 触发与启用方式
 
 - 推送到 `ci/md3-pilot`：临时分支自测触发，固定 `SAMPLE_COUNT=0`，运行 5 个原版自建用例
-  和 1 个路径观测回归用例，**默认不访问任何外部书源**。观测回归必须在设备上实际执行且通过，
-  其结果写入自建摘要的 `observation_guard` 门禁；缺失、未执行或失败时 `verify-self` 直接拒绝，
-  后续外部抽样也不会启动。
-- 独立审查通过后：由维护者把**已审查的同一完整提交 SHA** 推到专用临时分支
-  `ci/md3-pilot-external`，push 事件触发同工作流，固定 `SAMPLE_COUNT=3`，先跑完自建用例，
-  再切换隔离策略运行真实抽样。不需要、也不依赖尚未合入默认分支的 `workflow_dispatch` 手动入口。
-- 工作流只监听上述两个临时分支的 `push`，不监听 `main`、PR 或定时触发；顶部和 job 权限均为
+  和 1 个路径观测回归用例，**不访问任何外部书源**。观测回归必须在设备上实际执行且通过，
+  其结果写入自建摘要的 `observation_guard` 门禁；缺失、未执行或失败时 `verify-self` 直接拒绝。
+- 工作流只监听 `ci/md3-pilot` 的 `push`，不监听 `main`、PR 或定时触发；顶部和 job 权限均为
   `contents: read`，checkout 均 `persist-credentials: false`，不使用 secrets 或写凭据。
-- 上游固定为 `HapeLee/legado-with-MD3` 完整提交
-  `b63553c9c59436c1eb95900814c019776f830f12`。工作流在核对实际 HEAD 后，应用
-  `ci/md3-pilot/upstream-observation.patch`（仅测试观测点），再复制测试文件；补丁不改变固定上游提交，
-  每次 CI 可审计地重放。运行器为标准 `ubuntu-latest` + KVM +
-  `android-35;google_apis;x86_64` 模拟器。
+- 工作流核对实际 `HEAD` 为 pinned 提交后，应用 `ci/md3-pilot/upstream-observation.patch`
+  （仅测试观测点），再复制 `ci/md3-pilot/LegadoPilotInstrumentedTest.kt`；补丁不改变固定上游
+  提交，每次 CI 可审计地重放。运行器为标准 `ubuntu-latest` + KVM + Android 16
+  `android-36;google_apis;x86_64` 模拟器（与上游 source-browser-test 环境一致）。
 
 本机没有安装 Android SDK、模拟器或真机，不能在本机执行 Android 用例；本机离线验证命令：
 
@@ -33,8 +51,9 @@ python -B tools/md3_pilot.py select \
 ## 受控书源选择与计划绑定
 
 - 快照只读使用 `dist/refresh-20261220/legado-free-text-sources.json`（211 条，只读不写回），
-  按静态/JS/WebView 分层、固定种子 `20261224` 稳定选取最多 3 条，优先每层各一条；工作流
-  使用 `--strict`，不足 3 条时拒绝生成外部计划。
+  按静态/JS/WebView 分层、固定种子 `20261224` 稳定选取最多 3 条，优先每层各一条；首轮工作流
+  固定 `--count 0 --strict`，不加载任何外部样本。外部抽样关闭期间，`sample-plan.json` 仅含
+  `selected=0` 的空计划；脚本的外部门禁代码仅为后续审查保留。
 - 仅接受启用、文字类型、HTTP(S)、`bookSourceUrl`/入口 URL/规则 URL 均为公开字面量地址的
   书源；拒绝 localhost、`.local/.internal/.home.arpa/.lan/.corp/.intranet/.test/.invalid/
   .example/.onion`、私网、回环、链路本地、CGNAT、保留/组播及其他非全局 IP 字面量。
@@ -60,43 +79,45 @@ python -B tools/md3_pilot.py select \
 
 ## 原生调用链、实际执行观测与正文质量
 
-测试源码在 `ci/md3-pilot/Md3PilotInstrumentedTest.kt`，包含两个独立类：
+测试源码在 `ci/md3-pilot/LegadoPilotInstrumentedTest.kt`，包含两个独立类：
 
-- `Md3PilotInstrumentedTest`：5 个原版自建用例（静态/JS/WebView 正例 + 空正文/空搜索负例）
+- `LegadoPilotInstrumentedTest`：5 个原版自建用例（静态/JS/WebView 正例 + 空正文/空搜索负例）
   加 1 个路径观测回归用例（配置有 JS 但分支未执行、提前失败、上一示例事件串入、
   有效 token 观察与无活动样本时的惰性）。回归用例用 `try/catch` 记录自身是否实际执行、是否通过，
   在摘要顶层写入 `observation_guard: {executed, passed}`；它不增加、也不替代原版 5 例，
   `verify-self` 仍严格校验 5 个自建用例并要求该 guard 两个值都为 true，缺失/失败/非布尔伪造
   均阻断抽样。只使用进程内 `127.0.0.1` 假服务，不加载抽样计划。
-- `Md3PilotSampleInstrumentedTest`：仅外部受控抽样，必须收到 `md3Mode=external`、
+- `LegadoPilotSampleInstrumentedTest`：仅外部受控抽样，必须收到 `md3Mode=external`、
   `md3NetworkPolicyVerified=true`、预期抽样数和宿主 canary 参数才启动，不启动本地假服务。
+  首轮工作流固定 `SAMPLE_COUNT=0`，该路径不会在 CI 执行。
 
-实际执行入口保持上游原生调用链：
+实际执行入口保持新引擎原生调用链：
 
 ```text
 WebBook.searchBookAwait / WebBook.exploreBookAwait
-  → BookList.analyzeBookList（搜索/发现列表）
-  → WebBook.getBookInfoAwait → BookInfo.analyzeBookInfo（详情）
-  → WebBook.getChapterListAwait → BookChapterList.analyzeChapterList（目录）
-  → WebBook.getContentAwait(needSave = false)
-      → AnalyzeUrl.getStrResponseAwait
-      → BookContent.analyzeContent（正文）
+  → 搜索/发现列表解析
+  → WebBook.getBookInfoAwait（详情）
+  → WebBook.getChapterListAwait（目录）
+  → WebBook.getContentAwait(needSave = false)（正文）
 ```
 
 ### 固定上游的最小可审计观测点
 
-`ci/md3-pilot/upstream-observation.patch` 只新增 `PilotProbe.kt`、可选 `pilotSource` 入参、
-简单占位符判定，并在实际执行调用点插入最小观测调用：
+`ci/md3-pilot/upstream-observation.patch` 针对 `8cd66ced...` 只新增 `PilotProbe.kt`、可选
+`pilotSource` 入参、简单占位符判定，并在新引擎实际执行调用点插入最小观测调用：
 
-- JS 求值：`AnalyzeRule.evalJS` 的 `script.eval(...)` 成功后、`AnalyzeUrl.evalJS` 的
-  `RhinoScriptEngine.eval(...)` 成功后、`BaseSource.evalJS` 的 `RhinoScriptEngine.eval(...)`
-  成功后记录 `js`。编译失败或求值抛异常时不记录；JS 对象在构造时按 source 对象身份捕获当前样本
-  token。`{{key}}`/`{{page}}`/`{{chapter.title}}` 等普通占位符在上游也会经过 JS 引擎做变量
-  替换，但对应调用点传入 `fromTemplate = true` 且简单占位符不记作 JS 规则路径；显式 `@js:`/
-  `<js>`、非简单模板表达式、URL 选项 `js`/`bodyJs` 与 JS 规则字段仍正常记录。
-- WebView 执行：`BackstageWebView` 在真实 `view.evaluateJavascript(...)`（含默认页面 JS 和
-  `result` 初始化）或 `view.loadUrl("javascript: ...")` 调用返回后记录 `webview`。仅在
-  `BackstageWebView` 创建/开始加载不足以证明，必须实际进入上述 JS 执行调用点。
+- JS 求值：`AnalyzeRule.evalJS` 的 `script.eval(scope, coroutineContext)` 成功后、
+  `AnalyzeUrl.evalJS` 的 `RhinoScriptEngine.eval(jsStr, scope, coroutineContext)` 成功后、
+  `BaseSource.evalJS` 的 `RhinoScriptEngine.eval(jsStr, scope)` 成功后记录 `js`。编译失败或
+  求值抛异常时不记录；JS 对象在构造时按 source 对象身份捕获当前样本 token。`{{key}}`/
+  `{{page}}`/`{{chapter.title}}` 等普通占位符在上游也会经过 JS 引擎做变量替换，但对应调用点
+  传入 `fromTemplate = true` 且简单占位符不记作 JS 规则路径；显式 `@js:`/`<js>`、非简单模板
+  表达式、URL 选项 `js`/`bodyJs` 与 JS 规则字段仍正常记录。
+- WebView 执行：`BackstageWebView` 在真实 `view.evaluateJavascript(...)`（`result` 初始化）、
+  `webView.evaluateJavascript(jsStr)`（`EvalJsRunnable`）或
+  `webView.loadUrl("javascript:...")`（`SnifferWebClient.LoadJsRunnable`）调用返回后记录
+  `webview`；`AnalyzeRule`、`AnalyzeUrl` 与 `JsExtensions` 在构造 `BackstageWebView` 时传入
+  `pilotSource`。仅创建/开始加载 WebView 不足以证明，必须进入上述实际 JS 执行调用点。
 - `PilotProbe` 只接收不透明 `Long` 样本 token 与模式名；**不接受也不记录脚本、URL、正文、
   响应内容或求值结果**。每个样本 `beginSample` 生成唯一 token 并封存旧 token，
   `finishSample` 只返回该 token 观察到的模式；观测对象按样本的 source 对象身份绑定，
@@ -121,10 +142,10 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 
 - 自建阶段：仅对目标应用 UID 通过专用 `MD3_PILOT_OUT` 链放行
   `-o lo -d 127.0.0.1/32`，其余 IPv4 拒绝，IPv6 拒绝（不支持则禁用）；不修改其他 UID。
-- 外部阶段：先移除自建链，再对目标应用 UID、应用 UID 段 `10000-19999` 与隔离 UID 段
-  `90000-99999`（覆盖 WebView/Chromium 隔离进程）挂接 `MD3_EXT_GUARD`：
-  仅放行到模拟器虚拟 DNS `10.0.2.3` 的 UDP/TCP 53，拒绝 `0.0.0.0/8`、`10.0.0.0/8`
-  （因此阻断宿主 `10.0.2.2` 与 `10.0.2.3` 非 DNS 端口）、`100.64.0.0/10`（含云元数据）、
+- 外部阶段（首轮 CI 关闭，仅在后续审查后启用）：先移除自建链，再对目标应用 UID、应用 UID 段
+  `10000-19999` 与隔离 UID 段 `90000-99999`（覆盖 WebView/Chromium 隔离进程）挂接
+  `MD3_EXT_GUARD`：仅放行到模拟器虚拟 DNS `10.0.2.3` 的 UDP/TCP 53，拒绝 `0.0.0.0/8`、
+  `10.0.0.0/8`（因此阻断宿主 `10.0.2.2` 与 `10.0.2.3` 非 DNS 端口）、`100.64.0.0/10`（含云元数据）、
   `127.0.0.0/8`、`169.254.0.0/16`（含云元数据）、`172.16.0.0/12`、`192.0.0.0/24`、
   `192.0.2.0/24`、`192.88.99.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、
   `198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`，其余公网 IPv4 放行；
@@ -146,15 +167,15 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 - 关闭正文/敏感调试输出：测试自身不 `print`/`Log.d`；脚本严格设置并读回当前运行的
   `log.tag.sourceDebug=ERROR`（liblog 对此标签实际生效的运行时过滤），运行时 `setprop` 失败或
   `getprop` 读回不是 `ERROR` 仍立即阻断。`persist.log.tag.sourceDebug` 仅用于重启持久化，在部分
-  Android 15 镜像上可能被属性策略拒绝或不可读，因此其 `setprop` 仍尽力尝试；随后**独立读回**
+  Android 镜像上可能被属性策略拒绝或不可读，因此其 `setprop` 仍尽力尝试；随后**独立读回**
   `persist.log.tag.sourceDebug`，只有读取命令成功且值为空或 `ERROR` 才可继续：读取失败、或读回
   其他值（例如持久写入失败后残留 `DEBUG`）均立即阻断，避免重启后恢复不安全的调试日志级别。
   两类读回错误只输出通用提示，不记录实际属性值。清空/限制 logcat 显式使用 `-b default` 覆盖
-  main/system/crash 用户态缓冲区，以规避 Android 15 默认 buffer 集合可能包含 kernel 等无关缓冲
+  main/system/crash 用户态缓冲区，以规避 Android 默认 buffer 集合可能包含 kernel 等无关缓冲
   导致 `-G`/`-c` 不兼容的风险；`logcat -b default -G 256K` 与 `logcat -b default -c` 均为严格
-  失败，不再用 `|| true` 放行。由于公开 job 日志不可读，以上为基于成功基线对照的兼容性修正，
-  不宣称已确认 run `51509000047` 的根因。脚本从不读取/导出 logcat；`am instrument` 原始输出
-  重定向到 `$RUNNER_TEMP` 私有文件，取退出码后立即删除，不打印、不上传。
+  失败，不再用 `|| true` 放行。由于公开 job 日志不可读，以上保留为通用兼容性修正，不宣称已确认
+  旧 run `51509000047` 的根因。脚本从不读取/导出 logcat；`am instrument` 原始输出重定向到
+  `$RUNNER_TEMP` 私有文件，取退出码后立即删除，不打印、不上传。
 - 包名/测试 runner 解析使用单趟 `awk` 收集唯一匹配，避免 `set -o pipefail` 下 `grep | head`
   提前关闭管道产生兼容性失败；解析为空或命令失败仍阻断并记录阶段。
 
@@ -189,26 +210,28 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 - 上传制品白名单：`pilot-diagnostic.json`（固定枚举阶段/退出码脱敏诊断）、
   `pilot-summary.json`（重新生成的自建摘要）、`gate.json`、`sample-plan.json`（脱敏计划）、
   `sample-summary.json`（重新生成的外部摘要）、`sample-gate.json`、
-  `emulator-network-policy.txt`、`upstream-submodules.txt`。
+  `emulator-network-policy.txt`。
 - 原始 instrumentation 输出、logcat、完整书源规则计划、内容、完整响应 URL、未验原始摘要和
   临时文件均不属于制品。`tests.test_md3_pilot` 包含用假 adb 运行真实脚本的自测：自建或外部
   设备摘要携带额外正文字段时，`pilot-output` 中不会出现对应摘要/门禁，也不会出现正文内容。
 
 ## 证据与未验项
 
-工作流上传到 `md3-pilot-<run_id>-<attempt>` 的仅为摘要类文件：
+工作流上传到 `legado-pilot-<run_id>-<attempt>` 的仅为摘要类文件：
 
 - `pilot-summary.json`：自建 5 例摘要（schema 2、phase `self`、状态、分类、阶段、命中证明、
   标记/目录计数）以及独立 `observation_guard` 执行/通过门禁；`gate.json`：`verify-self` 硬门禁。
 - `sample-summary.json`：外部抽样摘要（schema 2、phase `external`、隔离四个布尔证明、每例
-  计划/实际入口与模式、`observed_modes`、`verification`、失败分类、前/中/后质量、耗时）。
-- `sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验计划数量/绑定、隔离标志、
-  模式与观察证据一致性、质量和允许字段，并统计通过/失败/未验证；`sample-plan.json` 为脱敏计划。
+  计划/实际入口与模式、`observed_modes`、`verification`、失败分类、前/中/后质量、耗时）；
+  首轮外部关闭，不产生该文件。`sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验
+  计划数量/绑定、隔离标志、模式与观察证据一致性、质量和允许字段，并统计通过/失败/未验证；
+  `sample-plan.json` 为脱敏计划。
 - `pilot-diagnostic.json`：固定枚举阶段、状态（`running/failed/ok`）与退出码；不含命令参数或
   原始日志，用于在失败时仍从制品定位最后步骤（含模拟器脚本执行前的 `PRE_SCRIPT`）。
-- `emulator-network-policy.txt`、`upstream-submodules.txt`。
+- `emulator-network-policy.txt`。
 
 本机只验证了离线 Python 单测、选择/门禁/脱敏逻辑、工作流静态契约、脚本语法、假 adb 的异常
-制品拦截、阶段/退出码诊断与 canary 计数行为；Android 构建、模拟器、WebView、Rhino、观测补丁
-在设备上的编译/执行、iptables 实机规则和真实书源站点均未在本机运行。外部抽样是否成功及具体
-失败分类须由独立审查后的外部临时分支实跑观察；未通过的样本不会被当作已验证成功。
+制品拦截、阶段/退出码诊断与 canary 计数行为；新引擎 Android 构建、Android 16 模拟器、新引擎
+观测补丁在实际源码上的编译、WebView/Rhino/搜索/发现/详情/目录/正文调用链、iptables 实机规则
+和真实书源站点均未在本机运行。旧 MD3 fork 的运行结果不能替代上述新引擎实测；首轮外部保持关闭，
+未通过的样本不会被当作已验证成功。

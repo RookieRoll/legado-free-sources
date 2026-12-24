@@ -112,7 +112,7 @@ set_stage "ADB_ROOT_UID"
 test "$(adb shell id -u | tr -d '\r')" = "0"
 
 set_stage "APK_FIND"
-APP_APK=$(find "$UPSTREAM/app/build/outputs/apk/appCore/debug" -maxdepth 1 -name '*.apk' | head -n 1)
+APP_APK=$(find "$UPSTREAM/app/build/outputs/apk/app/debug" -maxdepth 1 -name '*.apk' | head -n 1)
 TEST_APK=$(find "$UPSTREAM/app/build/outputs/apk/androidTest" -name '*.apk' | head -n 1)
 test -n "$APP_APK"
 test -n "$TEST_APK"
@@ -122,8 +122,8 @@ set_stage "APK_INSTALL_TEST"
 adb install -r "$TEST_APK"
 
 set_stage "APP_UID_RESOLVE"
-APP_UID=$(adb shell pm list packages -U io.legato.kazusa.debug | tr -d '\r' \
-  | awk '$0 ~ /^package:io\.legato\.kazusa\.debug uid:[0-9]+$/ { sub(/^.* uid:/, "", $0); if (uid == "") uid = $0 } END { if (uid != "") print uid }')
+APP_UID=$(adb shell pm list packages -U com.legado.app.debug | tr -d '\r' \
+  | awk '$0 ~ /^package:com\.legado\.app\.debug uid:[0-9]+$/ { sub(/^.* uid:/, "", $0); if (uid == "") uid = $0 } END { if (uid != "") print uid }')
 case "$APP_UID" in
   ''|*[!0-9]*)
     echo "Unable to resolve target app UID for network isolation." >&2
@@ -133,7 +133,7 @@ esac
 
 set_stage "RUNNER_RESOLVE"
 RUNNER=$(adb shell pm list instrumentation | tr -d '\r' \
-  | awk 'index($0, "target=io.legato.kazusa.debug)") { if (runner == "") { sub(/^instrumentation:/, "", $1); runner = $1 } } END { if (runner != "") print runner }')
+  | awk 'index($0, "target=com.legado.app.debug)") { if (runner == "") { sub(/^instrumentation:/, "", $1); runner = $1 } } END { if (runner != "") print runner }')
 test -n "$RUNNER"
 
 clear_proxy_and_logs() {
@@ -347,7 +347,7 @@ set_stage "SELF_POLICY_VERIFY"
 require_self_policy
 
 set_stage "DEVICE_FILES_CLEAN"
-DEVICE_FILES=/sdcard/Android/data/io.legato.kazusa.debug/files
+DEVICE_FILES=/sdcard/Android/data/com.legado.app.debug/files
 adb shell mkdir -p "$DEVICE_FILES"
 # Never rely on a stale device-side summary from an earlier run.
 adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json" \
@@ -364,7 +364,7 @@ RAW_SELF_GATE="$RAW_DIR/gate.json"
 set_stage "SELF_RUN"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
-  -e class io.legado.app.Md3PilotInstrumentedTest \
+  -e class io.legado.app.LegadoPilotInstrumentedTest \
   -e md3Upstream "$UPSTREAM_COMMIT" \
   "$RUNNER" > "$RAW_LOG" 2>&1
 SELF_STATUS=$?
@@ -470,7 +470,7 @@ RAW_SAMPLE_GATE="$RAW_DIR/sample-gate.json"
 set_stage "EXTERNAL_RUN"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
-  -e class io.legado.app.Md3PilotSampleInstrumentedTest \
+  -e class io.legado.app.LegadoPilotSampleInstrumentedTest \
   -e md3Mode external \
   -e md3NetworkPolicyVerified true \
   -e md3ExpectedSamples "$SAMPLE_COUNT" \

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlled snapshot sampling and sanitized summary gates for the MD3 pilot.
+"""Controlled snapshot sampling and sanitized summary gates for the Legado pilot.
 
 This module never runs a book source or stores chapter text.  It only reads the
 pinned snapshot, writes a device-only execution plan plus a sanitized plan

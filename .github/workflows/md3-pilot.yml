@@ -1,28 +1,25 @@
-name: MD3 Android pilot (isolated)
+name: Legado Android pilot (isolated)
 
 on:
   push:
     branches:
       - ci/md3-pilot
-      - ci/md3-pilot-external
 
 permissions:
   contents: read
 
 concurrency:
-  group: md3-pilot-${{ github.ref }}
+  group: legado-pilot-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  UPSTREAM_COMMIT: b63553c9c59436c1eb95900814c019776f830f12
-  # Default branch ci/md3-pilot is self-tests only (0 external samples).
-  # After independent review approval, pushing the approved commit to the
-  # dedicated temporary branch ci/md3-pilot-external enables exactly 3 samples.
-  SAMPLE_COUNT: "${{ github.ref == 'refs/heads/ci/md3-pilot-external' && '3' || '0' }}"
+  UPSTREAM_COMMIT: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+  # New engine first round: self-built cases only; external sampling stays closed.
+  SAMPLE_COUNT: "0"
 
 jobs:
   android-pilot:
-    name: Isolated KVM Android pilot
+    name: Isolated KVM Legado pilot
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -57,14 +54,13 @@ jobs:
             --output pilot-output/pilot-samples.json \
             | tee pilot-output/sample-plan.json
 
-      - name: Check out pinned upstream and pinned UI submodules
+      - name: Check out pinned LegadoTeam/legado upstream
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          repository: HapeLee/legado-with-MD3
-          ref: b63553c9c59436c1eb95900814c019776f830f12
+          repository: LegadoTeam/legado
+          ref: 8cd66ced42bb8452ae811859b49bcd8c62be4049
           path: upstream
           fetch-depth: 1
-          submodules: recursive
           persist-credentials: false
 
       - name: Set up JDK 21
@@ -82,35 +78,26 @@ jobs:
           packages: >-
             platform-tools
             platforms;android-36
-            platforms;android-37.0
-            platforms;android-37.1
             build-tools;36.0.0
-            build-tools;37.0.0
 
-      - name: Verify upstream, build UI forks and stage pilot test
+      - name: Verify pinned upstream and stage pilot test
         run: |
           set -euo pipefail
           UPSTREAM="$GITHUB_WORKSPACE/upstream"
           test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
           git -C "$UPSTREAM" apply --check "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
           git -C "$UPSTREAM" apply "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
-          git -C "$UPSTREAM" submodule status --recursive | tee pilot-output/upstream-submodules.txt
           mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
-          cp ci/md3-pilot/Md3PilotInstrumentedTest.kt \
-            "$UPSTREAM/app/src/androidTest/java/io/legado/app/Md3PilotInstrumentedTest.kt"
-          python3 "$UPSTREAM/scripts/prepare-ui-forks.py"
-          sed -i '/maven.aliyun.com/d' "$UPSTREAM/settings.gradle"
+          cp ci/md3-pilot/LegadoPilotInstrumentedTest.kt \
+            "$UPSTREAM/app/src/androidTest/java/io/legado/app/LegadoPilotInstrumentedTest.kt"
           git -C "$UPSTREAM" status --short
 
-      - name: Build appCore debug and instrumentation APKs
+      - name: Build app debug and instrumentation APKs
         working-directory: upstream
         run: |
           set -euo pipefail
           chmod +x gradlew
-          bash scripts/run-gradle-with-retry.sh ./gradlew \
-            :app:assembleAppCoreDebug \
-            :app:assembleAppCoreDebugAndroidTest \
-            -PenableAbiSplits=false \
+          ./gradlew :app:assembleAppDebug :app:assembleAppDebugAndroidTest \
             --no-daemon \
             --no-configuration-cache
 
@@ -134,7 +121,7 @@ jobs:
       - name: Run isolated pilot on standard ubuntu with KVM
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 35
+          api-level: 36
           target: google_apis
           arch: x86_64
           profile: pixel_6
@@ -167,7 +154,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: md3-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+          name: legado-pilot-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             pilot-output/pilot-diagnostic.json
             pilot-output/pilot-summary.json
@@ -176,6 +163,5 @@ jobs:
             pilot-output/sample-summary.json
             pilot-output/sample-gate.json
             pilot-output/emulator-network-policy.txt
-            pilot-output/upstream-submodules.txt
           if-no-files-found: warn
           retention-days: 7

@@ -23,9 +23,9 @@ WORKFLOW = ROOT / ".github" / "workflows" / "md3-pilot.yml"
 EMU_SCRIPT = ROOT / "ci" / "md3-pilot" / "run-emulator-pilot.sh"
 CANARY = ROOT / "ci" / "md3-pilot" / "isolation-canary.py"
 SOURCES_WORKFLOW = ROOT / ".github" / "workflows" / "sources.yml"
-KOTLIN = ROOT / "ci" / "md3-pilot" / "Md3PilotInstrumentedTest.kt"
+KOTLIN = ROOT / "ci" / "md3-pilot" / "LegadoPilotInstrumentedTest.kt"
 UPSTREAM_PATCH = ROOT / "ci" / "md3-pilot" / "upstream-observation.patch"
-COMMIT = "b63553c9c59436c1eb95900814c019776f830f12"
+COMMIT = "8cd66ced42bb8452ae811859b49bcd8c62be4049"
 DIAGNOSTIC_STAGES = {
     "PRE_SCRIPT", "SCRIPT_BOOTSTRAP", "PREPARE_OUTPUT", "CONFIG_VALIDATE",
     "ADB_ROOT", "ADB_WAIT_DEVICE", "ADB_BOOT_CHECK", "ADB_ROOT_UID",
@@ -99,12 +99,12 @@ if cmd == "shell":
         emit(env("FAKE_ADB_PERSIST_PROP", "ERROR")); raise SystemExit(0)
     if "getprop log.tag.sourceDebug" in text:
         emit(env("FAKE_ADB_LOG_PROP", "ERROR")); raise SystemExit(0)
-    if "pm list packages -U io.legato.kazusa.debug" in text:
-        emit("package:io.legato.kazusa.debug uid:10123"); raise SystemExit(0)
+    if "pm list packages -U com.legado.app.debug" in text:
+        emit("package:com.legado.app.debug uid:10123"); raise SystemExit(0)
     if "pm list instrumentation" in text:
         if env("FAKE_ADB_RUNNER_MISSING", "0") == "1":
             raise SystemExit(0)
-        emit("instrumentation:io.legado.app.test/androidx.test.runner.AndroidJUnitRunner (target=io.legato.kazusa.debug)")
+        emit("instrumentation:com.legado.app.debug.test/androidx.test.runner.AndroidJUnitRunner (target=com.legado.app.debug)")
         raise SystemExit(0)
     if "settings get global http_proxy" in text:
         emit("http://127.0.0.1:8080" if env("FAKE_ADB_PROXY_ACTIVE", "0") == "1" else ":0")
@@ -137,7 +137,7 @@ if cmd == "shell":
             raise SystemExit(1)
         raise SystemExit(0)
     if "am instrument" in text:
-        if "Md3PilotSampleInstrumentedTest" in text:
+        if "LegadoPilotSampleInstrumentedTest" in text:
             shutil.copyfile(
                 env("FAKE_SAMPLE_SUMMARY"),
                 pathlib.Path(env("FAKE_DEVICE_DIR")) / "md3-pilot-sample-summary.json",
@@ -1041,10 +1041,10 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                     (canary_dir / "isolation-canary.py").write_text(
                         canary_source, encoding="utf-8", newline="\n"
                     )
-                app_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "appCore" / "debug"
+                app_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "app" / "debug"
                 app_apk.mkdir(parents=True)
                 (app_apk / "app.apk").write_bytes(b"apk")
-                test_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "androidTest"
+                test_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "androidTest" / "app" / "debug"
                 test_apk.mkdir(parents=True)
                 (test_apk / "test.apk").write_bytes(b"apk")
                 (output / "sample-plan.json").write_text(
@@ -1365,7 +1365,8 @@ class CanaryTests(unittest.TestCase):
 class WorkflowAndPilotContractTests(unittest.TestCase):
     def test_workflow_is_read_only_branch_gated_and_default_zero_external(self):
         text = WORKFLOW.read_text("utf-8")
-        self.assertIn("branches:\n      - ci/md3-pilot\n      - ci/md3-pilot-external", text)
+        self.assertIn("branches:\n      - ci/md3-pilot\n", text)
+        self.assertNotIn("ci/md3-pilot-external", text)
         self.assertNotIn("workflow_dispatch", text)
         self.assertNotIn("pull_request", text)
         self.assertNotIn("schedule:", text)
@@ -1376,12 +1377,21 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertRegex(text, r"runs-on:\s*ubuntu-latest")
         self.assertIn(COMMIT, text)
         self.assertRegex(text, r"android-emulator-runner@[0-9a-f]{40}")
-        self.assertRegex(text, r"api-level:\s*35")
+        self.assertRegex(text, r"api-level:\s*36")
         self.assertIn("target: google_apis", text)
         self.assertIn("arch: x86_64", text)
         self.assertIn("/dev/kvm", text)
-        self.assertIn("ci/md3-pilot-external", text)
-        self.assertIn("'3' || '0'", text)
+        self.assertIn('SAMPLE_COUNT: "0"', text)
+        self.assertNotIn("'3' || '0'", text)
+        self.assertIn("repository: LegadoTeam/legado", text)
+        self.assertIn(":app:assembleAppDebug", text)
+        self.assertIn(":app:assembleAppDebugAndroidTest", text)
+        self.assertIn("LegadoPilotInstrumentedTest.kt", text)
+        self.assertNotIn("HapeLee/legado-with-MD3", text)
+        self.assertNotIn("appCore", text)
+        self.assertNotIn("prepare-ui-forks", text)
+        self.assertNotIn("submodules: recursive", text)
+        self.assertNotIn("upstream-submodules.txt", text)
         self.assertNotIn("inputs:", text)
         self.assertIn("--strict", text)
         self.assertIn("script: bash ci/md3-pilot/run-emulator-pilot.sh", text)
@@ -1392,7 +1402,7 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         )
         self.assertLess(
             text.index('git -C "$UPSTREAM" apply --check'),
-            text.index(':app:assembleAppCoreDebug'),
+            text.index(':app:assembleAppDebug'),
         )
         self.assertIn("sample-gate.json", text)
         self.assertIn("raw instrumentation and build logs were not copied into artifacts", text)
@@ -1400,10 +1410,11 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         upload_block = text.split("uses: actions/upload-artifact", 1)[1]
         for name in ("pilot-diagnostic.json", "pilot-summary.json", "gate.json",
                      "sample-plan.json", "sample-summary.json", "sample-gate.json",
-                     "emulator-network-policy.txt", "upstream-submodules.txt"):
+                     "emulator-network-policy.txt"):
             self.assertIn(name, upload_block)
         self.assertNotIn("instrumentation.txt", upload_block)
         self.assertNotIn("pilot-samples.json", upload_block)
+        self.assertNotIn("upstream-submodules.txt", upload_block)
         for line in text.splitlines():
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
@@ -1444,8 +1455,9 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             self.assertIn(f"diff --git a/{path} b/{path}", patch)
         self.assertIn("PilotProbe.recordJs(pilotToken)", patch)
         self.assertIn("PilotProbe.recordWebView(pilotToken)", patch)
-        self.assertIn("view.evaluateJavascript(mJavaScript)", patch)
-        self.assertIn('view.loadUrl("javascript:${mJavaScript}")', patch)
+        self.assertIn("handleResult(it, webView)", patch)
+        self.assertIn('webView.loadUrl("javascript:${mJavaScript}")', patch)
+        self.assertEqual(patch.count("PilotProbe.recordWebView(pilotToken)"), 3)
         self.assertIn("script.eval(scope, coroutineContext)", patch)
         self.assertIn("RhinoScriptEngine.eval(jsStr, scope, coroutineContext)", patch)
         self.assertIn("RhinoScriptEngine.eval(jsStr, scope)", patch)
@@ -1472,20 +1484,23 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         script = EMU_SCRIPT.read_text("utf-8")
         self.assertIn("verify-self", script)
         self.assertIn("verify-samples", script)
-        self.assertIn("io.legado.app.Md3PilotInstrumentedTest", script)
-        self.assertIn("io.legado.app.Md3PilotSampleInstrumentedTest", script)
+        self.assertIn("io.legado.app.LegadoPilotInstrumentedTest", script)
+        self.assertIn("io.legado.app.LegadoPilotSampleInstrumentedTest", script)
         self.assertIn("md3Mode external", script)
         self.assertIn("md3NetworkPolicyVerified true", script)
         self.assertIn("md3CanaryHost 10.0.2.2", script)
         self.assertIn("isolation-canary.py", script)
         self.assertIn("sample-plan.json", script)
         self.assertIn("--plan \"$OUT/sample-plan.json\"", script)
-        self.assertIn("pm list packages -U io.legato.kazusa.debug", script)
+        self.assertIn("pm list packages -U com.legado.app.debug", script)
         self.assertIn(
-            "awk '$0 ~ /^package:io\\.legato\\.kazusa\\.debug uid:[0-9]+$/", script
+            "awk '$0 ~ /^package:com\\.legado\\.app\\.debug uid:[0-9]+$/", script
         )
-        self.assertIn('awk \'index($0, "target=io.legato.kazusa.debug)") {', script)
-        self.assertNotIn("pm list packages -U io.legato.kazusa.debug | grep", script)
+        self.assertIn('awk \'index($0, "target=com.legado.app.debug)") {', script)
+        self.assertNotIn("io.legato.kazusa.debug", script)
+        self.assertNotIn("appCore", script)
+        self.assertIn("app/build/outputs/apk/app/debug", script)
+        self.assertNotIn("pm list packages -U com.legado.app.debug | grep", script)
         self.assertNotIn("pm list instrumentation | grep", script)
         self.assertNotIn("pm list instrumentation | head", script)
         self.assertIn("--uid-owner $APP_UID", script)
@@ -1579,7 +1594,7 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("Host canary hit count regressed", script)
         self.assertIn('adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json"', script)
         self.assertLess(script.index("wait_canary_hits 1"), script.index('adb push "$OUT/pilot-samples.json"'))
-        self.assertLess(script.index("wait_canary_hits 1"), script.index("io.legado.app.Md3PilotSampleInstrumentedTest"))
+        self.assertLess(script.index("wait_canary_hits 1"), script.index("io.legado.app.LegadoPilotSampleInstrumentedTest"))
         self.assertIn('rm -f "$OUT/pilot-samples.json"', script)
         self.assertIn("md3-pilot-samples.json", script)
         self.assertIn("Host canary was reached", script)
@@ -1587,7 +1602,7 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         # External policy must be applied and verified before the plan is pushed/sampled.
         self.assertLess(script.index("apply_external_policy"), script.index("adb push \"$OUT/pilot-samples.json\""))
         self.assertLess(script.index("require_external_policy"), script.index("adb push \"$OUT/pilot-samples.json\""))
-        self.assertLess(script.index("require_external_policy"), script.index("io.legado.app.Md3PilotSampleInstrumentedTest"))
+        self.assertLess(script.index("require_external_policy"), script.index("io.legado.app.LegadoPilotSampleInstrumentedTest"))
         # Device summaries are pulled only into the private temp dir, verified,
         # then a freshly rebuilt whitelist-only summary is installed in OUT.
         self.assertIn('adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$RAW_SELF_SUMMARY"', script)
@@ -1671,8 +1686,8 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertNotIn("instrumentation.arguments", text)
         self.assertIn("import androidx.test.ext.junit.runners.AndroidJUnit4", text)
         self.assertIn("@RunWith(AndroidJUnit4::class)", text)
-        self.assertIn("class Md3PilotInstrumentedTest", text)
-        self.assertIn("class Md3PilotSampleInstrumentedTest", text)
+        self.assertIn("class LegadoPilotInstrumentedTest", text)
+        self.assertIn("class LegadoPilotSampleInstrumentedTest", text)
         self.assertIn('.put("schema_version", 2)', text)
         self.assertIn('.put("phase", "self")', text)
         self.assertIn('.put("phase", "external")', text)
@@ -1732,13 +1747,13 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             self.assertIn("expectedMarkers = mapOf(", positive)
             self.assertIn("requireMarkers = true", positive)
         # The self class must not load or execute snapshot samples.
-        self_start = text.index("class Md3PilotInstrumentedTest")
+        self_start = text.index("class LegadoPilotInstrumentedTest")
         self_end = text.index("private fun requirePilot")
         self_section = text[self_start:self_end]
         self.assertNotIn("loadSamples", self_section)
         self.assertNotIn("md3Samples", self_section)
         self.assertNotIn("snapshot_samples", self_section)
-        self.assertNotIn("PilotServer", block_after("class Md3PilotSampleInstrumentedTest"))
+        self.assertNotIn("PilotServer", block_after("class LegadoPilotSampleInstrumentedTest"))
 
 
 if __name__ == "__main__":
