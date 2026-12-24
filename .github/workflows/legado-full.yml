@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ci/md3-pilot-full
+  workflow_call:
   workflow_dispatch:
     inputs:
       batch_ids:
@@ -37,7 +38,20 @@ jobs:
       - name: Verify dedicated full validation ref
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = "refs/heads/ci/md3-pilot-full"
+          case "$GITHUB_REF" in
+            refs/heads/ci/md3-pilot-full)
+              ;;
+            refs/heads/main)
+              test "$GITHUB_EVENT_NAME" = "schedule" || test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+              ;;
+            refs/heads/ci/md3-automation-trial)
+              test "$GITHUB_EVENT_NAME" = "push" || test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+              ;;
+            *)
+              echo "unsupported full validation ref/event" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Check out source catalogue
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

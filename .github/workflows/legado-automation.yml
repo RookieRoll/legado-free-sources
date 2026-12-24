@@ -1,0 +1,327 @@
+name: Legado scheduled full and incremental automation (candidate)
+
+on:
+  schedule:
+    # 03:17 Asia/Shanghai (next calendar day) every day.  The planner merges
+    # daily full validation, Saturday incremental search and monthly day-1
+    # history recheck into one run so the same task never runs twice a day.
+    - cron: '17 19 * * *' # 03:17 Beijing time
+  workflow_dispatch:
+    inputs:
+      now_utc:
+        description: '可选：覆盖调度判定时间（UTC ISO8601，仅用于离线演练）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legado-automation-main
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+  SAMPLE_COUNT: "0"
+  FULL_VALIDATION: "1"
+  FULL_SNAPSHOT: dist/refresh-20261220/legado-free-text-sources.json
+  FULL_BATCHES: ""
+
+jobs:
+  plan:
+    name: Plan merged Beijing-day tasks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run_key: ${{ steps.plan.outputs.run_key }}
+      tasks: ${{ steps.plan.outputs.tasks }}
+      has_full: ${{ steps.plan.outputs.has_full }}
+      has_weekly: ${{ steps.plan.outputs.has_weekly }}
+      has_monthly: ${{ steps.plan.outputs.has_monthly }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Compute due tasks (once per Beijing calendar day)
+        id: plan
+        env:
+          PLAN_NOW_UTC: ${{ github.event.inputs.now_utc || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p automation-output
+          python -B tools/legado_automation.py plan \
+            --now-utc "${PLAN_NOW_UTC}" \
+            --output automation-output/automation-plan.json \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Upload sanitized automation plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-automation-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: automation-output/automation-plan.json
+          retention-days: 1
+
+  full-validation:
+    name: Daily full validation (read-only, official engine)
+    needs: plan
+    if: needs.plan.outputs.has_full == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/legado-full.yml
+
+  weekly-incremental:
+    name: Saturday multi-channel incremental search (read-only)
+    needs: plan
+    if: |
+      needs.plan.outputs.has_weekly == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Offline tests before incremental channels
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s tests -v
+          python -B tools/check_output.py
+      - name: Run GitHub discovery and public-collection channels
+        run: |
+          set -euo pipefail
+          previous=$(python -c 'import json; print(len(json.load(open("dist/legado-free-text-sources.json"))))')
+          python -B tools/discover.py --refresh > "$RUNNER_TEMP/discover.log"
+          python -B -c 'import json,sys; sys.exit(not json.load(open("reports/upstream_manifest.json"))["discovery_summary"]["search_queries_ok"])'
+          python -B tools/build.py --refresh --workers 32 --timeout 6 --max-retries 1 --host-min-interval 0.5 > "$RUNNER_TEMP/build.log"
+          python -B tools/prepare_release.py --previous-count "$previous"
+          python -B tools/web_sources.py > "$RUNNER_TEMP/web.log"
+          python -B tools/legado_automation.py web-candidates \
+            --base-dir . \
+            --output automation-output/web-candidates.json
+          python -B - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import sys
+
+          data = json.loads(pathlib.Path("automation-output/web-candidates.json").read_text("utf-8"))
+          approved = data.get("approved") or []
+          if approved:
+              subprocess.run(
+                  [sys.executable, "-B", "tools/web_sources.py", "--merge", *approved],
+                  check=True,
+              )
+          print(json.dumps({
+              "approved_for_merge": len(approved),
+              "rejected": len(data.get("rejected") or []),
+              "reviewed": data.get("reviewed", 0),
+          }, ensure_ascii=False))
+          PY
+      - name: Validate candidate export and tests
+        run: |
+          set -euo pipefail
+          python -B tools/check_output.py --base-dir . --write
+          python -B -m unittest discover -s tests -v
+      - name: Upload fixed-whitelist weekly candidate for publisher
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-weekly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/legado-free-text-sources.json
+            dist/legado-free-text-sources.meta.json
+            SITES.md
+            reports/verified_sources.json
+            reports/verification_report.md
+            reports/export_validation.json
+            reports/public_feeds.json
+            automation-output/web-candidates.json
+          if-no-files-found: error
+          retention-days: 1
+
+  monthly-history:
+    name: Monthly historical candidates and failed sources recheck (read-only)
+    needs: plan
+    if: |
+      needs.plan.outputs.has_monthly == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Check frozen history data availability (fail-closed)
+        id: history
+        run: |
+          set -euo pipefail
+          mkdir -p automation-output
+          python -B tools/legado_automation.py history-status \
+            --base-dir . \
+            --output automation-output/monthly-history-status.json
+          available=$(python -c 'import json; print(str(json.load(open("automation-output/monthly-history-status.json"))["available"]).lower())')
+          echo "available=$available" >> "$GITHUB_OUTPUT"
+      - name: Recheck historical candidates with existing retry tools if data is available
+        if: steps.history.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          python -B tools/retry_sources.py --prepare .
+          python -B tools/retry_sources.py --verify --workers 12 --timeout 7
+          python -B tools/review_retry.py
+          # Dead/in-use sources are rechecked daily by full-validation; monthly
+          # review must be inspected before any merge into the default list.
+      - name: Upload sanitized monthly history status
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-monthly-history-${{ github.run_id }}-${{ github.run_attempt }}
+          path: automation-output/monthly-history-status.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  publish:
+    name: Publish verified files to default branch (minimal write permission)
+    needs:
+      - plan
+      - full-validation
+      - weekly-incremental
+      - monthly-history
+    if: |
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' &&
+      needs.plan.result == 'success' &&
+      needs.full-validation.result == 'success' &&
+      (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped')
+    permissions:
+      contents: write
+    environment: legado-automation-publish
+    concurrency:
+      group: legado-automation-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download sanitized full validation results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/full-download
+      - name: Download fixed-whitelist weekly candidate if due
+        if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-incremental.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-weekly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/weekly-download
+      - name: Prepare full snapshot candidate and enforce guards
+        env:
+          HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
+          WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin main
+          REMOTE_SHA=$(git rev-parse origin/main)
+          BASE_SHA="${{ github.sha }}"
+          RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
+          GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
+          test -n "$RESULTS"
+          test -n "$GATE"
+          rm -rf "$RUNNER_TEMP/publish-prepared"
+          python -B tools/legado_automation.py publish-prepare \
+            --base-dir . \
+            --results "$RESULTS" \
+            --gate "$GATE" \
+            --out-dir "$RUNNER_TEMP/publish-prepared" \
+            --expected-base-sha "$BASE_SHA"
+          python -B tools/legado_automation.py publish-apply \
+            --prepared-dir "$RUNNER_TEMP/publish-prepared" \
+            --base-dir .
+          if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ]; then
+            for rel in \
+              dist/legado-free-text-sources.json \
+              dist/legado-free-text-sources.meta.json \
+              SITES.md \
+              reports/verified_sources.json \
+              reports/verification_report.md \
+              reports/export_validation.json \
+              reports/public_feeds.json; do
+              src=$(find "$RUNNER_TEMP/weekly-download" -type f -path "*/$rel" -print -quit || true)
+              if [ -n "$src" ]; then
+                mkdir -p "$(dirname "$rel")"
+                cp "$src" "$rel"
+              fi
+            done
+          fi
+          python -B tools/check_output.py
+          python -B -m unittest tests.test_legado_automation tests.test_legado_full -v
+          git status --porcelain=v1 > "$RUNNER_TEMP/status.txt"
+          mapfile -t CHANGED < <(git status --porcelain=v1 | cut -c4-)
+          ARGS=(
+            --base-sha "$BASE_SHA"
+            --remote-sha "$REMOTE_SHA"
+            --branch "$GITHUB_REF"
+            --expected-group full
+            --output "$RUNNER_TEMP/publish-guard.json"
+          )
+          for rel in "${CHANGED[@]}"; do
+            ARGS+=(--changed-file "$rel")
+          done
+          python -B tools/legado_automation.py publish-guard "${ARGS[@]}"
+          printf '%s\n' "${CHANGED[@]}" > "$RUNNER_TEMP/changed-files.txt"
+      - name: Commit and push verified whitelist only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -t CHANGED < "$RUNNER_TEMP/changed-files.txt"
+          if [ ${#CHANGED[@]} -eq 0 ]; then
+            echo "no verified changes; keeping current subscription"
+            exit 0
+          fi
+          git add -- "${CHANGED[@]}"
+          if git diff --cached --quiet; then
+            echo "no staged changes; keeping current subscription"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update verified Legado source snapshot'
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push origin HEAD:refs/heads/main
+      - name: Upload sanitized publish guard report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-publish-guard-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/publish-guard.json
+            ${{ runner.temp }}/publish-prepared/publish-manifest.json
+          if-no-files-found: warn
+          retention-days: 7

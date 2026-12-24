@@ -1,0 +1,607 @@
+import copy
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import legado_automation as auto  # noqa: E402
+import legado_full  # noqa: E402
+
+try:  # unittest discover -s tests imports top-level modules
+    import test_legado_full as tf  # type: ignore
+except ImportError:  # pragma: no cover
+    from tests import test_legado_full as tf  # type: ignore
+
+AUTOMATION_WORKFLOW = ROOT / ".github/workflows/legado-automation.yml"
+TRIAL_WORKFLOW = ROOT / ".github/workflows/legado-automation-trial.yml"
+FULL_WORKFLOW = ROOT / ".github/workflows/legado-full.yml"
+SOURCES_WORKFLOW = ROOT / ".github/workflows/sources.yml"
+
+
+def dt(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_utc_tick_maps_to_next_beijing_day_and_merges_due_tasks(self):
+        # UTC Thursday 19:17 -> Beijing Friday 03:17: daily full only.
+        plan = auto.build_schedule_plan("2026-12-24T19:17:00Z")
+        self.assertEqual(plan["beijing_date"], "2026-12-25")
+        self.assertEqual(plan["beijing_time"], "2026-12-25T03:17:00+08:00")
+        self.assertEqual(plan["task_ids"], ["full"])
+        self.assertFalse(plan["merged_same_day"])
+
+        # UTC Friday 19:17 -> Beijing Saturday 03:17: full + weekly once.
+        plan = auto.build_schedule_plan("2026-12-25T19:17:00Z")
+        self.assertEqual(plan["beijing_date"], "2026-12-26")
+        self.assertEqual(plan["weekday"], 5)
+        self.assertEqual(plan["task_ids"], ["full", "weekly_incremental"])
+        self.assertTrue(plan["merged_same_day"])
+        self.assertEqual([t["id"] for t in plan["tasks"]], ["full", "weekly_incremental"])
+        self.assertEqual(len(set(plan["task_ids"])), len(plan["task_ids"]))
+
+        # UTC Saturday 19:17 -> Beijing Sunday: no Saturday task.
+        plan = auto.build_schedule_plan("2026-12-26T19:17:00Z")
+        self.assertEqual(plan["beijing_date"], "2026-12-27")
+        self.assertEqual(plan["task_ids"], ["full"])
+
+        # UTC Dec 31 19:17 -> Beijing Jan 1 03:17: monthly recheck despite UTC
+        # calendar day still being Dec 31.
+        plan = auto.build_schedule_plan("2026-12-31T19:17:00Z")
+        self.assertEqual(plan["beijing_date"], "2027-01-01")
+        self.assertEqual(plan["task_ids"], ["full", "monthly_history"])
+        self.assertTrue(plan["is_month_day_1"])
+
+        # UTC Jan 1 19:17 -> Beijing Jan 2 Saturday: weekly only on Jan 2.
+        plan = auto.build_schedule_plan("2027-01-01T19:17:00Z")
+        self.assertEqual(plan["beijing_date"], "2027-01-02")
+        self.assertEqual(plan["task_ids"], ["full", "weekly_incremental"])
+
+    def test_same_day_saturday_and_month_day_1_merges_all_once(self):
+        # Find a real calendar date that is both Saturday and day 1 in Beijing.
+        candidates = [
+            "2027-05-01", "2027-08-01", "2028-01-01", "2028-04-01",
+            "2028-07-01", "2029-09-01", "2029-12-01",
+        ]
+        chosen = None
+        for date in candidates:
+            if datetime.fromisoformat(date).weekday() == 5:
+                chosen = date
+                break
+        self.assertIsNotNone(chosen)
+        previous_utc = (
+            datetime.fromisoformat(chosen).replace(
+                tzinfo=auto.BEIJING_TZ, hour=3, minute=17
+            )
+        ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        plan = auto.build_schedule_plan(previous_utc)
+        self.assertEqual(plan["beijing_date"], chosen)
+        self.assertEqual(plan["task_ids"], ["full", "weekly_incremental", "monthly_history"])
+        self.assertTrue(plan["merged_same_day"])
+        self.assertEqual(len(plan["tasks"]), 3)
+
+    def test_duplicate_task_inputs_are_deduplicated_in_stable_order(self):
+        self.assertEqual(
+            auto.merge_due_tasks(["monthly_history", "full", "weekly_incremental", "full"]),
+            ["full", "weekly_incremental", "monthly_history"],
+        )
+        with self.assertRaises(ValueError):
+            auto.merge_due_tasks(["full", "unknown"])
+
+    def test_plan_cli_writes_sanitized_plan_and_github_outputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            out = tmp / "plan.json"
+            gh = tmp / "github-output.txt"
+            proc = subprocess.run(
+                [
+                    sys.executable, "-B", "tools/legado_automation.py", "plan",
+                    "--now-utc", "2026-12-25T19:17:00Z",
+                    "--output", str(out), "--github-output", str(gh),
+                ],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=True,
+            )
+            plan = json.loads(out.read_text("utf-8"))
+            self.assertEqual(plan["task_ids"], ["full", "weekly_incremental"])
+            outputs = gh.read_text("utf-8")
+            self.assertIn("run_key=20261226", outputs)
+            self.assertIn("tasks=full,weekly_incremental", outputs)
+            self.assertIn("has_weekly=true", outputs)
+            self.assertIn("has_monthly=false", outputs)
+            self.assertNotIn("bookSourceUrl", out.read_text("utf-8"))
+
+    def test_naive_timestamp_is_rejected(self):
+        with self.assertRaises(ValueError):
+            auto.build_schedule_plan("2026-12-25T19:17:00")
+
+
+class HistoryAvailabilityTests(unittest.TestCase):
+    def test_repository_history_gap_is_explicit_and_fail_closed(self):
+        status = auto.history_status(ROOT)
+        self.assertFalse(status["available"])
+        self.assertEqual(status["status"], "blocked")
+        self.assertEqual(status["blocked_reason"], "HISTORY_FROZEN_DATA_UNAVAILABLE")
+        self.assertIn("reports/verification_results.json", status["missing_required"])
+        self.assertIn("reports/retry_summary.json", status["aggregate_only_present"])
+        self.assertIn("reports/retry_expanded.json", status["aggregate_only_present"])
+        self.assertIn("reports/verified_sources.json", status["aggregate_only_present"])
+        self.assertFalse(status["safe_to_mutate_subscription"])
+
+    def test_history_preflight_available_only_when_all_required_files_exist(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            for rel in auto.HISTORY_REQUIRED_PATHS:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("{}", encoding="utf-8")
+            status = auto.history_status(base)
+            self.assertTrue(status["available"])
+            self.assertEqual(status["status"], "available")
+            self.assertIsNone(status["blocked_reason"])
+            out = base / "status.json"
+            proc = subprocess.run(
+                [
+                    sys.executable, "-B", "tools/legado_automation.py", "history-status",
+                    "--base-dir", str(base), "--output", str(out), "--require",
+                ],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(json.loads(out.read_text("utf-8"))["available"])
+
+    def test_history_cli_require_exits_nonzero_when_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            out = base / "status.json"
+            proc = subprocess.run(
+                [
+                    sys.executable, "-B", "tools/legado_automation.py", "history-status",
+                    "--base-dir", str(base), "--output", str(out), "--require",
+                ],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(proc.returncode, 3)
+            self.assertEqual(json.loads(out.read_text("utf-8"))["status"], "blocked")
+
+
+class PublishPreparationTests(unittest.TestCase):
+    def _fixture(self, tmp):
+        snapshot = copy.deepcopy(tf.synthetic_snapshot())
+        snapshot[0]["bookSourceGroup"] = "网络异常,原组A"
+        snapshot[1]["bookSourceGroup"] = "原组B,网络可达"
+        snapshot[3]["bookSourceGroup"] = "原组D,网络异常,网络异常"
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        base = tmp / "repo"
+        (base / "dist/refresh-20261220").mkdir(parents=True)
+        (base / "dist/refresh-20261220/legado-free-text-sources.json").write_bytes(
+            legado_full._json_bytes(snapshot)
+        )
+        (base / "dist/refresh-20261220/SHA256SUMS.txt").write_text(
+            f"{sha}  legado-free-text-sources.json\n", encoding="utf-8", newline="\n"
+        )
+        (base / "dist/refresh-20261220/README.md").write_text(
+            "# legacy snapshot readme\n\n原有筛选说明保持不变。\n", encoding="utf-8", newline="\n"
+        )
+        default = base / "dist/legado-free-text-sources.json"
+        default.write_text('[{"default": 86}]\n', encoding="utf-8", newline="\n")
+        default_bytes = default.read_bytes()
+        plan = legado_full.build_full_plan(snapshot, sha, batch_size=2)
+        b1, b2, b3 = [batch["batch_id"] for batch in plan["batches"]]
+        kinds = {
+            b1: ["PASS", "TIMEOUT"],
+            b2: ["EMPTY_AFTER_RETRY", "UNVERIFIED"],
+            b3: ["QUALITY_LOW", "CANCELLED"],
+        }
+        summaries = {
+            bid: tf.batch_summary(plan, bid, kinds[bid]) for bid in (b1, b2, b3)
+        }
+        document, gate = legado_full.aggregate_full_results(
+            plan, snapshot, sha, tf.COMMIT, summaries
+        )
+        self.assertTrue(gate["ok"], gate)
+        results = tmp / "full-results.json"
+        gate_path = tmp / "full-gate.json"
+        write_json(results, document)
+        write_json(gate_path, gate)
+        return base, snapshot, sha, results, gate_path, default_bytes
+
+    def test_prepare_candidate_updates_snapshot_checksum_readme_and_sanitized_report_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base, snapshot, base_sha, results, gate, default_bytes = self._fixture(tmp)
+            out = tmp / "prepared"
+            manifest = auto.prepare_publish_candidate(base, results, gate, out, expected_base_sha=base_sha)
+            self.assertEqual(manifest["snapshot_sha256_before"], base_sha)
+            self.assertFalse(manifest["publish_allowed"])
+            self.assertEqual(manifest["total_sources"], len(snapshot))
+            self.assertEqual(manifest["network_groups"], {"网络可达": 3, "网络异常": 1, "未判定": 2})
+            self.assertEqual(manifest["reading_failed_reachable"], 2)
+            self.assertIn("FAIL", manifest["reading_status_counts"])
+            self.assertEqual(set(manifest["changed_files"]), set(auto.FULL_PUBLISH_FILES))
+
+            merged_bytes = (out / auto.FULL_SNAPSHOT).read_bytes()
+            merged_sha = hashlib.sha256(merged_bytes).hexdigest()
+            self.assertEqual(manifest["snapshot_sha256_after"], merged_sha)
+            self.assertEqual(
+                (out / auto.FULL_CHECKSUM).read_text("utf-8"),
+                f"{merged_sha}  legado-free-text-sources.json\n",
+            )
+            readme = (out / auto.FULL_README).read_text("utf-8")
+            self.assertIn("原有筛选说明保持不变", readme)
+            self.assertIn(auto.README_BEGIN, readme)
+            self.assertIn(merged_sha, readme)
+            self.assertIn("网络可达 3；网络异常 1；未判定 2", readme)
+            self.assertIn("独立于默认 86 条入口", readme)
+            report = json.loads((out / auto.FULL_REPORT_JSON).read_text("utf-8"))
+            self.assertEqual(report["network_groups"], {"网络可达": 3, "网络异常": 1, "未判定": 2})
+            self.assertEqual(report["reading_status_counts"].get("FAIL"), 4)
+            self.assertEqual(report["reading_status_counts"].get("UNVERIFIED"), 1)
+            md = (out / auto.FULL_REPORT_MD).read_text("utf-8")
+            self.assertIn("网络分组（仅符合规则已运行的源；与阅读状态分开）", md)
+            self.assertNotIn("https://", (out / auto.FULL_REPORT_JSON).read_text("utf-8"))
+            self.assertNotIn("bookSourceUrl", (out / auto.FULL_REPORT_JSON).read_text("utf-8"))
+
+            merged = json.loads(merged_bytes.decode("utf-8"))
+            for index, (old, new) in enumerate(zip(snapshot, merged)):
+                self.assertEqual(
+                    {k: v for k, v in new.items() if k != "bookSourceGroup"},
+                    {k: v for k, v in old.items() if k != "bookSourceGroup"},
+                )
+                group = new.get("bookSourceGroup") or ""
+                tokens = [p.strip() for p in re.split(r"[,，]", group) if p.strip()]
+                self.assertFalse("网络可达" in tokens and "网络异常" in tokens, index)
+            self.assertEqual(merged[0]["bookSourceGroup"], "网络可达,原组A")
+            self.assertEqual(merged[1]["bookSourceGroup"], "原组B,网络异常")
+            self.assertEqual(merged[3]["bookSourceGroup"], "原组D")
+            self.assertEqual(merged[4], snapshot[4])
+            self.assertEqual(merged[7], snapshot[7])
+            self.assertEqual(merged[8], snapshot[8])
+
+            # Re-running the same validation over the same base is deterministic.
+            out2 = tmp / "prepared2"
+            auto.prepare_publish_candidate(base, results, gate, out2, expected_base_sha=base_sha)
+            self.assertEqual((out2 / auto.FULL_SNAPSHOT).read_bytes(), merged_bytes)
+            self.assertEqual(
+                (out2 / auto.FULL_README).read_text("utf-8"),
+                (out / auto.FULL_README).read_text("utf-8"),
+            )
+            # Apply copies only the fixed whitelist; default 86 endpoint untouched.
+            auto.apply_prepared_candidate(out, base)
+            self.assertEqual((base / auto.FULL_SNAPSHOT).read_bytes(), merged_bytes)
+            self.assertEqual((base / auto.FULL_CHECKSUM).read_text("utf-8").split()[0], merged_sha)
+            self.assertEqual((base / auto.FULL_REPORT_MD).read_text("utf-8"), md)
+            self.assertEqual((base / "dist/legado-free-text-sources.json").read_bytes(), default_bytes)
+            # README auto section is replaced in place, never duplicated.
+            self.assertEqual((base / auto.FULL_README).read_text("utf-8").count(auto.README_BEGIN), 1)
+
+    def test_prepare_fails_closed_on_missing_or_failed_gate_hash_mismatch_and_bad_results(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base, snapshot, base_sha, results, gate, _ = self._fixture(tmp)
+            out = tmp / "prepared"
+            with self.assertRaisesRegex(ValueError, "FULL_GATE_MISSING"):
+                auto.prepare_publish_candidate(base, results, tmp / "missing.json", out)
+            bad_gate = tmp / "bad-gate.json"
+            write_json(bad_gate, {"ok": False, "errors": ["missing batch"]})
+            with self.assertRaisesRegex(ValueError, "FULL_GATE_FAILED"):
+                auto.prepare_publish_candidate(base, results, bad_gate, out)
+            with self.assertRaisesRegex(ValueError, "FULL_SNAPSHOT_BASE_SHA_MISMATCH"):
+                auto.prepare_publish_candidate(base, results, gate, out, expected_base_sha="0" * 64)
+            tampered_gate = tmp / "tampered-gate.json"
+            gate_doc = json.loads(gate.read_text("utf-8"))
+            gate_doc["snapshot_sha256"] = "f" * 64
+            write_json(tampered_gate, gate_doc)
+            with self.assertRaisesRegex(ValueError, "FULL_GATE_SNAPSHOT_MISMATCH"):
+                auto.prepare_publish_candidate(base, results, tampered_gate, out)
+            # Missing result index fails closed and out dir is not populated.
+            bad_results = tmp / "bad-results.json"
+            doc = json.loads(results.read_text("utf-8"))
+            doc["results"] = doc["results"][:-1]
+            write_json(bad_results, doc)
+            out_bad = tmp / "prepared-bad"
+            with self.assertRaises(ValueError):
+                auto.prepare_publish_candidate(base, bad_results, gate, out_bad)
+            self.assertFalse((out_bad / auto.FULL_SNAPSHOT).exists())
+            # Base snapshot and checksum were never mutated by failed attempts.
+            self.assertEqual(legado_full._json_bytes(snapshot), (base / auto.FULL_SNAPSHOT).read_bytes())
+            self.assertEqual((base / auto.FULL_CHECKSUM).read_text("utf-8").split()[0], base_sha)
+
+    def test_prepare_preserves_delivered_211_shape_when_remerging_real_snapshot(self):
+        # Real snapshot + a documented all-rejected/untested-free merge check:
+        # ensure prepare works on the real fixed path and keeps 211 entries and
+        # original fields if a full result document is supplied from elsewhere.
+        snapshot_path = ROOT / auto.FULL_SNAPSHOT
+        sha = hashlib.sha256(snapshot_path.read_bytes()).hexdigest()
+        self.assertEqual(sha, (ROOT / auto.FULL_CHECKSUM).read_text("utf-8").split()[0])
+        snapshot = json.loads(snapshot_path.read_text("utf-8"))
+        plan = legado_full.build_full_plan(snapshot, sha)
+        self.assertEqual(len(snapshot), 211)
+        self.assertEqual(plan["eligible_sources"], 195)
+        self.assertEqual(plan["rejected_sources"], 16)
+        self.assertEqual(len(plan["batches"]), 10)
+
+
+class PublishGuardTests(unittest.TestCase):
+    def test_guard_allows_only_default_branch_matching_sha_and_fixed_whitelist(self):
+        result = auto.verify_publish_guard(
+            base_sha="a" * 40,
+            remote_sha="a" * 40,
+            branch="refs/heads/main",
+            changed_files=list(auto.FULL_PUBLISH_FILES),
+            expected_groups=["full"],
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["publish_allowed"])
+        self.assertEqual(result["reason"], "GUARD_PASSED")
+
+    def test_guard_rejects_version_conflict_branch_whitelist_and_incomplete_group(self):
+        with self.assertRaisesRegex(ValueError, "PUBLISH_VERSION_CONFLICT_RETAIN_LAST"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="b" * 40, branch="refs/heads/main",
+                changed_files=list(auto.FULL_PUBLISH_FILES),
+            )
+        with self.assertRaisesRegex(ValueError, "PUBLISH_DEFAULT_BRANCH_ONLY"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/feature",
+                changed_files=list(auto.FULL_PUBLISH_FILES),
+            )
+        with self.assertRaisesRegex(ValueError, "PUBLISH_WHITELIST_VIOLATION"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+                changed_files=list(auto.FULL_PUBLISH_FILES) + [".github/workflows/sources.yml"],
+            )
+        with self.assertRaisesRegex(ValueError, "PUBLISH_WHITELIST_VIOLATION"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+                changed_files=["tools/legado_full.py"],
+                expected_groups=[],
+            )
+        with self.assertRaisesRegex(ValueError, "PUBLISH_FULL_GROUP_INCOMPLETE"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+                changed_files=list(auto.FULL_PUBLISH_FILES[:-1]),
+            )
+        with self.assertRaisesRegex(ValueError, "PUBLISH_FULL_GROUP_MISSING"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+                changed_files=["reports/public_feeds.json"],
+                expected_groups=["full"],
+            )
+
+    def test_no_changes_is_safe_noop(self):
+        result = auto.verify_publish_guard(
+            base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+            changed_files=[], expected_groups=["full"],
+        )
+        self.assertFalse(result["publish_allowed"])
+        self.assertEqual(result["reason"], "NO_CHANGES")
+
+    def test_trial_guard_is_dry_run_only_and_never_publishable(self):
+        result = auto.verify_publish_guard(
+            base_sha="a" * 40, remote_sha="b" * 40,
+            branch="refs/heads/ci/md3-automation-trial",
+            changed_files=list(auto.FULL_PUBLISH_FILES),
+            expected_groups=["full"], trial=True,
+        )
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["publish_allowed"])
+        self.assertEqual(result["reason"], "DRY_RUN_TRIAL_ONLY")
+        with self.assertRaisesRegex(ValueError, "PUBLISH_TRIAL_BRANCH_REJECTED"):
+            auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+                changed_files=list(auto.FULL_PUBLISH_FILES), trial=True,
+            )
+
+    def test_guard_cli_roundtrip_and_nonzero_on_conflict(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "guard.json"
+            args = [
+                sys.executable, "-B", "tools/legado_automation.py", "publish-guard",
+                "--base-sha", "a" * 40, "--remote-sha", "a" * 40,
+                "--branch", "refs/heads/main", "--expected-group", "full",
+                "--output", str(out),
+            ]
+            for rel in auto.FULL_PUBLISH_FILES:
+                args += ["--changed-file", rel]
+            proc = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(json.loads(out.read_text("utf-8"))["publish_allowed"])
+            args[args.index("--remote-sha") + 1] = "b" * 40
+            proc = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("PUBLISH_VERSION_CONFLICT_RETAIN_LAST", proc.stderr)
+
+
+class WorkflowContractTests(unittest.TestCase):
+    def test_single_scheduler_contract_and_no_duplicate_saturday_discovery(self):
+        sources = SOURCES_WORKFLOW.read_text("utf-8")
+        self.assertNotIn("cron:", sources)
+        self.assertIn("workflow_dispatch", sources)
+        self.assertIn("branches: [main]", sources)
+        self.assertIn("contents: write", sources)
+        automation = AUTOMATION_WORKFLOW.read_text("utf-8")
+        self.assertIn("cron: '17 19 * * *'", automation)
+        self.assertIn("tools/legado_automation.py plan", automation)
+        self.assertIn("has_weekly", automation)
+        self.assertIn("has_monthly", automation)
+        self.assertIn("uses: ./.github/workflows/legado-full.yml", automation)
+        self.assertNotIn("pull_request", automation)
+        self.assertNotIn("secrets.", automation)
+        self.assertNotIn("${{ secrets", automation)
+        self.assertNotIn("--force", automation)
+        # Top-level permissions read-only; only the independent publish job writes.
+        self.assertEqual(automation.count("contents: write"), 1)
+        publish = automation.split("  publish:", 1)[1]
+        self.assertIn("contents: write", publish)
+        self.assertIn("github.ref == 'refs/heads/main'", publish)
+        self.assertIn("github.event_name == 'schedule'", publish)
+        self.assertIn("environment: legado-automation-publish", publish)
+        self.assertIn("tools/legado_automation.py publish-guard", publish)
+        self.assertIn("tools/legado_automation.py publish-prepare", publish)
+        self.assertIn("tools/legado_automation.py publish-apply", publish)
+        self.assertIn("git push origin HEAD:refs/heads/main", publish)
+        self.assertNotIn("git push --force", automation)
+        for line in automation.splitlines():
+            if "uses:" in line and "uses: ./" not in line:
+                self.assertRegex(line, r"@[0-9a-f]{40}\b")
+
+    def test_full_workflow_reusable_call_keeps_dedicated_branch_and_read_only(self):
+        text = FULL_WORKFLOW.read_text("utf-8")
+        self.assertIn("workflow_call:", text)
+        self.assertIn("branches:\n      - ci/md3-pilot-full\n", text)
+        self.assertNotIn("schedule:", text)
+        self.assertNotIn("contents: write", text)
+        self.assertIn("refs/heads/main", text)
+        self.assertIn("refs/heads/ci/md3-automation-trial", text)
+
+    def test_trial_workflow_is_validation_only_no_write_no_push(self):
+        text = TRIAL_WORKFLOW.read_text("utf-8")
+        self.assertIn("ci/md3-automation-trial", text)
+        self.assertIn("uses: ./.github/workflows/legado-full.yml", text)
+        self.assertIn("--trial", text)
+        self.assertIn("publish_allowed", text)
+        self.assertNotIn("contents: write", text)
+        self.assertNotIn("git push", text)
+        self.assertNotIn("github.token", text)
+        self.assertNotIn("secrets.", text)
+        self.assertNotIn("publish-apply", text)
+        self.assertIn("contents: read", text)
+        for line in text.splitlines():
+            if "uses:" in line and "uses: ./" not in line:
+                self.assertRegex(line, r"@[0-9a-f]{40}\b")
+
+
+class StrictWebCandidateTests(unittest.TestCase):
+    def test_missing_web_review_cache_is_reported_without_approval(self):
+        with tempfile.TemporaryDirectory() as td:
+            result = auto.strict_web_candidates(Path(td))
+            self.assertFalse(result["available"])
+            self.assertEqual(result["reason"], "WEB_REVIEW_CACHE_MISSING")
+            self.assertEqual(result["approved"], [])
+
+    def test_strict_gate_approves_reading_verified_same_site_candidate_only(self):
+        def source(name="通用测试书源", group="", explore="", **extra):
+            src = {
+                "bookSourceName": name,
+                "bookSourceUrl": "https://newbook.org",
+                "bookSourceType": 0,
+                "enabled": True,
+                "searchUrl": "/s?q={{key}}",
+                "exploreUrl": explore,
+                "bookSourceGroup": group,
+                "ruleSearch": {"bookList": "li", "name": "a@text", "bookUrl": "a@href"},
+                "ruleToc": {"chapterList": "li", "chapterName": "a@text", "chapterUrl": "a@href"},
+                "ruleContent": {"content": "div@text"},
+            }
+            src.update(extra)
+            return src
+
+        def meta(candidate_id, src, ok_samples=2, late_index=80):
+            samples = []
+            for pos, index in enumerate([0, late_index][:ok_samples]):
+                samples.append({
+                    "status": "ok", "http_status": 200, "final_url": f"https://newbook.org/c/{index + 1}.html",
+                    "chars": 1200 + pos, "cjk": 1000, "alnum": 10, "text_ratio": 0.9,
+                    "sha256": ("a" if pos == 0 else "b") * 64, "ok": True,
+                    "reason": "ok", "category": "ok", "detail": "valid text",
+                    "chapter_index": index, "chapter_total": 100, "chapter_name": f"第{index + 1}章",
+                    "chapter_url": f"https://newbook.org/c/{index + 1}.html",
+                })
+            return {
+                "candidate_id": candidate_id,
+                "bookSourceName": src["bookSourceName"],
+                "bookSourceUrl": src["bookSourceUrl"],
+                "canonical_site_key": "newbook.org",
+                "original_site_keys": ["newbook.org"],
+                "site_aliased": False,
+                "repo": "public-feed",
+                "file": "fixture.json",
+                "source_url": "https://public.example/fixture.json",
+                "license": None,
+                "retrieved_at": "2026-12-24T00:00:00Z",
+                "verified_at": "2026-12-24T00:00:00Z",
+                "stability_score": 70.0,
+                "sanitization": [],
+                "evidence": {
+                    "access_path": "search",
+                    "book_title": "测试小说",
+                    "author": "作者",
+                    "book_url": "https://newbook.org/book/1",
+                    "toc_url": "https://newbook.org/book/1/all",
+                    "chapter_count": 100,
+                    "toc_extra_pages": 0,
+                    "sampled_indices": [0, late_index][:ok_samples],
+                    "samples": samples,
+                    "redirects": [],
+                },
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "cache/web").mkdir(parents=True)
+            (base / "dist").mkdir(parents=True)
+            write_json(base / "dist/legado-free-text-sources.meta.json", {"items": []})
+            good_src = source()
+            good_meta = meta("web_good", good_src)
+            write_json(base / "cache/web/review.json", {"rows": [[good_src, good_meta]], "statistics": {"raw": 1}})
+            result = auto.strict_web_candidates(base)
+            self.assertTrue(result["available"])
+            self.assertEqual(result["approved"], ["web_good"])
+            self.assertEqual(result["rejected"], [])
+
+            # Female-only general site is rejected by the existing genre gate.
+            female_src = source(name="某女频书屋", group="女频言情")
+            female_meta = meta("web_female", female_src)
+            write_json(base / "cache/web/review.json", {"rows": [[female_src, female_meta]], "statistics": {}})
+            result = auto.strict_web_candidates(base)
+            self.assertEqual(result["approved"], [])
+            self.assertIn(
+                result["rejected"][0]["reason"],
+                {"FEMALE_OR_NON_TEXT_FILTER", "PUBLICATION_SELECT_GATE"},
+            )
+
+            # Single early sample / same final URL / missing late chapter is rejected.
+            short_src = source()
+            short_meta = meta("web_short", short_src, ok_samples=1)
+            write_json(base / "cache/web/review.json", {"rows": [[short_src, short_meta]], "statistics": {}})
+            result = auto.strict_web_candidates(base)
+            self.assertEqual(result["approved"], [])
+            self.assertIn(result["rejected"][0]["reason"], {"READING_SAMPLES_NOT_OK", "LATE_CHAPTER_NOT_SAMPLED"})
+
+            bad_late_src = source()
+            bad_late_meta = meta("web_late_same", bad_late_src, late_index=0)
+            bad_late_meta["evidence"]["sampled_indices"] = [0, 0]
+            write_json(base / "cache/web/review.json", {"rows": [[bad_late_src, bad_late_meta]], "statistics": {}})
+            result = auto.strict_web_candidates(base)
+            self.assertEqual(result["approved"], [])
+            self.assertEqual(result["rejected"][0]["reason"], "LATE_CHAPTER_NOT_SAMPLED")
+
+    def test_invalid_web_review_rows_are_not_approved(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "cache/web").mkdir(parents=True)
+            (base / "dist").mkdir(parents=True)
+            write_json(base / "cache/web/review.json", {"rows": [["bad"], {"not": "a row"}]})
+            write_json(base / "dist/legado-free-text-sources.meta.json", {"items": []})
+            result = auto.strict_web_candidates(base)
+            self.assertTrue(result["available"])
+            self.assertEqual(result["approved"], [])
+            self.assertEqual(result["reviewed"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

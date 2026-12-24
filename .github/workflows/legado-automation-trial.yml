@@ -1,0 +1,142 @@
+name: Legado automation trial (validation only, no publish)
+
+on:
+  push:
+    branches:
+      - ci/md3-automation-trial
+  workflow_dispatch:
+    inputs:
+      now_utc:
+        description: '可选：覆盖调度判定时间（UTC ISO8601，仅用于演练）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legado-automation-trial-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+  SAMPLE_COUNT: "0"
+  FULL_VALIDATION: "1"
+  FULL_SNAPSHOT: dist/refresh-20261220/legado-free-text-sources.json
+  FULL_BATCHES: ""
+
+jobs:
+  plan:
+    name: Trial schedule plan (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run_key: ${{ steps.plan.outputs.run_key }}
+      tasks: ${{ steps.plan.outputs.tasks }}
+      has_full: ${{ steps.plan.outputs.has_full }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Plan once for the simulated Beijing day
+        id: plan
+        env:
+          PLAN_NOW_UTC: ${{ github.event.inputs.now_utc || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p trial-output
+          python -B tools/legado_automation.py plan \
+            --now-utc "${PLAN_NOW_UTC}" \
+            --output trial-output/automation-plan.json \
+            --github-output "$GITHUB_OUTPUT"
+          python -B -m unittest discover -s tests -v
+          python -B tools/check_output.py
+      - name: Upload sanitized trial plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-trial-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: trial-output/automation-plan.json
+          retention-days: 7
+
+  full-validation:
+    name: Trial end-to-end full validation (read-only)
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/legado-full.yml
+
+  dry-run-publish:
+    name: Trial publish dry-run without write permission
+    needs:
+      - plan
+      - full-validation
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download sanitized full validation results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/full-download
+      - name: Prepare candidate in private temp dir and dry-run guard
+        run: |
+          set -euo pipefail
+          mkdir -p trial-output
+          RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
+          GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
+          test -n "$RESULTS"
+          test -n "$GATE"
+          rm -rf "$RUNNER_TEMP/trial-publish"
+          python -B tools/legado_automation.py publish-prepare \
+            --base-dir . \
+            --results "$RESULTS" \
+            --gate "$GATE" \
+            --out-dir "$RUNNER_TEMP/trial-publish" \
+            --expected-base-sha "$GITHUB_SHA"
+          cp "$RUNNER_TEMP/trial-publish/publish-manifest.json" trial-output/publish-manifest.json
+          ARGS=(
+            --base-sha "$GITHUB_SHA"
+            --remote-sha "$GITHUB_SHA"
+            --branch "$GITHUB_REF"
+            --expected-group full
+            --trial
+            --output trial-output/publish-guard.json
+          )
+          while IFS= read -r rel; do
+            ARGS+=(--changed-file "$rel")
+          done < <(python -c 'import json; print("\n".join(json.load(open("trial-output/publish-manifest.json"))["changed_files"]))')
+          python -B tools/legado_automation.py publish-guard "${ARGS[@]}"
+          python - <<'PY'
+          import json
+          guard = json.load(open("trial-output/publish-guard.json", encoding="utf-8"))
+          assert guard["trial"] is True
+          assert guard["publish_allowed"] is False
+          assert guard["reason"] == "DRY_RUN_TRIAL_ONLY"
+          print(json.dumps(guard, ensure_ascii=False))
+          PY
+      - name: Upload sanitized trial dry-run evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-trial-publish-dry-run-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            trial-output/automation-plan.json
+            trial-output/publish-manifest.json
+            trial-output/publish-guard.json
+          if-no-files-found: error
+          retention-days: 7

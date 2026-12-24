@@ -2297,7 +2297,13 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         text = SOURCES_WORKFLOW.read_text("utf-8")
         self.assertIn("branches: [main]", text)
         self.assertIn("contents: write", text)
-        self.assertIn("cron: '17 19 * * 5'", text)
+        self.assertIn("workflow_dispatch", text)
+        # The single daily 03:17 Beijing scheduler lives in legado-automation.yml
+        # to avoid duplicate Saturday discovery; sources.yml keeps manual/push
+        # validation and independent default-86 refresh behavior.
+        self.assertNotIn("cron:", text)
+        automation = (ROOT / ".github/workflows/legado-automation.yml").read_text("utf-8")
+        self.assertIn("cron: '17 19 * * *'", automation)
         self.assertNotIn("md3-pilot", text)
 
     def test_emulator_script_separates_phases_fails_closed_and_never_uploads_raw_logs(self):

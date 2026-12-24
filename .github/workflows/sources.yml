@@ -4,8 +4,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: '17 19 * * 5' # Saturday 03:17 in China
+  # Scheduled refresh moved to legado-automation.yml (single 03:17 Beijing
+  # scheduler) to avoid duplicate Saturday discovery and concurrent writes.
+  # Manual dispatch and push/PR validation remain independent.
 
 permissions:
   contents: read
