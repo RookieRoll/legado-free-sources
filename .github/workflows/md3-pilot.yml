@@ -1,0 +1,159 @@
+name: MD3 Android pilot (isolated)
+
+on:
+  push:
+    branches:
+      - ci/md3-pilot
+  workflow_dispatch:
+    inputs:
+      sample_count:
+        description: 'Controlled snapshot samples (0-3); self-built cases always run'
+        required: true
+        default: '1'
+        type: choice
+        options:
+          - '0'
+          - '1'
+          - '2'
+          - '3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: md3-pilot-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: b63553c9c59436c1eb95900814c019776f830f12
+  SAMPLE_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.sample_count || '0' }}
+
+jobs:
+  android-pilot:
+    name: Isolated KVM Android pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Offline repository tests and export check
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s tests -v
+          python -B tools/check_output.py
+
+      - name: Select bounded snapshot samples
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          python -B tools/md3_pilot.py select \
+            --snapshot dist/refresh-20261220/legado-free-text-sources.json \
+            --count "$SAMPLE_COUNT" \
+            --seed 20261224 \
+            --output pilot-output/pilot-samples.json \
+            | tee pilot-output/sample-plan.json
+
+      - name: Check out pinned upstream and pinned UI submodules
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: HapeLee/legado-with-MD3
+          ref: b63553c9c59436c1eb95900814c019776f830f12
+          path: upstream
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Install pinned Android SDK packages
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-36
+            platforms;android-37.0
+            platforms;android-37.1
+            build-tools;36.0.0
+            build-tools;37.0.0
+
+      - name: Verify upstream, build UI forks and stage pilot test
+        run: |
+          set -euo pipefail
+          UPSTREAM="$GITHUB_WORKSPACE/upstream"
+          test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$UPSTREAM" submodule status --recursive | tee pilot-output/upstream-submodules.txt
+          mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
+          cp ci/md3-pilot/Md3PilotInstrumentedTest.kt \
+            "$UPSTREAM/app/src/androidTest/java/io/legado/app/Md3PilotInstrumentedTest.kt"
+          python3 "$UPSTREAM/scripts/prepare-ui-forks.py"
+          sed -i '/maven.aliyun.com/d' "$UPSTREAM/settings.gradle"
+          git -C "$UPSTREAM" status --short
+
+      - name: Build appCore debug and instrumentation APKs
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          bash scripts/run-gradle-with-retry.sh ./gradlew \
+            :app:assembleAppCoreDebug \
+            :app:assembleAppCoreDebugAndroidTest \
+            -PenableAbiSplits=false \
+            --no-daemon \
+            --no-configuration-cache
+
+      - name: Enable KVM for the Android emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+          ls -l /dev/kvm
+
+      - name: Run isolated pilot on standard ubuntu with KVM
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: >-
+            -no-snapshot -no-window -no-audio -no-boot-anim
+            -gpu swiftshader_indirect -camera-back none -camera-front none
+            -memory 3072
+          script: bash ci/md3-pilot/run-emulator-pilot.sh
+
+      - name: Upload sanitized pilot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: md3-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pilot-output/pilot-summary.json
+            pilot-output/gate.json
+            pilot-output/sample-plan.json
+            pilot-output/instrumentation.txt
+            pilot-output/emulator-network-policy.txt
+            pilot-output/upstream-submodules.txt
+          if-no-files-found: warn
+          retention-days: 7
