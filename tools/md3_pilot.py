@@ -53,7 +53,7 @@ FORBIDDEN_SUMMARY_KEYS = {
     "source", "sources", "rules", "rule", "ruleSearch", "ruleExplore",
     "ruleBookInfo", "ruleToc", "ruleContent", "bookSourceUrl", "searchUrl",
     "exploreUrl", "url", "urls", "header", "headers", "cookie", "cookies",
-    "token", "authorization",
+    "token", "authorization", "keyword", "keywords", "query", "response_body",
 }
 _FORBIDDEN_VALUE = re.compile(r"https?://|@js:|<js>|<html|<!doctype", re.IGNORECASE)
 _CLASSIFICATION_RE = re.compile(r"^[A-Z][A-Za-z0-9_]{1,79}$")
@@ -64,6 +64,9 @@ _SAMPLE_CLASSIFICATIONS = {
     "CONTENT_EMPTY", "TOC_EMPTY", "CANCELLED", "RULE_ERROR",
     "ASSERTION_MISMATCH", "EXPECTED_REJECTION_NOT_OBSERVED",
     "UNSUPPORTED_ENTRY", "SEARCH_EMPTY", "EXPLORE_EMPTY",
+    "SEARCH_EMPTY_AFTER_RETRY", "SEARCH_INTERCEPTED",
+    "SEARCH_RATE_LIMITED", "SEARCH_HTTP_ERROR",
+    "SEARCH_DIAGNOSTIC_MISSING", "NETWORK_ERROR",
     "BOOK_NAME_MISMATCH", "DETAIL_NAME_MISMATCH", "TOC_TOO_SHORT",
     "TOC_COUNT_MISMATCH", "CONTENT_MARKERS_INVALID",
     "CONTENT_MARKER_MISSING_EARLY", "CONTENT_MARKER_MISSING_MID",
@@ -120,8 +123,28 @@ _SAMPLE_CASE_KEYS = {
     "id", "kind", "planned_entry", "planned_mode", "entry", "mode",
     "observed_modes", "verification", "path_verified", "status",
     "classification", "stage", "chapter_count", "chapter_positions",
-    "content_quality", "duration_ms",
+    "content_quality", "duration_ms", "search_diagnostics",
 }
+_SEARCH_OUTCOMES = {
+    "RESULTS", "EMPTY_RESULT", "NO_RESPONSE", "HTTP_ERROR",
+    "INTERCEPTED", "RATE_LIMITED", "RESULT_UNKNOWN",
+}
+_SEARCH_INTERCEPTIONS = {
+    "NONE", "RATE_LIMITED", "CAPTCHA_CHALLENGE", "WAF_CHALLENGE",
+    "ACCESS_DENIED", "LOGIN_REQUIRED",
+}
+_SEARCH_ERROR_KINDS = {
+    "NONE", "TIMEOUT", "DNS_ERROR", "TLS_ERROR", "CONNECT_ERROR",
+    "IO_ERROR", "OTHER",
+}
+_SEARCH_RETRY_STATES = {"NOT_ATTEMPTED", "DIFFERENT_KEYWORD"}
+_SEARCH_ATTEMPT_KEYS = (
+    "attempt", "outcome", "response_obtained", "http_status",
+    "response_length_bytes", "response_length_unit", "interception",
+    "error_kind",
+)
+_SEARCH_DIAGNOSTIC_KEYS = {"attempts", "retry"}
+_RESPONSE_LENGTH_UNIT = "utf8_bytes"
 
 
 _TEMPLATE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
@@ -749,6 +772,195 @@ def _check_quality(value: Any, case_id: str, errors: list[str]) -> bool:
     return valid
 
 
+def _check_search_attempt(
+    value: Any, expected_attempt: int, path: str, errors: list[str]
+) -> tuple[str | None, dict[str, Any] | None]:
+    if not isinstance(value, dict):
+        errors.append(f"{path}: expected object")
+        return None, None
+    for key in value:
+        if str(key) not in _SEARCH_ATTEMPT_KEYS:
+            errors.append(f"{path}.{key}: unexpected field")
+    if value.get("attempt") != expected_attempt:
+        errors.append(f"{path}.attempt must equal {expected_attempt}")
+    outcome = value.get("outcome")
+    if outcome not in _SEARCH_OUTCOMES:
+        errors.append(f"{path}.outcome is invalid")
+        outcome = None
+    obtained = value.get("response_obtained")
+    if not isinstance(obtained, bool):
+        errors.append(f"{path}.response_obtained must be a boolean")
+        obtained = None
+    status = value.get("http_status")
+    length = value.get("response_length_bytes")
+    interception = value.get("interception")
+    if interception not in _SEARCH_INTERCEPTIONS:
+        errors.append(f"{path}.interception is invalid")
+        interception = None
+    error_kind = value.get("error_kind")
+    if error_kind not in _SEARCH_ERROR_KINDS:
+        errors.append(f"{path}.error_kind is invalid")
+        error_kind = None
+    if value.get("response_length_unit") != _RESPONSE_LENGTH_UNIT:
+        errors.append(f"{path}.response_length_unit must be {_RESPONSE_LENGTH_UNIT}")
+    if obtained is True:
+        if (
+            not isinstance(status, int) or isinstance(status, bool)
+            or not 100 <= status <= 599
+        ):
+            errors.append(f"{path}.http_status must be an integer HTTP status")
+            status = None
+        if (
+            not isinstance(length, int) or isinstance(length, bool)
+            or length < 0
+        ):
+            errors.append(f"{path}.response_length_bytes must be a non-negative integer")
+            length = None
+        if error_kind != "NONE":
+            errors.append(f"{path}.error_kind must be NONE when a response was obtained")
+        if outcome == "NO_RESPONSE":
+            errors.append(f"{path}.outcome is inconsistent with an obtained response")
+        if interception is not None and outcome is not None:
+            if interception == "RATE_LIMITED":
+                if outcome != "RATE_LIMITED":
+                    errors.append(f"{path}.outcome must be RATE_LIMITED for interception")
+            elif interception != "NONE":
+                if outcome != "INTERCEPTED":
+                    errors.append(f"{path}.outcome must be INTERCEPTED for interception")
+            elif status is not None and not 200 <= status <= 299:
+                if outcome != "HTTP_ERROR":
+                    errors.append(f"{path}.outcome must be HTTP_ERROR for non-2xx status")
+            elif status is not None and outcome not in {
+                "RESULTS", "EMPTY_RESULT", "RESULT_UNKNOWN"
+            }:
+                errors.append(
+                    f"{path}.outcome must be RESULTS, EMPTY_RESULT or "
+                    "RESULT_UNKNOWN for a normal response"
+                )
+    elif obtained is False:
+        if status is not None or length is not None:
+            errors.append(f"{path}: no response must not carry status or length")
+        if interception != "NONE":
+            errors.append(f"{path}: no response must not carry an interception guess")
+        if error_kind in {None, "NONE"}:
+            errors.append(
+                f"{path}.error_kind must describe the failure when no response was obtained"
+            )
+        if outcome != "NO_RESPONSE":
+            errors.append(f"{path}.outcome must be NO_RESPONSE without a response")
+    clean = {key: value.get(key) for key in _SEARCH_ATTEMPT_KEYS} if obtained is not None else None
+    return outcome, clean
+
+
+def _check_search_diagnostics(
+    case: dict[str, Any], case_id: str, planned_entry: str, errors: list[str]
+) -> dict[str, Any] | None:
+    if planned_entry != "search":
+        if "search_diagnostics" in case:
+            errors.append(f"{case_id}: non-search sample must not carry search_diagnostics")
+        return None
+    raw = case.get("search_diagnostics")
+    path = f"$.cases[{case_id}].search_diagnostics"
+    if not isinstance(raw, dict):
+        errors.append(f"{case_id}: search_diagnostics is required for search samples")
+        return None
+    for key in raw:
+        if str(key) not in _SEARCH_DIAGNOSTIC_KEYS:
+            errors.append(f"{path}.{key}: unexpected field")
+    retry = raw.get("retry")
+    if retry not in _SEARCH_RETRY_STATES:
+        errors.append(f"{path}.retry is invalid")
+        retry = None
+    attempts_raw = raw.get("attempts")
+    if not isinstance(attempts_raw, list):
+        errors.append(f"{path}.attempts must be a list")
+        return None
+    if len(attempts_raw) > 2:
+        errors.append(f"{path}.attempts must contain at most two attempts")
+    outcomes: list[str | None] = []
+    clean_attempts: list[dict[str, Any]] = []
+    for index, attempt in enumerate(attempts_raw[:2]):
+        outcome, clean = _check_search_attempt(
+            attempt, index + 1, f"{path}.attempts[{index}]", errors
+        )
+        outcomes.append(outcome)
+        if clean is not None:
+            clean_attempts.append(clean)
+    classification = case.get("classification")
+    status = case.get("status")
+    stage = case.get("stage")
+    count = len(outcomes)
+    if classification == "SEARCH_DIAGNOSTIC_MISSING":
+        if status != "FAIL" or stage != "search":
+            errors.append(f"{case_id}: SEARCH_DIAGNOSTIC_MISSING requires FAIL at search stage")
+        if count == 0:
+            if retry != "NOT_ATTEMPTED":
+                errors.append(f"{case_id}: missing search diagnostics must not claim a retry")
+        elif count == 1:
+            if outcomes[0] != "EMPTY_RESULT" or retry != "DIFFERENT_KEYWORD":
+                errors.append(
+                    f"{case_id}: partial search diagnostics require first EMPTY_RESULT "
+                    "and retry DIFFERENT_KEYWORD"
+                )
+        else:
+            errors.append(
+                f"{case_id}: SEARCH_DIAGNOSTIC_MISSING must not carry two recorded attempts"
+            )
+        return {"attempts": clean_attempts, "retry": retry} if retry is not None else None
+    if count == 0:
+        errors.append(f"{case_id}: search diagnostics are missing for this classification")
+        return None
+    if count == 2:
+        if retry != "DIFFERENT_KEYWORD":
+            errors.append(f"{case_id}: retry attempt requires retry=DIFFERENT_KEYWORD")
+        if outcomes[0] != "EMPTY_RESULT":
+            errors.append(f"{case_id}: retry is allowed only after a normal empty first response")
+    else:
+        if retry != "NOT_ATTEMPTED":
+            errors.append(f"{case_id}: single attempt must have retry=NOT_ATTEMPTED")
+        if outcomes[0] == "EMPTY_RESULT":
+            errors.append(
+                f"{case_id}: normal empty first response requires one retry with a different keyword"
+            )
+    final = outcomes[-1]
+    if classification == "SEARCH_EMPTY_AFTER_RETRY":
+        if status != "FAIL" or stage != "search":
+            errors.append(f"{case_id}: SEARCH_EMPTY_AFTER_RETRY requires FAIL at search stage")
+        if not (
+            count == 2 and outcomes[0] == "EMPTY_RESULT" and outcomes[1] == "EMPTY_RESULT"
+        ):
+            errors.append(f"{case_id}: SEARCH_EMPTY_AFTER_RETRY requires two EMPTY_RESULT attempts")
+    elif classification == "SEARCH_INTERCEPTED":
+        if status != "FAIL" or stage != "search" or final != "INTERCEPTED":
+            errors.append(
+                f"{case_id}: SEARCH_INTERCEPTED requires INTERCEPTED diagnostic at search stage"
+            )
+    elif classification == "SEARCH_RATE_LIMITED":
+        if status != "FAIL" or stage != "search" or final != "RATE_LIMITED":
+            errors.append(
+                f"{case_id}: SEARCH_RATE_LIMITED requires RATE_LIMITED diagnostic at search stage"
+            )
+    elif classification == "SEARCH_HTTP_ERROR":
+        if status != "FAIL" or stage != "search" or final != "HTTP_ERROR":
+            errors.append(
+                f"{case_id}: SEARCH_HTTP_ERROR requires HTTP_ERROR diagnostic at search stage"
+            )
+    else:
+        if final in {"EMPTY_RESULT", "INTERCEPTED", "RATE_LIMITED", "HTTP_ERROR"}:
+            errors.append(f"{case_id}: search diagnostic outcome {final} does not match classification")
+        if final == "RESULT_UNKNOWN" and classification in {"OK", "PATH_UNVERIFIED"}:
+            errors.append(f"{case_id}: RESULT_UNKNOWN cannot be a successful classification")
+    if final == "NO_RESPONSE" and classification in {
+        "OK", "SEARCH_EMPTY", "SEARCH_EMPTY_AFTER_RETRY", "SEARCH_INTERCEPTED",
+        "SEARCH_RATE_LIMITED", "SEARCH_HTTP_ERROR", "CONTENT_QUALITY_LOW",
+        "PATH_UNVERIFIED",
+    }:
+        errors.append(f"{case_id}: NO_RESPONSE diagnostic is inconsistent with classification")
+    if status == "PASS" and final != "RESULTS":
+        errors.append(f"{case_id}: PASS requires final RESULTS diagnostic")
+    return {"attempts": clean_attempts, "retry": retry} if retry is not None else None
+
+
 def verify_samples(
     summary: dict[str, Any],
     plan: Any,
@@ -893,6 +1105,7 @@ def verify_samples(
             not isinstance(duration, int) or isinstance(duration, bool) or duration < 0
         ):
             errors.append(f"{case_id}: duration_ms must be a non-negative integer")
+        _check_search_diagnostics(case, case_id, item["entry"], errors)
         status = case.get("status")
         classification = case.get("classification")
         if not _valid_sample_classification(classification):
@@ -1073,6 +1286,15 @@ def sanitize_samples(
         duration = case.get("duration_ms")
         if duration is not None:
             item["duration_ms"] = duration
+        if planned["entry"] == "search":
+            diagnostics = case["search_diagnostics"]
+            item["search_diagnostics"] = {
+                "attempts": [
+                    {key: attempt.get(key) for key in _SEARCH_ATTEMPT_KEYS}
+                    for attempt in diagnostics["attempts"]
+                ],
+                "retry": diagnostics["retry"],
+            }
         clean_cases.append(item)
     return {
         "schema_version": 2,

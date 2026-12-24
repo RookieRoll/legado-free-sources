@@ -1,4 +1,4 @@
-name: Legado Android pilot (isolated)
+name: Legado 书源验证
 
 on:
   push:
@@ -17,9 +17,9 @@ env:
   UPSTREAM_COMMIT: 8cd66ced42bb8452ae811859b49bcd8c62be4049
   # Normal branch ci/md3-pilot stays self-tests only (0 external samples).
   # After independent review, pushing the approved commit to the dedicated
-  # temporary external-trial branch enables exactly 1 sample (minimum positive
-  # count allowed by tools/md3_pilot.py, within its 1..3 selection range).
-  SAMPLE_COUNT: "${{ github.ref == 'refs/heads/ci/md3-pilot-external' && '1' || '0' }}"
+  # temporary external-trial branch enables the existing stratified maximum of
+  # 3 samples (tools/md3_pilot.py accepts 0..3, fixed seed keeps sample_1).
+  SAMPLE_COUNT: "${{ github.ref == 'refs/heads/ci/md3-pilot-external' && '3' || '0' }}"
 
 jobs:
   android-pilot:
@@ -46,7 +46,7 @@ jobs:
           python -B -m unittest discover -s tests -v
           python -B tools/check_output.py
 
-      - name: Write locked zero-sample plan
+      - name: Prepare isolated sample plan
         run: |
           set -euo pipefail
           mkdir -p pilot-output

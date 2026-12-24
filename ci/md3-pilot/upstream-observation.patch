@@ -261,12 +261,46 @@ index 3533c7d..5aba484 100644
          private val queryEncoder =
              RFC3986.UNRESERVED.orNew(PercentCodec.of("!$%&()*+,/:;=?@[\\]^`{|}"))
          fun AnalyzeUrl.getMediaItem(): MediaItem {
+diff --git a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt b/app/src/main/java/io/legado/app/model/webBook/WebBook.kt
+--- a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt
++++ b/app/src/main/java/io/legado/app/model/webBook/WebBook.kt
+@@ -20,6 +20,7 @@
+ import io.legado.app.model.analyzeRule.AnalyzeUrl
+ import io.legado.app.model.analyzeRule.RuleData
+ import io.legado.app.model.jsSource.JsSourceBook
++import io.legado.app.pilot.PilotProbe
+ import io.legado.app.ui.main.explore.ExploreAdapter.Companion.exploreInfoMapList
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.CoroutineStart
+@@ -75,6 +76,7 @@
+             coroutineContext = currentCoroutineContext()
+         )
+         val checkJs = bookSource.loginCheckJs
++        val pilotToken = PilotProbe.capture(bookSource)
+         val res = kotlin.runCatching {
+             analyzeUrl.getStrResponseAwait().let {
+                 if (!checkJs.isNullOrBlank()) { //检测书源是否已登录
+@@ -93,12 +95,15 @@
+                         }
+                     }
+                 } catch (_: Throwable) {
++                    PilotProbe.recordSearchFailure(pilotToken, throwable)
+                     throw throwable
+                 }
+             } else {
++                PilotProbe.recordSearchFailure(pilotToken, throwable)
+                 throw throwable
+             }
+         }
++        PilotProbe.recordSearchResponse(pilotToken, res.code(), res.body)
+         checkRedirect(bookSource, res)
+         BookList.analyzeBookList(
+             bookSource = bookSource,
 diff --git a/app/src/main/java/io/legado/app/pilot/PilotProbe.kt b/app/src/main/java/io/legado/app/pilot/PilotProbe.kt
 new file mode 100644
-index 0000000..b097971
 --- /dev/null
 +++ b/app/src/main/java/io/legado/app/pilot/PilotProbe.kt
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,172 @@
 +package io.legado.app.pilot
 +
 +import java.util.concurrent.atomic.AtomicLong
@@ -274,16 +308,26 @@ index 0000000..b097971
 +/**
 + * Minimal test observation points for the isolated Legado pilot.
 + *
-+ * Callers pass only an opaque sample token. Scripts, URLs, bodies and
-+ * evaluation results never enter this API and are never recorded. Every hook
-+ * is inert unless the instrumented sample harness has opened a matching run.
++ * Callers pass only an opaque sample token. Scripts, URLs and evaluation
++ * results never enter this API. Search response bodies are inspected
++ * transiently for HTTP status, decoded length and a coarse interception guess;
++ * no body, URL, header or keyword is stored. Every hook is inert unless the
++ * instrumented sample harness has opened a matching run.
 + */
 +object PilotProbe {
 +    private class Run(val source: Any)
++    data class SearchObservation(
++        val responseObtained: Boolean,
++        val httpStatus: Int?,
++        val responseLengthBytes: Int?,
++        val interception: String,
++        val errorKind: String
++    )
 +    private val nextToken = AtomicLong(0)
 +    private var active: Run? = null
 +    private var activeToken: Long = 0
 +    private val observed = HashMap<Long, MutableSet<String>>()
++    private val observations = HashMap<Long, MutableList<SearchObservation>>()
 +
 +    @Synchronized
 +    fun beginSample(source: Any): Long {
@@ -292,7 +336,9 @@ index 0000000..b097971
 +        active = Run(source)
 +        activeToken = token
 +        observed.clear()
++        observations.clear()
 +        observed[token] = HashSet<String>()
++        observations[token] = ArrayList()
 +        return token
 +    }
 +
@@ -308,14 +354,54 @@ index 0000000..b097971
 +    fun recordWebView(token: Long?) = add(token, "webview")
 +
 +    @Synchronized
++    fun recordSearchResponse(token: Long?, status: Int, body: String?) {
++        val list = activeObservations(token) ?: return
++        val bytes = body?.toByteArray(Charsets.UTF_8)?.size ?: 0
++        list.add(
++            SearchObservation(
++                responseObtained = true,
++                httpStatus = status,
++                responseLengthBytes = bytes,
++                interception = interceptionKind(status, body),
++                errorKind = "NONE"
++            )
++        )
++    }
++
++    @Synchronized
++    fun recordSearchFailure(token: Long?, error: Throwable) {
++        val list = activeObservations(token) ?: return
++        list.add(
++            SearchObservation(
++                responseObtained = false,
++                httpStatus = null,
++                responseLengthBytes = null,
++                interception = "NONE",
++                errorKind = errorKind(error)
++            )
++        )
++    }
++
++    @Synchronized
++    fun searchObservations(token: Long): List<SearchObservation> =
++        observations[token]?.toList() ?: emptyList()
++
++    @Synchronized
 +    private fun add(token: Long?, mode: String) {
 +        if (token == null || token != activeToken || active == null) return
 +        observed[token]?.add(mode)
 +    }
 +
 +    @Synchronized
++    private fun activeObservations(token: Long?): MutableList<SearchObservation>? {
++        if (token == null || token != activeToken || active == null) return null
++        return observations[token]
++    }
++
++    @Synchronized
 +    fun finishSample(token: Long): List<String> {
 +        val modes = observed.remove(token) ?: emptySet<String>()
++        observations.remove(token)
 +        if (token == activeToken) {
 +            active = null
 +            activeToken = 0
@@ -324,5 +410,66 @@ index 0000000..b097971
 +        if ("webview" in modes) result.add("webview")
 +        if ("js" in modes) result.add("js")
 +        return result
++    }
++
++    private fun interceptionKind(status: Int, body: String?): String {
++        if (status == 429) return "RATE_LIMITED"
++        if (status == 401 || status == 403) return "ACCESS_DENIED"
++        val text = body.orEmpty().lowercase()
++        if (hasAny(
++                text,
++                "captcha",
++                "验证码",
++                "人机验证",
++                "安全验证",
++                "滑块验证",
++                "请完成验证"
++            )
++        ) {
++            return "CAPTCHA_CHALLENGE"
++        }
++        if (hasAny(
++                text,
++                "rate limit",
++                "too many requests",
++                "请求过于频繁",
++                "访问过于频繁",
++                "操作过于频繁",
++                "请稍后再试"
++            )
++        ) {
++            return "RATE_LIMITED"
++        }
++        if (hasAny(
++                text,
++                "just a moment",
++                "checking your browser",
++                "cf-challenge",
++                "challenge-platform",
++                "attention required",
++                "__cf_chl",
++                "web应用防火墙",
++                "访问被拦截"
++            )
++        ) {
++            return "WAF_CHALLENGE"
++        }
++        if (hasAny(text, "请先登录", "登录后查看", "login required")) {
++            return "LOGIN_REQUIRED"
++        }
++        return "NONE"
++    }
++
++    private fun hasAny(text: String, vararg markers: String): Boolean =
++        markers.any { text.contains(it) }
++
++    private fun errorKind(error: Throwable): String = when (error) {
++        is java.net.SocketTimeoutException -> "TIMEOUT"
++        is java.net.UnknownHostException -> "DNS_ERROR"
++        is javax.net.ssl.SSLException -> "TLS_ERROR"
++        is java.net.ConnectException -> "CONNECT_ERROR"
++        is java.io.InterruptedIOException -> "TIMEOUT"
++        is java.io.IOException -> "IO_ERROR"
++        else -> if (error.javaClass.simpleName.contains("Timeout")) "TIMEOUT" else "OTHER"
 +    }
 +}

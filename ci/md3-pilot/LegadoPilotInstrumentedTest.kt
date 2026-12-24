@@ -31,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.BufferedReader
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -55,6 +56,9 @@ import javax.net.ssl.SSLException
 private const val CASE_TIMEOUT_MS = 60_000L
 private const val SAMPLE_TIMEOUT_MS = 90_000L
 private const val DEFAULT_KEYWORD = "诡秘之主"
+private const val RETRY_KEYWORD_PRIMARY = "斗破苍穹"
+private const val RETRY_KEYWORD_SECONDARY = "凡人修仙传"
+private const val SEARCH_LENGTH_UNIT = "utf8_bytes"
 private const val QUALITY_MIN_CHARS = 100
 private const val QUALITY_MIN_UNIQUE = 20
 private val SAMPLE_MODES = setOf("static", "js", "webview")
@@ -74,6 +78,26 @@ private data class SampleChainStats(
     val contentQuality: Map<String, String>,
 )
 
+private data class SearchAttemptResult(
+    val attempt: Int,
+    val outcome: String,
+    val responseObtained: Boolean,
+    val httpStatus: Int?,
+    val responseLengthBytes: Int?,
+    val interception: String,
+    val errorKind: String,
+)
+
+private data class SearchDiagnostics(
+    val attempts: List<SearchAttemptResult>,
+    val retry: String,
+)
+
+private class SearchEvidence {
+    val attempts = ArrayList<SearchAttemptResult>()
+    var retry: String = "NOT_ATTEMPTED"
+}
+
 private data class SampleCase(
     val id: String,
     val plannedEntry: String,
@@ -90,6 +114,7 @@ private data class SampleCase(
     val chapterPositions: List<String>? = null,
     val contentQuality: Map<String, String>? = null,
     val durationMs: Long = 0,
+    val searchDiagnostics: SearchDiagnostics? = null,
 )
 
 private data class ChainStats(
@@ -427,6 +452,36 @@ private fun assessContentQuality(content: String): String {
     return "GOOD"
 }
 
+private fun searchOutcome(observation: PilotProbe.SearchObservation, resultCount: Int?): String {
+    if (!observation.responseObtained) return "NO_RESPONSE"
+    if (observation.interception == "RATE_LIMITED") return "RATE_LIMITED"
+    if (observation.interception != "NONE") return "INTERCEPTED"
+    val status = observation.httpStatus
+    if (status == null || status !in 200..299) return "HTTP_ERROR"
+    return when {
+        resultCount == null -> "RESULT_UNKNOWN"
+        resultCount > 0 -> "RESULTS"
+        else -> "EMPTY_RESULT"
+    }
+}
+
+private fun searchAttempt(
+    observation: PilotProbe.SearchObservation,
+    number: Int,
+    resultCount: Int?,
+): SearchAttemptResult = SearchAttemptResult(
+    attempt = number,
+    outcome = searchOutcome(observation, resultCount),
+    responseObtained = observation.responseObtained,
+    httpStatus = observation.httpStatus,
+    responseLengthBytes = observation.responseLengthBytes,
+    interception = observation.interception,
+    errorKind = observation.errorKind,
+)
+
+private fun alternateKeyword(original: String): String =
+    if (original != RETRY_KEYWORD_PRIMARY) RETRY_KEYWORD_PRIMARY else RETRY_KEYWORD_SECONDARY
+
 private object SampleRuntime {
     private val cases = ArrayList<SampleCase>()
     private var externalMode = false
@@ -517,6 +572,23 @@ private object SampleRuntime {
                 val qualityObj = JSONObject()
                 quality.forEach { (position, value) -> qualityObj.put(position, value) }
                 obj.put("content_quality", qualityObj)
+            }
+            item.searchDiagnostics?.let { diagnostics ->
+                val attempts = JSONArray()
+                diagnostics.attempts.forEach { attempt ->
+                    attempts.put(JSONObject()
+                        .put("attempt", attempt.attempt)
+                        .put("outcome", attempt.outcome)
+                        .put("response_obtained", attempt.responseObtained)
+                        .put("http_status", attempt.httpStatus ?: JSONObject.NULL)
+                        .put("response_length_bytes", attempt.responseLengthBytes ?: JSONObject.NULL)
+                        .put("response_length_unit", SEARCH_LENGTH_UNIT)
+                        .put("interception", attempt.interception)
+                        .put("error_kind", attempt.errorKind))
+                }
+                obj.put("search_diagnostics", JSONObject()
+                    .put("attempts", attempts)
+                    .put("retry", diagnostics.retry))
             }
             array.put(obj)
         }
@@ -735,6 +807,33 @@ class LegadoPilotInstrumentedTest {
             requirePilot(PilotProbe.capture(sourceKey) == null, "GUARD_CAPTURE_OUTSIDE_SAMPLE")
             PilotProbe.recordJs(nextToken)
             requirePilot(PilotProbe.finishSample(nextToken).isEmpty(), "GUARD_FINISH_REPLAYED_EVENT")
+
+            // Search response diagnostics are bound to the active token as well and
+            // discarded at finish; stale, duplicate or inactive records are inert.
+            val searchToken = PilotProbe.beginSample(sourceKey)
+            PilotProbe.recordSearchResponse(searchToken, 200, "<html>验证码</html>")
+            PilotProbe.recordSearchResponse(previousToken, 200, "stale")
+            val searchObserved = PilotProbe.searchObservations(searchToken)
+            requirePilot(searchObserved.size == 1, "GUARD_SEARCH_OBSERVATION_LEAK")
+            requirePilot(searchObserved[0].httpStatus == 200, "GUARD_SEARCH_STATUS_MISSING")
+            requirePilot(
+                searchObserved[0].responseLengthBytes ==
+                    "<html>验证码</html>".toByteArray(Charsets.UTF_8).size,
+                "GUARD_SEARCH_LENGTH_MISMATCH",
+            )
+            requirePilot(
+                searchObserved[0].interception == "CAPTCHA_CHALLENGE",
+                "GUARD_SEARCH_INTERCEPTION",
+            )
+            PilotProbe.recordSearchFailure(searchToken, IllegalStateException("synthetic"))
+            requirePilot(
+                PilotProbe.searchObservations(searchToken).lastOrNull()?.errorKind == "OTHER",
+                "GUARD_SEARCH_FAILURE_KIND_MISSING",
+            )
+            requirePilot(PilotProbe.finishSample(searchToken).isEmpty(), "GUARD_SEARCH_FINISH_MODES")
+            requirePilot(PilotProbe.searchObservations(searchToken).isEmpty(), "GUARD_SEARCH_OBSERVATION_RETAINED")
+            PilotProbe.recordSearchResponse(searchToken, 200, "late")
+            requirePilot(PilotProbe.searchObservations(searchToken).isEmpty(), "GUARD_STALE_SEARCH_ACCEPTED")
             PilotRuntime.recordObservationGuard(passed = true)
         } catch (error: Throwable) {
             PilotRuntime.recordObservationGuard(passed = false)
@@ -1033,6 +1132,7 @@ private fun classify(error: Throwable): String = when (error) {
     is UnknownHostException -> "DNS_ERROR"
     is SSLException -> "TLS_ERROR"
     is ConnectException -> "CONNECT_ERROR"
+    is IOException -> "NETWORK_ERROR"
     is ContentEmptyException -> "CONTENT_EMPTY"
     is TocEmptyException -> "TOC_EMPTY"
     is CancellationException -> "CANCELLED"
@@ -1150,13 +1250,47 @@ private suspend fun executeSampleChain(
     sample: SampleSpec,
     tracker: PathTracker,
     stage: Array<String>,
+    token: Long,
+    evidence: SearchEvidence,
 ): SampleChainStats {
     val entry = sample.entry
     stage[0] = entry
     val books = when (entry) {
         "search" -> {
             tracker.beginEntry(entry)
-            WebBook.searchBookAwait(sample.source, sample.keyword)
+            val first = WebBook.searchBookAwait(sample.source, sample.keyword)
+            val firstObservation = PilotProbe.searchObservations(token).lastOrNull()
+                ?: throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+            val firstAttempt = searchAttempt(firstObservation, 1, if (first.isEmpty()) 0 else 1)
+            evidence.attempts.add(firstAttempt)
+            when (firstAttempt.outcome) {
+                "RESULTS" -> first
+                "EMPTY_RESULT" -> {
+                    val retryKeyword = alternateKeyword(sample.keyword)
+                    evidence.retry = "DIFFERENT_KEYWORD"
+                    val retried = WebBook.searchBookAwait(sample.source, retryKeyword)
+                    val retryObservations = PilotProbe.searchObservations(token)
+                    val retryObservation =
+                        if (retryObservations.size > evidence.attempts.size) retryObservations.last() else null
+                    if (retryObservation == null) {
+                        throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+                    }
+                    val retryAttempt = searchAttempt(retryObservation, 2, if (retried.isEmpty()) 0 else 1)
+                    evidence.attempts.add(retryAttempt)
+                    when (retryAttempt.outcome) {
+                        "RESULTS" -> retried
+                        "EMPTY_RESULT" -> throw PilotRejection("SEARCH_EMPTY_AFTER_RETRY")
+                        "INTERCEPTED" -> throw PilotRejection("SEARCH_INTERCEPTED")
+                        "RATE_LIMITED" -> throw PilotRejection("SEARCH_RATE_LIMITED")
+                        "HTTP_ERROR" -> throw PilotRejection("SEARCH_HTTP_ERROR")
+                        else -> throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+                    }
+                }
+                "INTERCEPTED" -> throw PilotRejection("SEARCH_INTERCEPTED")
+                "RATE_LIMITED" -> throw PilotRejection("SEARCH_RATE_LIMITED")
+                "HTTP_ERROR" -> throw PilotRejection("SEARCH_HTTP_ERROR")
+                else -> throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+            }
         }
         "explore" -> {
             tracker.beginEntry(entry)
@@ -1164,7 +1298,7 @@ private suspend fun executeSampleChain(
         }
         else -> throw PilotRejection("UNSUPPORTED_ENTRY")
     }
-    requirePilot(books.isNotEmpty(), if (entry == "search") "SEARCH_EMPTY" else "EXPLORE_EMPTY")
+    requirePilot(books.isNotEmpty(), if (entry == "search") "SEARCH_EMPTY_AFTER_RETRY" else "EXPLORE_EMPTY")
     val book = books.first().toBook()
     stage[0] = "detail"
     tracker.observe("detail")
@@ -1206,21 +1340,41 @@ private fun runSample(sample: SampleSpec) {
     val stage = arrayOf("not_started")
     val token = PilotProbe.beginSample(sample.source)
     val tracker = PathTracker(sample.entry, sample.mode)
+    val evidence = SearchEvidence()
     var stats: SampleChainStats? = null
     var failure: Throwable? = null
     try {
         stats = runBlocking {
             withTimeout(SAMPLE_TIMEOUT_MS) {
-                executeSampleChain(sample, tracker, stage)
+                executeSampleChain(sample, tracker, stage, token, evidence)
             }
         }
     } catch (error: Throwable) {
         failure = error
     }
+    val observations = PilotProbe.searchObservations(token)
+    if (sample.entry == "search" && observations.size > evidence.attempts.size) {
+        for (index in evidence.attempts.size until observations.size) {
+            if (evidence.attempts.size >= 2) break
+            evidence.attempts.add(searchAttempt(observations[index], evidence.attempts.size + 1, null))
+        }
+    }
     val path = tracker.snapshot(PilotProbe.finishSample(token))
+    val searchDiagnostics = if (sample.entry == "search") {
+        SearchDiagnostics(evidence.attempts.toList(), evidence.retry)
+    } else {
+        null
+    }
+    val effectiveFailure = if (
+        sample.entry == "search" && searchDiagnostics != null && searchDiagnostics.attempts.isEmpty()
+    ) {
+        PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+    } else {
+        failure
+    }
     val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
-    if (failure != null || stats == null) {
-        val error = failure ?: IllegalStateException("sample produced no result")
+    if (effectiveFailure != null || stats == null) {
+        val error = effectiveFailure ?: IllegalStateException("sample produced no result")
         SampleRuntime.record(
             SampleCase(
                 id = sample.id,
@@ -1235,6 +1389,7 @@ private fun runSample(sample: SampleSpec) {
                 classification = classify(error),
                 stage = stage[0],
                 durationMs = SystemClock.elapsedRealtime() - started,
+                searchDiagnostics = searchDiagnostics,
             ),
         )
         return
@@ -1261,6 +1416,7 @@ private fun runSample(sample: SampleSpec) {
             chapterPositions = completed.chapterPositions,
             contentQuality = completed.contentQuality,
             durationMs = SystemClock.elapsedRealtime() - started,
+            searchDiagnostics = searchDiagnostics,
         ),
     )
 }

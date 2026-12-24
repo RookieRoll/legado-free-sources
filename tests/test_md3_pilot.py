@@ -19,7 +19,7 @@ import md3_pilot
 
 SNAPSHOT = ROOT / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
 CHECKSUM = ROOT / "dist" / "refresh-20261220" / "SHA256SUMS.txt"
-WORKFLOW = ROOT / ".github" / "workflows" / "md3-pilot.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "legado-pilot.yml"
 EMU_SCRIPT = ROOT / "ci" / "md3-pilot" / "run-emulator-pilot.sh"
 CANARY = ROOT / "ci" / "md3-pilot" / "isolation-canary.py"
 SOURCES_WORKFLOW = ROOT / ".github" / "workflows" / "sources.yml"
@@ -244,6 +244,32 @@ def plan_fixture():
     }
 
 
+def search_attempt(number=1, outcome="RESULTS", response_obtained=None, http_status=200,
+                   response_length_bytes=2048, interception="NONE", error_kind="NONE"):
+    if response_obtained is None:
+        response_obtained = outcome != "NO_RESPONSE"
+    if not response_obtained:
+        http_status = None
+        response_length_bytes = None
+        interception = "NONE"
+        if error_kind == "NONE":
+            error_kind = "TIMEOUT"
+    return {
+        "attempt": number,
+        "outcome": outcome,
+        "response_obtained": response_obtained,
+        "http_status": http_status,
+        "response_length_bytes": response_length_bytes,
+        "response_length_unit": "utf8_bytes",
+        "interception": interception,
+        "error_kind": error_kind,
+    }
+
+
+def search_diagnostics(*attempts, retry="NOT_ATTEMPTED"):
+    return {"attempts": list(attempts), "retry": retry}
+
+
 def sample_case(item, status="PASS", classification="OK", **extra):
     case = {
         "id": item["id"], "kind": "sample",
@@ -265,6 +291,13 @@ def sample_case(item, status="PASS", classification="OK", **extra):
             "content_quality": {"early": "GOOD", "mid": "GOOD", "late": "SHORT"},
         })
     case.update(extra)
+    if item["entry"] == "search" and "search_diagnostics" not in case:
+        if case["status"] == "FAIL" and case["classification"] == "TIMEOUT":
+            case["search_diagnostics"] = search_diagnostics(
+                search_attempt(outcome="NO_RESPONSE", response_obtained=False)
+            )
+        else:
+            case["search_diagnostics"] = search_diagnostics(search_attempt())
     return case
 
 
@@ -491,6 +524,25 @@ class SampleSelectionTests(unittest.TestCase):
             legacy_selected[0]["exploreUrl"],
             'https://example.org/list, {\n  "webView": true\n}',
         )
+
+
+    def test_three_sample_trial_keeps_original_sample_and_sanitized_plan(self):
+        snapshot = json.loads(SNAPSHOT.read_text("utf-8"))
+        one = md3_pilot.select_samples(snapshot, 1, "20261224")
+        three = md3_pilot.select_samples(snapshot, 3, "20261224")
+        self.assertEqual(len(three), 3)
+        self.assertEqual(three[0], one[0])
+        self.assertEqual([s["id"] for s in three], ["sample_1", "sample_2", "sample_3"])
+        self.assertEqual([s["mode"] for s in three], ["static", "js", "webview"])
+        self.assertEqual([s["entry"] for s in three], ["search", "search", "search"])
+        plan = md3_pilot.plan_summary(three, "20261224", "0" * 64)
+        self.assertEqual(plan["selected"], 3)
+        self.assertEqual(plan["samples"][0], {
+            "id": "sample_1", "mode": "static", "entry": "search",
+        })
+        text = json.dumps(plan, ensure_ascii=False)
+        for forbidden in ("keyword", "source", "http", "诡秘之主", "斗破苍穹"):
+            self.assertNotIn(forbidden, text)
 
 
 class SelfGateTests(unittest.TestCase):
@@ -910,6 +962,260 @@ class SampleGateTests(unittest.TestCase):
                 md3_pilot.sanitize_samples(summary, plan, COMMIT, 3)
 
 
+class SearchDiagnosticGateTests(unittest.TestCase):
+    def one_plan(self):
+        plan = plan_fixture()
+        plan["selected"] = 1
+        plan["samples"] = plan["samples"][:1]
+        return plan
+
+    def summary_for(self, plan, cases):
+        summary = sample_summary(tuple("PASS" for _ in plan["samples"]), plan)
+        summary["cases"] = cases
+        summary["summary"] = {
+            "sample_total": len(cases),
+            "sample_passed": sum(1 for c in cases if c["status"] == "PASS"),
+            "sample_failed": sum(1 for c in cases if c["status"] == "FAIL"),
+            "sample_verified": sum(1 for c in cases if c["path_verified"]),
+            "sample_unverified": sum(1 for c in cases if not c["path_verified"]),
+        }
+        return summary
+
+    def assert_gate(self, summary, plan, ok):
+        result = md3_pilot.verify_samples(summary, plan, COMMIT, len(plan["samples"]))
+        self.assertEqual(result["ok"], ok, result["errors"])
+        if ok:
+            clean = md3_pilot.sanitize_samples(summary, plan, COMMIT, len(plan["samples"]))
+            self.assertEqual(clean["cases"][0]["search_diagnostics"],
+                             summary["cases"][0]["search_diagnostics"])
+        else:
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_samples(summary, plan, COMMIT, len(plan["samples"]))
+        return result
+
+    def test_empty_result_retries_once_with_a_different_keyword_and_keeps_both_attempts(self):
+        plan = self.one_plan()
+        item = plan["samples"][0]
+        case = sample_case(item, search_diagnostics=search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT"),
+            search_attempt(2, outcome="RESULTS"),
+            retry="DIFFERENT_KEYWORD",
+        ))
+        self.assert_gate(self.summary_for(plan, [case]), plan, True)
+        case = sample_case(item, status="FAIL", classification="SEARCH_EMPTY_AFTER_RETRY",
+                           stage="search", search_diagnostics=search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT"),
+            search_attempt(2, outcome="EMPTY_RESULT"),
+            retry="DIFFERENT_KEYWORD",
+        ))
+        result = self.assert_gate(self.summary_for(plan, [case]), plan, True)
+        self.assertEqual(result["classifications"], {"SEARCH_EMPTY_AFTER_RETRY": 1})
+
+    def test_interception_and_rate_limit_do_not_retry_or_bypass(self):
+        plan = self.one_plan()
+        item = plan["samples"][0]
+        for interception, status in (
+            ("CAPTCHA_CHALLENGE", 200), ("WAF_CHALLENGE", 200),
+            ("ACCESS_DENIED", 403), ("LOGIN_REQUIRED", 200),
+        ):
+            attempt = search_attempt(outcome="INTERCEPTED", http_status=status,
+                                     interception=interception)
+            case = sample_case(item, status="FAIL", classification="SEARCH_INTERCEPTED",
+                               stage="search", search_diagnostics=search_diagnostics(attempt))
+            self.assert_gate(self.summary_for(plan, [case]), plan, True)
+            # Interception must never be followed by an alternate-title retry.
+            retried = search_diagnostics(
+                attempt, search_attempt(2, outcome="RESULTS"), retry="DIFFERENT_KEYWORD"
+            )
+            bad = sample_case(item, status="FAIL", classification="SEARCH_INTERCEPTED",
+                              stage="search", search_diagnostics=retried)
+            self.assert_gate(self.summary_for(plan, [bad]), plan, False)
+        rate = search_attempt(outcome="RATE_LIMITED", http_status=429,
+                              interception="RATE_LIMITED")
+        case = sample_case(item, status="FAIL", classification="SEARCH_RATE_LIMITED",
+                           stage="search", search_diagnostics=search_diagnostics(rate))
+        self.assert_gate(self.summary_for(plan, [case]), plan, True)
+        # A retry that hits rate limiting is preserved as two attempts and stops.
+        first_empty = search_attempt(1, outcome="EMPTY_RESULT")
+        case = sample_case(item, status="FAIL", classification="SEARCH_RATE_LIMITED",
+                           stage="search", search_diagnostics=search_diagnostics(
+            first_empty, search_attempt(2, outcome="RATE_LIMITED", http_status=429,
+                                        interception="RATE_LIMITED"),
+            retry="DIFFERENT_KEYWORD",
+        ))
+        self.assert_gate(self.summary_for(plan, [case]), plan, True)
+        http_error = search_attempt(outcome="HTTP_ERROR", http_status=503)
+        case = sample_case(item, status="FAIL", classification="SEARCH_HTTP_ERROR",
+                           stage="search", search_diagnostics=search_diagnostics(http_error))
+        self.assert_gate(self.summary_for(plan, [case]), plan, True)
+
+    def test_no_response_network_error_is_distinct_from_empty_result(self):
+        plan = self.one_plan()
+        item = plan["samples"][0]
+        for classification, error_kind in (
+            ("TIMEOUT", "TIMEOUT"), ("DNS_ERROR", "DNS_ERROR"),
+            ("TLS_ERROR", "TLS_ERROR"), ("CONNECT_ERROR", "CONNECT_ERROR"),
+            ("NETWORK_ERROR", "IO_ERROR"),
+        ):
+            case = sample_case(item, status="FAIL", classification=classification,
+                               stage="search", search_diagnostics=search_diagnostics(
+                search_attempt(outcome="NO_RESPONSE", response_obtained=False,
+                               error_kind=error_kind)
+            ))
+            self.assert_gate(self.summary_for(plan, [case]), plan, True)
+        no_response = sample_case(item, status="FAIL", classification="SEARCH_EMPTY_AFTER_RETRY",
+                                  stage="search", search_diagnostics=search_diagnostics(
+            search_attempt(outcome="NO_RESPONSE", response_obtained=False)
+        ))
+        self.assert_gate(self.summary_for(plan, [no_response]), plan, False)
+        empty_network = sample_case(item, status="FAIL", classification="TIMEOUT",
+                                    stage="search", search_diagnostics=search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT"),
+            search_attempt(2, outcome="EMPTY_RESULT"),
+            retry="DIFFERENT_KEYWORD",
+        ))
+        self.assert_gate(self.summary_for(plan, [empty_network]), plan, False)
+
+    def test_missing_diagnostics_fail_closed_and_are_explicitly_classified(self):
+        plan = self.one_plan()
+        item = plan["samples"][0]
+        valid = sample_case(item)
+        missing_field = self.summary_for(plan, [sample_case(item)])
+        missing_field["cases"][0].pop("search_diagnostics")
+        self.assert_gate(missing_field, plan, False)
+        missing_field["cases"][0]["classification"] = "SEARCH_DIAGNOSTIC_MISSING"
+        missing_field["cases"][0]["status"] = "FAIL"
+        missing_field["cases"][0]["stage"] = "search"
+        missing_field["summary"]["sample_passed"] = 0
+        missing_field["summary"]["sample_failed"] = 1
+        missing_field["cases"][0].pop("content_quality", None)
+        missing_field["cases"][0].pop("chapter_count", None)
+        missing_field["cases"][0].pop("chapter_positions", None)
+        self.assert_gate(missing_field, plan, False)
+        empty_with_wrong_class = sample_case(item, status="FAIL",
+                                             classification="SEARCH_EMPTY_AFTER_RETRY",
+                                             stage="search",
+                                             search_diagnostics=search_diagnostics())
+        self.assert_gate(self.summary_for(plan, [empty_with_wrong_class]), plan, False)
+        explicit = sample_case(item, status="FAIL", classification="SEARCH_DIAGNOSTIC_MISSING",
+                               stage="search", search_diagnostics=search_diagnostics())
+        self.assert_gate(self.summary_for(plan, [explicit]), plan, True)
+        partial = sample_case(item, status="FAIL", classification="SEARCH_DIAGNOSTIC_MISSING",
+                              stage="search", search_diagnostics=search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT"), retry="DIFFERENT_KEYWORD"
+        ))
+        self.assert_gate(self.summary_for(plan, [partial]), plan, True)
+        bad_partial = sample_case(item, status="FAIL", classification="SEARCH_DIAGNOSTIC_MISSING",
+                                  stage="search", search_diagnostics=search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT")
+        ))
+        self.assert_gate(self.summary_for(plan, [bad_partial]), plan, False)
+        # Explore samples have no search diagnostics and cannot carry one.
+        three = plan_fixture()
+        explore_case = sample_case(three["samples"][2])
+        self.assertNotIn("search_diagnostics", explore_case)
+        self.assert_gate(self.summary_for(three, [sample_case(three["samples"][0]),
+                                                  sample_case(three["samples"][1]),
+                                                  explore_case]), three, True)
+        explore_case["search_diagnostics"] = search_diagnostics()
+        self.assert_gate(self.summary_for(three, [sample_case(three["samples"][0]),
+                                                  sample_case(three["samples"][1]),
+                                                  explore_case]), three, False)
+
+    def test_retry_attempt_count_and_outcome_consistency_are_enforced(self):
+        plan = self.one_plan()
+        item = plan["samples"][0]
+        cases = [
+            sample_case(item, status="FAIL", classification="SEARCH_EMPTY_AFTER_RETRY",
+                        stage="search", search_diagnostics=search_diagnostics(
+                search_attempt(1, outcome="EMPTY_RESULT"),
+            )),
+            sample_case(item, search_diagnostics=search_diagnostics(
+                search_attempt(1, outcome="EMPTY_RESULT"),
+                search_attempt(2, outcome="RESULTS"),
+                retry="NOT_ATTEMPTED",
+            )),
+            sample_case(item, search_diagnostics=search_diagnostics(
+                search_attempt(1, outcome="RESULTS"),
+                search_attempt(2, outcome="RESULTS"), retry="DIFFERENT_KEYWORD",
+            )),
+            sample_case(item, search_diagnostics=search_diagnostics(
+                search_attempt(1, outcome="EMPTY_RESULT"),
+                search_attempt(2, outcome="EMPTY_RESULT"),
+                search_attempt(3, outcome="RESULTS"), retry="DIFFERENT_KEYWORD",
+            )),
+            sample_case(item, status="FAIL", classification="SEARCH_EMPTY_AFTER_RETRY",
+                        stage="search", search_diagnostics=search_diagnostics(
+                search_attempt(1, outcome="EMPTY_RESULT"),
+                search_attempt(2, outcome="RESULTS"), retry="DIFFERENT_KEYWORD",
+            )),
+        ]
+        for case in cases:
+            self.assert_gate(self.summary_for(plan, [case]), plan, False)
+
+    def test_search_diagnostics_whitelist_rejects_leaks_and_spoofed_values(self):
+        plan = self.one_plan()
+        item = plan["samples"][0]
+        base_diag = search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT"),
+            search_attempt(2, outcome="RESULTS"),
+            retry="DIFFERENT_KEYWORD",
+        )
+        mutations = [
+            lambda d: d["attempts"][1].update(keyword="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(query="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(url="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(headers="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(body="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(unexpected="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(response_length_unit="characters"),
+            lambda d: d["attempts"][1].update(http_status=True),
+            lambda d: d["attempts"][1].update(http_status=99),
+            lambda d: d["attempts"][1].update(http_status=600),
+            lambda d: d["attempts"][1].update(http_status="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(response_length_bytes=-1),
+            lambda d: d["attempts"][1].update(response_length_bytes=True),
+            lambda d: d["attempts"][1].update(response_length_bytes="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(response_obtained="true"),
+            lambda d: d["attempts"][1].update(outcome="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(interception="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(error_kind="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d["attempts"][1].update(
+                outcome="INTERCEPTED", interception="RATE_LIMITED"),
+            lambda d: d["attempts"][1].update(outcome="RESULTS", http_status=503),
+            lambda d: d["attempts"][1].update(attempt=3),
+            lambda d: d.update(retry="SYNTHETIC_PRIVATE_TEXT"),
+            lambda d: d.update(unexpected="SYNTHETIC_PRIVATE_TEXT"),
+        ]
+        for mutate in mutations:
+            diag = json.loads(json.dumps(base_diag))
+            mutate(diag)
+            case = sample_case(item, search_diagnostics=diag)
+            result = self.assert_gate(self.summary_for(plan, [case]), plan, False)
+            self.assertNotIn("SYNTHETIC_PRIVATE_TEXT", json.dumps(result))
+        # A no-response record cannot spoof status/length/interception or error kind.
+        for mutate in (
+            lambda d: d["attempts"][0].update(http_status=200),
+            lambda d: d["attempts"][0].update(response_length_bytes=10),
+            lambda d: d["attempts"][0].update(interception="CAPTCHA_CHALLENGE"),
+            lambda d: d["attempts"][0].update(error_kind="NONE"),
+        ):
+            diag = search_diagnostics(
+                search_attempt(outcome="NO_RESPONSE", response_obtained=False)
+            )
+            mutate(diag)
+            case = sample_case(item, status="FAIL", classification="TIMEOUT",
+                               stage="search", search_diagnostics=diag)
+            self.assert_gate(self.summary_for(plan, [case]), plan, False)
+        clean = md3_pilot.sanitize_samples(
+            self.summary_for(plan, [sample_case(item, search_diagnostics=base_diag)]),
+            plan, COMMIT, 1,
+        )
+        text = json.dumps(clean, ensure_ascii=False)
+        for forbidden in ("keyword", "query", "url", "headers", "body", "http://", "@js:"):
+            self.assertNotIn(forbidden, text)
+
+
 class ArtifactSanitizationTests(unittest.TestCase):
     def test_sanitize_self_rebuilds_only_whitelisted_fields(self):
         clean = md3_pilot.sanitize_self(self_summary(), COMMIT)
@@ -1236,6 +1542,55 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertIn("sample-summary.json", files)
         self.assertTrue(json.loads(files["sample-gate.json"])["ok"])
         self.assertNotIn("pilot-samples.json", files)
+        clean_three = json.loads(files["sample-summary.json"])
+        self.assertEqual(clean_three["cases"][0]["search_diagnostics"]["attempts"][0]["outcome"],
+                         "RESULTS")
+        self.assertEqual(clean_three["cases"][1]["search_diagnostics"]["attempts"][0]["outcome"],
+                         "NO_RESPONSE")
+        self.assertEqual(
+            clean_three["cases"][1]["search_diagnostics"]["attempts"][0]["response_length_unit"],
+            "utf8_bytes",
+        )
+        self.assertNotIn("search_diagnostics", clean_three["cases"][2])
+        self.assert_diagnostic(files, "COMPLETE", "ok", 0)
+
+        # Retry evidence and interception classification survive the real shell
+        # gate and whitelist rebuild without leaking keywords, URLs or bodies.
+        diag_plan = plan_fixture()
+        diag_summary = sample_summary(("PASS", "FAIL", "PASS"), diag_plan)
+        diag_summary["cases"][0]["search_diagnostics"] = search_diagnostics(
+            search_attempt(1, outcome="EMPTY_RESULT"),
+            search_attempt(2, outcome="RESULTS"),
+            retry="DIFFERENT_KEYWORD",
+        )
+        diag_summary["cases"][1] = sample_case(
+            diag_plan["samples"][1], status="FAIL", classification="SEARCH_INTERCEPTED",
+            stage="search", search_diagnostics=search_diagnostics(
+                search_attempt(outcome="INTERCEPTED", http_status=200,
+                               interception="CAPTCHA_CHALLENGE")
+            ),
+        )
+        proc, files, raw_left = execute(
+            self_summary(), diag_summary, sample_count="3"
+        )
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        self.assertFalse(raw_left)
+        self.assertTrue(json.loads(files["sample-gate.json"])["ok"])
+        diag_clean = json.loads(files["sample-summary.json"])
+        self.assertEqual(diag_clean["cases"][0]["search_diagnostics"]["retry"],
+                         "DIFFERENT_KEYWORD")
+        self.assertEqual(
+            [a["outcome"] for a in diag_clean["cases"][0]["search_diagnostics"]["attempts"]],
+            ["EMPTY_RESULT", "RESULTS"],
+        )
+        self.assertEqual(diag_clean["cases"][1]["classification"], "SEARCH_INTERCEPTED")
+        self.assertEqual(
+            diag_clean["cases"][1]["search_diagnostics"]["attempts"][0]["interception"],
+            "CAPTCHA_CHALLENGE",
+        )
+        text = files["sample-summary.json"] + files["sample-gate.json"]
+        for forbidden in ("keyword", "query", "url", "headers", "body", "http://"):
+            self.assertNotIn(forbidden, text)
         self.assert_diagnostic(files, "COMPLETE", "ok", 0)
 
         # The minimum positive external-trial count (1) records a verified
@@ -1272,8 +1627,10 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertEqual(clean_one["summary"]["sample_passed"], 0)
         self.assertEqual(clean_one["cases"][0]["status"], "FAIL")
         self.assertEqual(clean_one["cases"][0]["classification"], "TIMEOUT")
-        self.assertNotIn("http", files["sample-summary.json"])
-        self.assertNotIn("http", files["sample-gate.json"])
+        self.assertNotIn("http://", files["sample-summary.json"])
+        self.assertNotIn("https://", files["sample-summary.json"])
+        self.assertNotIn("http://", files["sample-gate.json"])
+        self.assertNotIn("https://", files["sample-gate.json"])
         self.assert_diagnostic(files, "COMPLETE", "ok", 0)
 
         proc, files, raw_left = execute(
@@ -1515,12 +1872,12 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         )
         sample_count_expr = (
             'SAMPLE_COUNT: "${{ github.ref == '
-            "'refs/heads/ci/md3-pilot-external' && '1' || '0' }}\""
+            "'refs/heads/ci/md3-pilot-external' && '3' || '0' }}\""
         )
         self.assertEqual(len(re.findall(r"^  SAMPLE_COUNT:", text, re.M)), 1)
         self.assertIn(sample_count_expr, text)
+        self.assertNotIn("'1' || '0'", text)
         self.assertNotIn("'2' || '0'", text)
-        self.assertNotIn("'3' || '0'", text)
         self.assertEqual(md3_pilot.MAX_SAMPLES, 3)
         self.assertNotIn("workflow_dispatch", text)
         self.assertNotIn("pull_request", text)
@@ -1650,7 +2007,7 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("build-tools;36.0.0", text)
         self.assertIn(
             'SAMPLE_COUNT: "${{ github.ref == '
-            "'refs/heads/ci/md3-pilot-external' && '1' || '0' }}\"",
+            "'refs/heads/ci/md3-pilot-external' && '3' || '0' }}\"",
             text,
         )
         upload_block = text.split("uses: actions/upload-artifact", 1)[1]
@@ -1688,11 +2045,19 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             "app/src/main/java/io/legado/app/data/entities/BaseSource.kt",
             "app/src/main/java/io/legado/app/help/http/BackstageWebView.kt",
             "app/src/main/java/io/legado/app/help/JsExtensions.kt",
+            "app/src/main/java/io/legado/app/model/webBook/WebBook.kt",
             "app/src/main/java/io/legado/app/pilot/PilotProbe.kt",
         ):
             self.assertIn(f"diff --git a/{path} b/{path}", patch)
         self.assertIn("PilotProbe.recordJs(pilotToken)", patch)
         self.assertIn("PilotProbe.recordWebView(pilotToken)", patch)
+        self.assertIn("PilotProbe.capture(bookSource)", patch)
+        self.assertIn(
+            "PilotProbe.recordSearchResponse(pilotToken, res.code(), res.body)", patch
+        )
+        self.assertEqual(
+            patch.count("PilotProbe.recordSearchFailure(pilotToken, throwable)"), 2
+        )
         self.assertIn("handleResult(it, webView)", patch)
         self.assertIn('webView.loadUrl("javascript:${mJavaScript}")', patch)
         self.assertEqual(patch.count("PilotProbe.recordWebView(pilotToken)"), 3)
@@ -1709,7 +2074,18 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("simplePlaceholderPattern.matches(jsStr)", patch)
         self.assertIn("private val simplePlaceholderPattern", patch)
         self.assertNotIn("jsStr: String", patch.split("PilotProbe.kt", 1)[1])
-        self.assertNotIn("content", patch.split("PilotProbe.kt", 1)[1].lower())
+        pilot_patch = patch.split("PilotProbe.kt", 1)[1]
+        self.assertNotIn("content", pilot_patch.lower())
+        for marker in (
+            "fun recordSearchResponse(token: Long?, status: Int, body: String?)",
+            "fun recordSearchFailure(token: Long?, error: Throwable)",
+            "fun searchObservations(token: Long): List<SearchObservation>",
+            "body?.toByteArray(Charsets.UTF_8)?.size",
+            "interceptionKind(status, body)",
+            "CAPTCHA_CHALLENGE", "WAF_CHALLENGE", "RATE_LIMITED",
+            "ACCESS_DENIED", "LOGIN_REQUIRED", "errorKind(error)",
+        ):
+            self.assertIn(marker, pilot_patch)
 
     def test_existing_scheduled_workflow_is_untouched(self):
         text = SOURCES_WORKFLOW.read_text("utf-8")
@@ -1884,6 +2260,28 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("PilotProbe.recordJs(", text)
         self.assertIn("PilotProbe.recordWebView(", text)
         self.assertIn("PilotProbe.finishSample(", text)
+        self.assertIn("PilotProbe.recordSearchResponse(", text)
+        self.assertIn("PilotProbe.recordSearchFailure(", text)
+        self.assertIn("PilotProbe.searchObservations(", text)
+        for symbol in (
+            "SEARCH_EMPTY_AFTER_RETRY", "SEARCH_INTERCEPTED", "SEARCH_RATE_LIMITED",
+            "SEARCH_HTTP_ERROR", "SEARCH_DIAGNOSTIC_MISSING", "NETWORK_ERROR",
+            "RETRY_KEYWORD_PRIMARY", "RETRY_KEYWORD_SECONDARY", "SEARCH_LENGTH_UNIT",
+            "DIFFERENT_KEYWORD", "utf8_bytes", "search_diagnostics", "searchDiagnostics",
+            "response_length_unit", "response_obtained", "http_status",
+            "response_length_bytes", "error_kind", "private fun alternateKeyword(original: String): String",
+        ):
+            self.assertIn(symbol, text)
+        self.assertIn('evidence.retry = "DIFFERENT_KEYWORD"', text)
+        self.assertIn(
+            "if (original != RETRY_KEYWORD_PRIMARY) RETRY_KEYWORD_PRIMARY else RETRY_KEYWORD_SECONDARY",
+            text,
+        )
+        self.assertIn("private fun searchAttempt(", text)
+        self.assertIn("private fun searchOutcome(", text)
+        self.assertIn("is IOException -> \"NETWORK_ERROR\"", text)
+        self.assertIn("attempt.httpStatus ?: JSONObject.NULL", text)
+        self.assertIn("attempt.responseLengthBytes ?: JSONObject.NULL", text)
         self.assertIn("fun path_observation_guard_counterexamples()", text)
         self.assertIn('.put("observation_guard", JSONObject()', text)
         self.assertIn('.put("executed", observationGuardExecuted)', text)
@@ -1909,7 +2307,11 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             "GUARD_LIVE_JS_REJECTED", "GUARD_PREVIOUS_EVENT_LOST",
             "GUARD_STALE_EVENT_ACCEPTED", "GUARD_STALE_EVENT_MODE",
             "GUARD_CAPTURE_OTHER_SOURCE", "GUARD_CAPTURE_OUTSIDE_SAMPLE",
-            "GUARD_FINISH_REPLAYED_EVENT",
+            "GUARD_FINISH_REPLAYED_EVENT", "GUARD_SEARCH_OBSERVATION_LEAK",
+            "GUARD_SEARCH_STATUS_MISSING", "GUARD_SEARCH_LENGTH_MISMATCH",
+            "GUARD_SEARCH_INTERCEPTION", "GUARD_SEARCH_FAILURE_KIND_MISSING",
+            "GUARD_SEARCH_FINISH_MODES", "GUARD_SEARCH_OBSERVATION_RETAINED",
+            "GUARD_STALE_SEARCH_ACCEPTED",
         ):
             self.assertIn(marker, text)
         self.assertIn("private fun sampleOutcome(pathVerified: Boolean, qualityGood: Boolean)", text)
