@@ -93,6 +93,13 @@ python -B tools/md3_pilot.py select \
   绑定唯一 `snapshot_index`，批超时按 `90 * n + 120` 秒计算（单源仍为 90 秒上限）。
   计划制品 `full-plan.json` 只含快照哈希、索引、入口/模式、批次 ID、超时与非敏感拒绝原因码，
   不含 URL/名称/规则/凭据；`verify-plan` 从快照重建并逐字比对，计划被篡改或快照变化即失败。
+- **官方默认 CookieJar 兼容（仅设备计划副本）**：固定上游 `BookSource.kt:57`
+  `enabledCookieJar` 字段默认值为 `true`，快照中 13 条合格源缺省该字段（索引
+  2/23/30/46/47/49/94/121/134/154/169/197/207，分布在 8 个批次，首批索引 2），若原样推入
+  设备会被 `hasCredentialConfig` 误拒。`batch_samples_for` 仅在**设备计划深拷贝**中对缺省字段
+  显式写入 `enabledCookieJar=false`；显式 `true` 仍由资格门禁以 `CREDENTIALS_COOKIE_JAR`
+  拒绝，显式 `false` 保留，原快照对象/文件与本地合并导入 JSON 均不新增或改写该字段，设备
+  副本逐批覆盖全部 195 条且原数据未变。
 - **资格核实（195 合格 / 16 拒绝）**：211 条中 195 条符合现有白名单、启用/文字类型、入口
   可解析且模式无歧义规则；16 条被拒绝且逐条给出非敏感原因码：14 条凭据类
   （`CREDENTIALS_HEADER_UNPARSEABLE` ×9、`CREDENTIALS_LOGIN_UI` ×2、
@@ -102,7 +109,9 @@ python -B tools/md3_pilot.py select \
   （索引 118 `AMBIGUOUS_RULE_TOC`）。拒绝源不运行、不追加网络分组，不放松任何安全限制。
 - **一次构建、一次模拟器内分批执行**：全量工作流复用与普通入口相同的精确 APK 缓存键
   （补丁/测试源码在摘要内，无 `restore-keys`），只构建/恢复一次 APK 对、启动一次模拟器。
-  模拟器脚本在外部隔离策略、代理清空、调试日志抑制和 canary 正对照全部通过后，按计划逐批：
+  模拟器脚本在外部隔离策略、代理清空、调试日志抑制和 canary 正对照全部通过后，先将所选批次
+  ID 一次性预读入 Bash 数组再遍历（`local -a full_batch_ids=()` + `for`），避免循环内
+  `adb shell` 继承 stdin 吞掉 here-string 中后续批号；随后按计划逐批：
   `batch-plan` 生成脱敏批次计划到私有临时目录，`batch-samples` 直接从快照生成仅当前批次的
   设备计划到 `$RUNNER_TEMP/.../private`，立即 push 并由设备端 `loadSamples()` 读取后删除；
   每批运行前重新校验代理、日志属性、iptables/ip6tables 规则、canary 存活与命中基线，运行后
@@ -143,6 +152,18 @@ python -B tools/md3_pilot.py select \
   专用入口的可选 `batch_ids` 同样只运行指定批次。补跑批次产出仍为脱敏 `full-batch-*.json`；
   本地将各次运行/工件中的脱敏批次摘要汇总到同一目录后再次 `aggregate`，缺失批次未补齐前
   `aggregate` 保持失败关闭，不使用未验证摘要拼装最终结果。
+- **默认分支无 `workflow_dispatch` 时的补跑预案**：若仓库默认分支未包含
+  `legado-full.yml` 而导致临时分支上的 `workflow_dispatch` 不可用，**不合并到 `main`、
+  不改发布工作流、不使用 secrets/写权限**；预案是不依赖 dispatch 的两条路径：
+  1. 下载上次运行制品，按 `full-progress.json` 的 `failed_batch_id`/`next_batch_id`/
+     `missing_batches`/`missing_snapshot_indices` 定位中断批次，保留已通过门禁的脱敏
+     `full-batches/full-batch-*.json`；在专用分支 `ci/md3-pilot-full` 重新 push 同一完整提交，
+     由确定性计划重跑全部 10 批（结果仍经逐批白名单门禁与 canary/隔离校验，不影响发布）。
+  2. 需单批补跑时，由维护者在批准的 KVM/模拟器执行环境直接运行同一完整提交的
+     `ci/md3-pilot/run-emulator-pilot.sh`（同一 `full-plan.json`、`FULL_VALIDATION=1`、
+     `FULL_BATCHES=batch_NNN`），把产出的脱敏批次摘要与上次制品汇总后本地 `aggregate`/`merge`。
+  补跑沿用同一隔离、canary、90 秒单源超时、失败关闭与脱敏门禁；未补齐全部批次前不生成最终
+  `full-results.json` 与本地导入 JSON。
 
 ## 受控书源选择与计划绑定
 

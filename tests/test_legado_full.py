@@ -386,6 +386,73 @@ class FullPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             legado_full.verify_plan_against_snapshot(plan, snapshot, "0" * 64)
 
+    def test_device_plan_sets_missing_cookie_jar_false_without_mutating_snapshot(self):
+        raw = SNAPSHOT.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        snapshot = json.loads(raw.decode("utf-8"))
+        original = copy.deepcopy(snapshot)
+        plan = legado_full.build_full_plan(snapshot, sha)
+        eligible_indices = [
+            sample["snapshot_index"]
+            for batch in plan["batches"]
+            for sample in batch["samples"]
+        ]
+        missing_cookie_jar = [
+            index for index in eligible_indices
+            if "enabledCookieJar" not in snapshot[index]
+        ]
+        self.assertEqual(
+            missing_cookie_jar,
+            [2, 23, 30, 46, 47, 49, 94, 121, 134, 154, 169, 197, 207],
+        )
+        device_sources = []
+        for batch in plan["batches"]:
+            samples = legado_full.batch_samples_for(
+                plan, snapshot, sha, batch["batch_id"]
+            )
+            self.assertEqual(len(samples), batch["sample_count"])
+            device_sources.extend(samples)
+        self.assertEqual(len(device_sources), 195)
+        # Every device-plan copy explicitly disables the cookie jar, including
+        # the 13 sources whose snapshot field is absent and would otherwise take
+        # the official BookSource.kt default true.
+        for sample in device_sources:
+            source_copy = sample["source"]
+            self.assertIs(source_copy["enabledCookieJar"], False)
+        self.assertEqual(snapshot, original)
+        self.assertEqual(
+            [index for index, item in enumerate(snapshot) if "enabledCookieJar" not in item],
+            missing_cookie_jar,
+        )
+        self.assertEqual(hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest(), sha)
+        # Explicit true is still rejected and never receives a device copy.
+        explicit_true = source(
+            "https://cookie-true.book.org", enabledCookieJar=True
+        )
+        self.assertFalse(md3_pilot._eligible(explicit_true))
+        self.assertIn(
+            "CREDENTIALS_COOKIE_JAR",
+            legado_full.rejection_reasons(explicit_true),
+        )
+        explicit_false = source(
+            "https://cookie-false.book.org", enabledCookieJar=False
+        )
+        explicit_missing = source("https://cookie-missing.book.org")
+        self.assertTrue(md3_pilot._eligible(explicit_false))
+        self.assertTrue(md3_pilot._eligible(explicit_missing))
+        mini_snapshot = [explicit_false, explicit_missing]
+        mini_sha = hashlib.sha256(legado_full._json_bytes(mini_snapshot)).hexdigest()
+        mini_plan = legado_full.build_full_plan(
+            mini_snapshot, mini_sha, batch_size=2
+        )
+        mini_samples = legado_full.batch_samples_for(
+            mini_plan, mini_snapshot, mini_sha, mini_plan["batches"][0]["batch_id"]
+        )
+        self.assertIs(mini_samples[0]["source"]["enabledCookieJar"], False)
+        self.assertIs(mini_samples[1]["source"]["enabledCookieJar"], False)
+        self.assertNotIn("enabledCookieJar", mini_snapshot[1])
+        self.assertIs(mini_snapshot[0]["enabledCookieJar"], False)
+
     def test_plan_cli_is_sanitized_and_batch_views_bind_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1026,6 +1093,11 @@ class FullMergeTests(unittest.TestCase):
                     {k: v for k, v in imported[index].items() if k != "bookSourceGroup"},
                     {k: v for k, v in original.items() if k != "bookSourceGroup"},
                 )
+        self.assertEqual(sum(report["rejection_reason_counts"].values()), 16)
+        # Device-plan cookie-jar defaults must not leak into the local merge/import JSON.
+        for index in (2, 23, 30, 46, 47, 49, 94, 121, 134, 154, 169, 197, 207):
+            self.assertNotIn("enabledCookieJar", imported[index])
+            self.assertNotIn("enabledCookieJar", snapshot[index])
         # Local CLI entry point writes import + report without leaking rules in report.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1165,6 +1237,19 @@ class FullWorkflowAndKotlinContractTests(unittest.TestCase):
         self.assertIn('FULL_VALIDATION="${FULL_VALIDATION:-0}"', script)
         self.assertIn('FULL_BATCHES="${FULL_BATCHES:-}"', script)
         self.assertIn("run_full_validation()", script)
+        self.assertIn("local -a full_batch_ids=()", script)
+        self.assertIn('for batch_id in "${full_batch_ids[@]}"', script)
+        self.assertEqual(script.count('<<< "$selected_batches"'), 1)
+        pre_read = script.split("local -a full_batch_ids=()", 1)[1].split(
+            'for batch_id in "${full_batch_ids[@]}"', 1
+        )[0]
+        self.assertIn('done <<< "$selected_batches"', pre_read)
+        self.assertNotIn("adb ", pre_read)
+        batch_loop = script.split('for batch_id in "${full_batch_ids[@]}"', 1)[1].split(
+            "\n  done\n", 1
+        )[0]
+        self.assertIn("adb ", batch_loop)
+        self.assertNotIn("while IFS= read -r batch_id", batch_loop)
         self.assertIn("FULL_BATCH_POLICY_VERIFY", script)
         self.assertIn("io.legado.app.LegadoPilotFullBatchInstrumentedTest", script)
         self.assertIn("md3Mode full", script)
@@ -1213,10 +1298,20 @@ def emit(value):
 def connect(port):
     sock = socket.create_connection(("127.0.0.1", int(port)), 2)
     sock.close()
+def log_event(line):
+    log_path = env("FAKE_FULL_LOG_FILE", "")
+    if log_path:
+        with open(log_path, "a", encoding="utf-8") as handle:
+            handle.write(str(line) + "\\n")
 
 if not args:
     raise SystemExit(0)
 cmd = args[0]
+if cmd == "shell" and env("FAKE_FULL_DRAIN_STDIN", "0") == "1":
+    try:
+        sys.stdin.buffer.read()
+    except Exception:
+        pass
 if cmd == "root":
     raise SystemExit(0)
 if cmd == "install":
@@ -1271,6 +1366,9 @@ if cmd == "shell":
             if len(parts) != 2:
                 raise SystemExit(1)
             batch_id = parts[1].split(" ", 1)[0]
+            expected_parts = text.split("md3ExpectedSamples ", 1)
+            expected_count = expected_parts[1].split(" ", 1)[0] if len(expected_parts) == 2 else "?"
+            log_event(batch_id + " " + expected_count)
             if env("FAKE_FULL_FAIL_BATCH", "") == batch_id:
                 raise SystemExit(1)
             if env("FAKE_FULL_HIT_BATCH", "") == batch_id:
@@ -1348,7 +1446,8 @@ def small_snapshot():
 
 @unittest.skipUnless(BASH, "bash is required for full shell integration test")
 class FullShellIntegrationTests(unittest.TestCase):
-    def execute_full(self, leaky_batch2=False, env_overrides=None):
+    def execute_full(self, leaky_batch2=False, env_overrides=None, snapshot_data=None,
+                     batch_size=2, fixture_kinds=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             workspace = root / "workspace"
@@ -1368,23 +1467,32 @@ class FullShellIntegrationTests(unittest.TestCase):
             test_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "androidTest" / "app" / "debug"
             test_apk.mkdir(parents=True)
             (test_apk / "test.apk").write_bytes(b"apk")
-            snapshot = small_snapshot()
+            snapshot = snapshot_data if snapshot_data is not None else small_snapshot()
             snap_dir = workspace / "dist" / "refresh-20261220"
             snap_dir.mkdir(parents=True)
             snap_path = snap_dir / "legado-free-text-sources.json"
             snap_path.write_bytes(legado_full._json_bytes(snapshot))
             sha = hashlib.sha256(snap_path.read_bytes()).hexdigest()
-            plan = legado_full.build_full_plan(snapshot, sha, batch_size=2)
+            plan = legado_full.build_full_plan(snapshot, sha, batch_size=batch_size)
             (output / "full-plan.json").write_bytes(legado_full._json_bytes(plan))
             fixture_dir = root / "fixtures"
             fixture_dir.mkdir()
-            b1, b2 = [batch["batch_id"] for batch in plan["batches"]]
-            fixture1 = batch_summary(plan, b1, ["PASS", "HTTP_403"])
-            fixture2 = batch_summary(plan, b2, ["PASS"])
-            if leaky_batch2:
-                fixture2["cases"][0]["body"] = "RAW_FULL_SECRET_BODY"
-            (fixture_dir / f"{b1}.json").write_bytes(legado_full._json_bytes(fixture1))
-            (fixture_dir / f"{b2}.json").write_bytes(legado_full._json_bytes(fixture2))
+            batch_ids = [batch["batch_id"] for batch in plan["batches"]]
+            if fixture_kinds is None:
+                if snapshot_data is None:
+                    fixture_kinds = {
+                        batch_ids[0]: ["PASS", "HTTP_403"],
+                        batch_ids[1]: ["PASS"],
+                    }
+                else:
+                    fixture_kinds = {}
+            for batch_id in batch_ids:
+                fixture = batch_summary(plan, batch_id, fixture_kinds.get(batch_id))
+                if leaky_batch2 and len(batch_ids) > 1 and batch_id == batch_ids[1]:
+                    fixture["cases"][0]["body"] = "RAW_FULL_SECRET_BODY"
+                (fixture_dir / f"{batch_id}.json").write_bytes(
+                    legado_full._json_bytes(fixture)
+                )
             self_file = root / "self.json"
             self_file.write_text(json.dumps(self_summary_fixture()), encoding="utf-8")
             runner_temp = root / "runner-temp"
@@ -1396,6 +1504,7 @@ class FullShellIntegrationTests(unittest.TestCase):
             adb = fake_bin / "adb"
             adb.write_text(FAKE_ADB_FULL, encoding="utf-8", newline="\n")
             os.chmod(adb, 0o755)
+            log_file = root / "full-batch-log.txt"
             env = os.environ.copy()
             env.update({
                 "GITHUB_WORKSPACE": _bash_path(workspace),
@@ -1407,6 +1516,8 @@ class FullShellIntegrationTests(unittest.TestCase):
                 "FAKE_DEVICE_DIR": device_dir.as_posix(),
                 "FAKE_SELF_SUMMARY": self_file.as_posix(),
                 "FAKE_FULL_FIXTURE_DIR": fixture_dir.as_posix(),
+                "FAKE_FULL_DRAIN_STDIN": "1",
+                "FAKE_FULL_LOG_FILE": log_file.as_posix(),
             })
             if env_overrides:
                 env.update(env_overrides)
@@ -1416,6 +1527,7 @@ class FullShellIntegrationTests(unittest.TestCase):
             )
             proc = subprocess.run(
                 [BASH, "-lc", command], cwd=str(workspace), env=env,
+                stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=240,
             )
@@ -1426,11 +1538,17 @@ class FullShellIntegrationTests(unittest.TestCase):
                         "utf-8", errors="replace"
                     )
             raw_root_left = (runner_temp / "md3-pilot-raw").exists()
-            return proc, files, raw_root_left, (b1, b2)
+            log_text = log_file.read_text("utf-8") if log_file.is_file() else ""
+            return proc, files, raw_root_left, tuple(batch_ids), log_text
 
     def test_full_shell_success_batches_progress_report_and_no_raw_artifacts(self):
-        proc, files, raw_left, (b1, b2) = self.execute_full()
+        proc, files, raw_left, batches, log_text = self.execute_full()
+        b1, b2 = batches
         self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr, files.get("pilot-diagnostic.json")))
+        self.assertEqual(
+            log_text.strip().splitlines(),
+            [f"{b1} 2", f"{b2} 1"],
+        )
         self.assertFalse(raw_left)
         self.assertFalse((Path("pilot-samples.json")).exists())
         self.assertIn("pilot-diagnostic.json", files)
@@ -1487,7 +1605,8 @@ class FullShellIntegrationTests(unittest.TestCase):
             self.assertNotIn(forbidden, joined)
 
     def test_full_shell_fails_closed_on_leaky_batch_and_locates_failed_batch(self):
-        proc, files, raw_left, (b1, b2) = self.execute_full(leaky_batch2=True)
+        proc, files, raw_left, batches, _log_text = self.execute_full(leaky_batch2=True)
+        b1, b2 = batches
         self.assertNotEqual(proc.returncode, 0)
         self.assertFalse(raw_left)
         self.assertIn("Full batch summary failed verification", proc.stderr)
@@ -1509,7 +1628,7 @@ class FullShellIntegrationTests(unittest.TestCase):
         self.assertIn(b2, progress["missing_batches"])
 
     def test_full_shell_canary_hit_stops_batch_before_install(self):
-        proc, files, raw_left, (b1, b2) = self.execute_full(
+        proc, files, raw_left, _batches, _log_text = self.execute_full(
             env_overrides={"FAKE_FULL_HIT_BATCH": "batch_001"}
         )
         self.assertNotEqual(proc.returncode, 0)
@@ -1521,6 +1640,120 @@ class FullShellIntegrationTests(unittest.TestCase):
         self.assertNotIn("full-results.json", files)
         self.assertNotIn("full-gate.json", files)
         self.assertFalse(any(name.startswith("full-batches/") for name in files))
+
+    def test_full_shell_real_snapshot_ten_batches_drains_stdin_order_and_last_batch(self):
+        snapshot_data = json.loads(SNAPSHOT.read_text("utf-8"))
+        proc, files, raw_left, batches, log_text = self.execute_full(
+            snapshot_data=snapshot_data, batch_size=20
+        )
+        self.assertEqual(
+            proc.returncode, 0,
+            (proc.stdout, proc.stderr, files.get("pilot-diagnostic.json")),
+        )
+        self.assertFalse(raw_left)
+        expected_batches = [f"batch_{number:03d}" for number in range(1, 11)]
+        self.assertEqual(list(batches), expected_batches)
+        expected_log = [
+            f"{batch_id} {20 if index < 9 else 15}"
+            for index, batch_id in enumerate(expected_batches)
+        ]
+        self.assertEqual(log_text.strip().splitlines(), expected_log)
+        diagnostic = json.loads(files["pilot-diagnostic.json"])
+        self.assertEqual(
+            (diagnostic["stage"], diagnostic["result"], diagnostic["exit_code"]),
+            ("COMPLETE", "ok", 0),
+        )
+        progress = json.loads(files["full-progress.json"])
+        self.assertTrue(progress["complete"])
+        self.assertEqual(progress["completed_batches"], expected_batches)
+        self.assertEqual(progress["completed_sources"], 195)
+        self.assertEqual(progress["remaining_sources"], 0)
+        self.assertEqual(progress["missing_batches"], [])
+        self.assertEqual(progress["invalid_batches"], [])
+        gate = json.loads(files["full-gate.json"])
+        self.assertTrue(gate["ok"], gate)
+        self.assertEqual(gate["network_groups"], {"网络可达": 195, "网络异常": 0, "未判定": 0})
+        results = json.loads(files["full-results.json"])
+        self.assertEqual(len(results["results"]), 211)
+        self.assertEqual(
+            [entry["snapshot_index"] for entry in results["results"]],
+            list(range(211)),
+        )
+        last_batch = json.loads(files["full-batches/full-batch-batch_010.json"])
+        self.assertEqual(last_batch["batch_id"], "batch_010")
+        self.assertEqual(last_batch["summary"]["sample_total"], 15)
+        first_batch = json.loads(files["full-batches/full-batch-batch_001.json"])
+        self.assertEqual(first_batch["summary"]["sample_total"], 20)
+        for batch_id in expected_batches:
+            clean = json.loads(
+                files[f"full-batches/full-batch-{batch_id}.json"]
+            )
+            self.assertEqual(clean["batch_id"], batch_id)
+            self.assertEqual(
+                clean["summary"]["sample_total"],
+                20 if batch_id != "batch_010" else 15,
+            )
+
+    def test_full_shell_targeted_batches_and_failure_stop_with_stdin_drain(self):
+        snapshot_data = json.loads(SNAPSHOT.read_text("utf-8"))
+        proc, files, raw_left, _batches, log_text = self.execute_full(
+            snapshot_data=snapshot_data,
+            batch_size=20,
+            env_overrides={"FULL_BATCHES": "batch_007,batch_003"},
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse(raw_left)
+        self.assertEqual(
+            log_text.strip().splitlines(),
+            ["batch_003 20", "batch_007 20"],
+        )
+        progress = json.loads(files["full-progress.json"])
+        self.assertFalse(progress["complete"])
+        self.assertEqual(progress["completed_batches"], ["batch_003", "batch_007"])
+        self.assertEqual(progress["completed_sources"], 40)
+        self.assertIn("batch_001", progress["missing_batches"])
+        self.assertIn("full-batches/full-batch-batch_003.json", files)
+        self.assertIn("full-batches/full-batch-batch_007.json", files)
+        self.assertNotIn("full-batches/full-batch-batch_001.json", files)
+        self.assertNotIn("full-results.json", files)
+        failing_gate = json.loads(files["full-gate.json"])
+        self.assertFalse(failing_gate["ok"])
+        self.assertIn("batch_001", failing_gate["missing_batches"])
+        diagnostic = json.loads(files["pilot-diagnostic.json"])
+        self.assertEqual(
+            (diagnostic["stage"], diagnostic["result"], diagnostic["exit_code"]),
+            ("FULL_AGGREGATE", "failed", 1),
+        )
+
+        proc2, files2, raw_left2, _batches2, log_text2 = self.execute_full(
+            snapshot_data=snapshot_data,
+            batch_size=20,
+            env_overrides={"FAKE_FULL_FAIL_BATCH": "batch_004"},
+        )
+        self.assertNotEqual(proc2.returncode, 0)
+        self.assertFalse(raw_left2)
+        self.assertEqual(
+            log_text2.strip().splitlines(),
+            [
+                "batch_001 20", "batch_002 20", "batch_003 20", "batch_004 20",
+            ],
+        )
+        progress2 = json.loads(files2["full-progress.json"])
+        self.assertFalse(progress2["complete"])
+        self.assertEqual(
+            progress2["completed_batches"],
+            ["batch_001", "batch_002", "batch_003"],
+        )
+        self.assertEqual(progress2["failed_batch_id"], "batch_004")
+        self.assertEqual(progress2["next_batch_id"], "batch_004")
+        self.assertNotIn("full-batches/full-batch-batch_004.json", files2)
+        self.assertNotIn("full-batches/full-batch-batch_005.json", files2)
+        self.assertNotIn("full-results.json", files2)
+        diagnostic2 = json.loads(files2["pilot-diagnostic.json"])
+        self.assertEqual(
+            (diagnostic2["stage"], diagnostic2["result"], diagnostic2["exit_code"]),
+            ("FULL_BATCH_RESULT_CHECK", "failed", 1),
+        )
 
 if __name__ == "__main__":
     unittest.main()

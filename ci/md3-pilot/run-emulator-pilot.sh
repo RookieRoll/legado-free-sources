@@ -410,8 +410,20 @@ run_full_validation() {
   fi
   write_full_progress
 
+  # Snapshot the batch ids before iterating.  Do not use `while read ... <<<`
+  # around the loop: adb shell commands inside the loop inherit stdin and may
+  # consume the remaining here-string (skipping later batches).
+  local -a full_batch_ids=()
   while IFS= read -r batch_id; do
     [ -n "$batch_id" ] || continue
+    full_batch_ids+=("$batch_id")
+  done <<< "$selected_batches"
+  if [ "${#full_batch_ids[@]}" -eq 0 ]; then
+    echo "No full batches parsed; refusing sampling." >&2
+    exit 1
+  fi
+
+  for batch_id in "${full_batch_ids[@]}"; do
     CURRENT_FULL_BATCH="$batch_id"
     set_stage "FULL_BATCH_PREPARE"
     if ! read -r expected_count batch_timeout < <(python3 -B "$FULL_TOOLS" batch-meta \
@@ -545,7 +557,7 @@ run_full_validation() {
       "$RAW_DIR/full-batch-plan.json"
     CURRENT_FULL_BATCH=""
     write_full_progress --current-batch "$batch_id"
-  done <<< "$selected_batches"
+  done
 
   if ! canary_alive; then
     echo "Host canary listener stopped unexpectedly; full validation evidence rejected." >&2

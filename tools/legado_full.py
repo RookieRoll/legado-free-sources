@@ -396,13 +396,22 @@ def batch_samples_for(
             mode, _ = md3_pilot._mode_for_entry(source, entry, explore_url)
             if entry != planned["entry"] or mode != planned["mode"]:
                 raise ValueError("planned source binding changed")
+            device_source = copy.deepcopy(source)
+            # Official BookSource.kt defaults enabledCookieJar to true when the
+            # JSON field is absent.  The device plan is a private copy used only
+            # for this test process; make that default explicit false so the
+            # credential gate does not reject otherwise eligible sources.  An
+            # explicit true value is still rejected by eligibility above and
+            # the original snapshot/import JSON is never mutated.
+            if "enabledCookieJar" not in device_source:
+                device_source["enabledCookieJar"] = False
             samples.append({
                 "id": planned["id"],
                 "mode": mode,
                 "entry": entry,
                 "keyword": md3_pilot._sample_keyword(source) if entry == "search" else "",
                 "exploreUrl": explore_url if entry == "explore" else "",
-                "source": copy.deepcopy(source),
+                "source": device_source,
             })
         return samples
     raise ValueError(f"unknown batch id: {batch_id}")
