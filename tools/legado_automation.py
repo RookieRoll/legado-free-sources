@@ -21,7 +21,6 @@ import json
 import re
 import shutil
 import sys
-import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -231,6 +230,8 @@ def _update_readme(
     if candidate_summary:
         lines.append(
             f"- 本周/月度候选增入：{candidate_summary.get('accepted_total', 0)} 条（仅阅读 PASS）；"
+            f"当日单次实测存量 {candidate_summary.get('tested_existing_count', candidate_summary.get('base_total_sources', report['total_sources']))} 条、"
+            f"候选 {candidate_summary.get('tested_candidate_count', 0)} 条，丢弃 {candidate_summary.get('dropped_total', 0)} 条；"
             f"旧源保留 {candidate_summary.get('base_total_sources', report['total_sources'])} 条"
         )
     lines.extend([
@@ -339,31 +340,31 @@ def prepare_publish_candidate(
     if not isinstance(snapshot, list):
         raise ValueError("FULL_SNAPSHOT_NOT_ARRAY")
 
-    results, _base_gate = _validate_base_gate_and_results(base_sha, snapshot, results_path, gate_path)
     candidate_summary = None
     if candidate_packages:
-        validated = []
-        for package in candidate_packages:
-            validated.append(
-                legado_candidates.validate_candidate_package(
-                    snapshot_path,
-                    Path(package["source_export"]),
-                    Path(package["source_meta"]),
-                    package["kind"],
-                    Path(package["manifest"]),
-                    Path(package["results"]),
-                    Path(package["gate"]),
-                )
-            )
-        extended_snapshot, extended_results, candidate_summary = legado_candidates.combine_candidate_results(
-            snapshot, results, validated
+        if len(candidate_packages) != 1:
+            raise ValueError("SINGLE_DAILY_VALIDATION_REQUIRED")
+        package = candidate_packages[0]
+        validated = legado_candidates.validate_candidate_package(
+            snapshot_path,
+            Path(package["source_export"]),
+            Path(package["source_meta"]),
+            package["kind"],
+            Path(package["manifest"]),
+            Path(package["results"]),
+            Path(package["gate"]),
         )
-        final_snapshot = extended_snapshot
-        extended_sha = candidate_summary["extended_snapshot_sha256"]
-        merged, report = legado_full.merge_results(final_snapshot, extended_sha, extended_results)
+        final_snapshot, final_results, candidate_summary = legado_candidates.combine_tested_results(
+            snapshot, validated
+        )
+        final_sha = candidate_summary["published_snapshot_sha256"]
+        merged, report = legado_full.merge_results(final_snapshot, final_sha, final_results)
         if len(merged) != len(final_snapshot):
             raise ValueError("FULL_MERGE_CHANGED_SOURCE_COUNT")
     else:
+        if results_path is None or gate_path is None:
+            raise ValueError("FULL_RESULTS_OR_GATE_MISSING")
+        results, _base_gate = _validate_base_gate_and_results(base_sha, snapshot, results_path, gate_path)
         merged, report = legado_full.merge_results(snapshot, base_sha, results)
         if len(merged) != len(snapshot):
             raise ValueError("FULL_MERGE_CHANGED_SOURCE_COUNT")
@@ -409,6 +410,16 @@ def prepare_publish_candidate(
         "reading_status_counts": report["reading_status_counts"],
         "classification_counts": report["classification_counts"],
         "generated_at": report["generated_at"],
+        "tested_existing_count": (
+            candidate_summary.get("tested_existing_count", len(snapshot))
+            if candidate_summary else len(snapshot)
+        ),
+        "tested_candidate_count": (
+            candidate_summary.get("tested_candidate_count", 0) if candidate_summary else 0
+        ),
+        "candidate_accepted_total": (
+            candidate_summary.get("accepted_total", 0) if candidate_summary else 0
+        ),
         "candidate_summary": candidate_summary,
         "changed_files": list(FULL_PUBLISH_FILES),
         "publish_allowed": False,
@@ -593,11 +604,13 @@ def _synthetic_full_results(
     upstream_commit: str = "8cd66ced42bb8452ae811859b49bcd8c62be4049",
     seed: str = "20261224",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Build a valid sanitized result document for offline trial simulations.
+    """Build a deterministic sanitized result fixture for offline unit tests only.
 
-    It never evaluates any book source rule; it only exercises the merge,
-    candidate-acceptance and publish guards with deterministic PASS/rejected
-    metadata.  Rejected entries use the real rejection_reasons() code path.
+    Production and trial workflows never call this helper: the trial branch
+    runs the real official-engine legado-full.yml workflow on repo-real
+    candidate artifacts and passes those real artifacts to publish-prepare.
+    It never evaluates any book source rule; it only exercises merge,
+    PASS-only candidate acceptance, missing-result rejection and guards.
     """
     fail_candidate_indices = fail_candidate_indices or set()
     entries: list[dict[str, Any]] = []
@@ -686,117 +699,6 @@ def _synthetic_full_results(
     return results_doc, gate
 
 
-def find_same_day_calendar_tick() -> str:
-    """Return a real UTC tick whose Beijing date is both Saturday and day 1."""
-    day = datetime(2027, 1, 1, tzinfo=BEIJING_TZ)
-    for _ in range(800):
-        if day.weekday() == 5 and day.day == 1:
-            moment = day.replace(hour=3, minute=17).astimezone(timezone.utc)
-            return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-        day += timedelta(days=1)
-    raise ValueError("no Saturday/day-1 date found")
-
-
-def trial_simulate(base_dir: Path, now_utc: str | None = None) -> dict[str, Any]:
-    """Offline end-to-end trial: merged schedule, candidate extension, PASS-only
-    addition, simulated publish prepare and read-only trial guard."""
-    base_dir = Path(base_dir).resolve()
-    tick = now_utc or find_same_day_calendar_tick()
-    plan = build_schedule_plan(tick)
-    if plan["task_ids"] != ["full", "weekly_incremental", "monthly_history"]:
-        raise ValueError("TRIAL_SIMULATION_TICK_MUST_HAVE_MERGED_TASKS")
-    snapshot_path = base_dir / FULL_SNAPSHOT
-    base_raw = snapshot_path.read_bytes()
-    base_sha = _sha256_bytes(base_raw)
-    base_snapshot = json.loads(base_raw.decode("utf-8"))
-    base_anomalies = sum(1 for s in base_snapshot if md3_pilot._eligible(s) is not True)
-    candidate_snapshot, candidate_manifest = legado_candidates.prepare_candidate_extension(
-        snapshot_path, base_dir / legado_candidates.DEFAULT_EXPORT,
-        base_dir / legado_candidates.DEFAULT_META, "weekly",
-    )
-    candidate_raw = legado_candidates._json_bytes(candidate_snapshot)
-    candidate_sha = _sha256_bytes(candidate_raw)
-    if candidate_sha != candidate_manifest["snapshot_sha256"]:
-        raise ValueError("TRIAL_CANDIDATE_SHA_MISMATCH")
-    base_len = len(base_snapshot)
-    # Simulate one candidate failing reading (dropped) and all others PASS.
-    fail_indices = {base_len} if len(candidate_snapshot) > base_len else set()
-    candidate_results, candidate_gate = _synthetic_full_results(
-        candidate_snapshot, candidate_sha, fail_candidate_indices=fail_indices
-    )
-    base_results, base_gate = _synthetic_full_results(base_snapshot, base_sha)
-    with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        paths = {
-            "base_results": tmp / "base-results.json",
-            "base_gate": tmp / "base-gate.json",
-            "cand_results": tmp / "candidate-results.json",
-            "cand_gate": tmp / "candidate-gate.json",
-            "cand_manifest": tmp / "candidate-manifest.json",
-        }
-        _write_json(paths["base_results"], base_results)
-        _write_json(paths["base_gate"], base_gate)
-        _write_json(paths["cand_results"], candidate_results)
-        _write_json(paths["cand_gate"], candidate_gate)
-        _write_json(paths["cand_manifest"], candidate_manifest)
-        out = tmp / "prepared"
-        manifest = prepare_publish_candidate(
-            base_dir,
-            paths["base_results"],
-            paths["base_gate"],
-            out,
-            expected_base_sha=base_sha,
-            candidate_packages=[{
-                "kind": "weekly",
-                "source_export": base_dir / legado_candidates.DEFAULT_EXPORT,
-                "source_meta": base_dir / legado_candidates.DEFAULT_META,
-                "manifest": paths["cand_manifest"],
-                "results": paths["cand_results"],
-                "gate": paths["cand_gate"],
-            }],
-        )
-        prepared_snapshot = json.loads((out / FULL_SNAPSHOT).read_text("utf-8"))
-        prepared_anomalies = sum(1 for s in prepared_snapshot if md3_pilot._eligible(s) is not True)
-        old_prefix_preserved = (
-            [{k: v for k, v in s.items() if k != "bookSourceGroup"} for s in prepared_snapshot[:base_len]]
-            == [{k: v for k, v in s.items() if k != "bookSourceGroup"} for s in base_snapshot]
-        )
-        guard = verify_publish_guard(
-            base_sha=base_sha,
-            remote_sha=base_sha,
-            branch=TRIAL_BRANCH,
-            changed_files=manifest["changed_files"],
-            expected_groups=["full"],
-            trial=True,
-        )
-        default_check = legado_candidates.verify_default_artifacts(base_dir, base_dir)
-        if not old_prefix_preserved or prepared_anomalies != base_anomalies:
-            raise ValueError("TRIAL_BASE_ANOMALIES_NOT_PRESERVED")
-        if not guard["ok"] or guard["publish_allowed"] or guard["reason"] != "DRY_RUN_TRIAL_ONLY":
-            raise ValueError("TRIAL_GUARD_NOT_READ_ONLY")
-        summary = {
-            "schema_version": 1,
-            "kind": "legado-trial-simulation",
-            "now_utc": tick,
-            "schedule_task_ids": plan["task_ids"],
-            "schedule_merged_same_day": plan["merged_same_day"],
-            "schedule_unique_tasks": len(set(plan["task_ids"])) == len(plan["task_ids"]),
-            "base_total_sources": base_len,
-            "candidate_count": candidate_manifest["candidate_count"],
-            "candidate_failed_dropped": len(fail_indices),
-            "accepted_total": (manifest.get("candidate_summary") or {}).get("accepted_total", 0),
-            "published_total_sources": manifest["total_sources"],
-            "base_anomalies_preserved": prepared_anomalies,
-            "old_prefix_non_group_fields_preserved": old_prefix_preserved,
-            "publish_guard": guard,
-            "publish_allowed": guard["publish_allowed"],
-            "default_artifact_check": default_check,
-            "repo_snapshot_unchanged": _sha256_bytes(snapshot_path.read_bytes()) == base_sha,
-            "simulated_manifest": manifest,
-        }
-        return summary
-
-
 def _emit_github_output(path: Path | None, values: dict[str, str]) -> None:
     if path is None:
         return
@@ -821,8 +723,8 @@ def main(argv: list[str] | None = None) -> int:
 
     prep_parser = sub.add_parser("publish-prepare", help="prepare fixed-whitelist full publish candidate")
     prep_parser.add_argument("--base-dir", type=Path, required=True)
-    prep_parser.add_argument("--results", type=Path, required=True)
-    prep_parser.add_argument("--gate", type=Path, required=True)
+    prep_parser.add_argument("--results", type=Path)
+    prep_parser.add_argument("--gate", type=Path)
     prep_parser.add_argument("--out-dir", type=Path, required=True)
     prep_parser.add_argument("--expected-base-sha", default="")
     for flag in (
@@ -830,11 +732,6 @@ def main(argv: list[str] | None = None) -> int:
         "--candidate-source-export", "--candidate-source-meta", "--candidate-kind",
     ):
         prep_parser.add_argument(flag, action="append", default=[])
-
-    trial_parser = sub.add_parser("trial-simulate", help="offline merged-schedule + candidate-to-publish dry run")
-    trial_parser.add_argument("--base-dir", type=Path, default=Path("."))
-    trial_parser.add_argument("--now-utc", default="")
-    trial_parser.add_argument("--output", type=Path, required=True)
 
     apply_parser = sub.add_parser("publish-apply", help="copy prepared fixed-whitelist files into checkout")
     apply_parser.add_argument("--prepared-dir", type=Path, required=True)
@@ -894,6 +791,13 @@ def main(argv: list[str] | None = None) -> int:
             }
             for idx in range(len(lists[0]))
         ]
+        if packages:
+            if args.results is not None or args.gate is not None:
+                raise ValueError("candidate package already carries the single daily tested results/gate")
+            if len(packages) != 1:
+                raise ValueError("SINGLE_DAILY_VALIDATION_REQUIRED")
+        elif args.results is None or args.gate is None:
+            raise ValueError("FULL_RESULTS_OR_GATE_MISSING")
         manifest = prepare_publish_candidate(
             args.base_dir,
             args.results,
@@ -903,19 +807,6 @@ def main(argv: list[str] | None = None) -> int:
             candidate_packages=packages or None,
         )
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == "trial-simulate":
-        summary = trial_simulate(args.base_dir, args.now_utc or None)
-        _write_json(args.output, summary)
-        print(json.dumps({
-            "kind": summary["kind"],
-            "schedule_task_ids": summary["schedule_task_ids"],
-            "base_total_sources": summary["base_total_sources"],
-            "candidate_count": summary["candidate_count"],
-            "accepted_total": summary["accepted_total"],
-            "published_total_sources": summary["published_total_sources"],
-            "publish_allowed": summary["publish_allowed"],
-        }, ensure_ascii=False, indent=2))
         return 0
     if args.command == "publish-apply":
         written = apply_prepared_candidate(args.prepared_dir, args.base_dir)

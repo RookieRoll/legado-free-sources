@@ -11,7 +11,7 @@ import argparse
 import copy
 import hashlib
 import json
-import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ REFERENCE_HISTORY_STATUS_COUNTS = {
 }
 DEFAULT_EXPORT = "dist/legado-free-text-sources.json"
 DEFAULT_META = "dist/legado-free-text-sources.meta.json"
+CANDIDATE_KINDS = ("weekly", "history", "daily")
 DEFAULT_PUBLISH_FILES = (
     "dist/legado-free-text-sources.json",
     "dist/legado-free-text-sources.meta.json",
@@ -74,6 +75,141 @@ def _candidate_id(source: dict[str, Any], meta: dict[str, Any], offset: int) -> 
     return "cand_" + _sha256_bytes(raw)[:16] + f"_{offset}"
 
 
+def _source_identity(source: dict[str, Any]) -> str:
+    raw = json.dumps(source, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return _sha256_bytes(raw)
+
+
+def _origin_key(origin: dict[str, Any]) -> str:
+    return json.dumps(origin, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _normalize_origins(item: dict[str, Any], default_origins: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    raw = item.get("candidate_origins") if isinstance(item, dict) else None
+    origins = [copy.deepcopy(origin) for origin in raw if isinstance(origin, dict)] if isinstance(raw, list) else []
+    if not origins:
+        origins = copy.deepcopy(default_origins)
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for origin in origins:
+        key = _origin_key(origin)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(origin)
+    return deduped
+
+
+def _meta_rank(item: dict[str, Any]) -> tuple[float, int]:
+    try:
+        score = float(item.get("stability_score"))
+    except (TypeError, ValueError):
+        score = float("-inf")
+    evidence = item.get("evidence") if isinstance(item, dict) else None
+    samples = evidence.get("samples") if isinstance(evidence, dict) else None
+    return score, len(samples) if isinstance(samples, list) else 0
+
+
+def merge_candidate_sources(
+    source_packages: list[dict[str, Any]],
+) -> tuple[list[Any], list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    """Collect weekly/monthly sources, merge exact duplicates and retain origins.
+
+    Same-site different rules are intentionally kept for the shared
+    publication.select() ranking step in prepare_candidate_extension(); only
+    byte-identical source objects are collapsed here.  Every retained row keeps
+    a sanitized origin list (week/month and, for history, commit/path).
+    """
+    combined_sources: list[Any] = []
+    combined_items: list[dict[str, Any]] = []
+    index_by_identity: dict[str, int] = {}
+    candidate_id_identity: dict[str, str] = {}
+    origin_counts: dict[str, int] = {}
+    input_total = 0
+    exact_duplicates_merged = 0
+    package_summary: list[dict[str, Any]] = []
+    for package in source_packages:
+        kind = str(package.get("kind") or "")
+        if not kind:
+            raise ValueError("CANDIDATE_SOURCE_KIND_MISSING")
+        sources = package.get("sources") or []
+        items = package.get("items") or []
+        if not isinstance(sources, list) or not isinstance(items, list) or len(sources) != len(items):
+            raise ValueError("CANDIDATE_SOURCE_EXPORT_META_MISALIGNED")
+        default_origins = package.get("default_origins") or [
+            {"kind": kind, "origin": f"{kind}_source"}
+        ]
+        kind_rows = 0
+        for source, item in zip(sources, items):
+            if not isinstance(source, dict) or not isinstance(item, dict):
+                raise ValueError("CANDIDATE_SOURCE_MALFORMED")
+            input_total += 1
+            origins = _normalize_origins(item, default_origins)
+            cloned_item = copy.deepcopy(item)
+            cloned_item["candidate_origins"] = origins
+            identity = _source_identity(source)
+            if identity in index_by_identity:
+                existing_index = index_by_identity[identity]
+                existing_item = combined_items[existing_index]
+                merged_origins = _normalize_origins(existing_item, origins)
+                seen = {_origin_key(o) for o in merged_origins}
+                for origin in origins:
+                    if _origin_key(origin) not in seen:
+                        merged_origins.append(origin)
+                        seen.add(_origin_key(origin))
+                if _meta_rank(cloned_item) > _meta_rank(existing_item):
+                    combined_sources[existing_index] = copy.deepcopy(source)
+                    cloned_item["candidate_origins"] = merged_origins
+                    combined_items[existing_index] = cloned_item
+                else:
+                    existing_item["candidate_origins"] = merged_origins
+                exact_duplicates_merged += 1
+            else:
+                raw_cid = cloned_item.get("candidate_id")
+                if isinstance(raw_cid, str) and raw_cid.strip():
+                    prior_identity = candidate_id_identity.get(raw_cid)
+                    if prior_identity is not None and prior_identity != identity:
+                        new_cid = f"{raw_cid}__{identity[:8]}"
+                        suffix = 1
+                        while new_cid in candidate_id_identity:
+                            suffix += 1
+                            new_cid = f"{raw_cid}__{identity[:8]}_{suffix}"
+                        cloned_item["candidate_id"] = new_cid
+                        raw_cid = new_cid
+                    candidate_id_identity[raw_cid] = identity
+                index_by_identity[identity] = len(combined_sources)
+                combined_sources.append(copy.deepcopy(source))
+                combined_items.append(cloned_item)
+                kind_rows += 1
+        package_summary.append({
+            "kind": kind,
+            "source_count": len(sources),
+            "rows_new_to_combined": kind_rows,
+        })
+    for item in combined_items:
+        for origin in item.get("candidate_origins") or []:
+            kind = str(origin.get("kind") or "unknown")
+            origin_counts[kind] = origin_counts.get(kind, 0) + 1
+    meta_doc = {
+        "schema_version": 1,
+        "count": len(combined_items),
+        "items": combined_items,
+    }
+    manifest = {
+        "schema_version": 1,
+        "kind": "legado-daily-candidate-sources",
+        "source_packages": package_summary,
+        "input_source_total": input_total,
+        "combined_source_total": len(combined_sources),
+        "exact_duplicates_merged": exact_duplicates_merged,
+        "distinct_sites": len({k for s in combined_sources if isinstance(s, dict) for k in _source_keys(s)}),
+        "origin_counts": dict(sorted(origin_counts.items())),
+        "origin_tag_total": sum(origin_counts.values()),
+        "combined_sources_sha256": _sha256_bytes(_json_bytes(combined_sources)),
+        "combined_meta_sha256": _sha256_bytes(_json_bytes(meta_doc)),
+    }
+    return combined_sources, combined_items, meta_doc, manifest
+
+
 def _is_historical_anomaly(source: Any) -> bool:
     if not isinstance(source, dict):
         return True
@@ -90,6 +226,7 @@ def prepare_candidate_extension(
     source_export_path: Path,
     source_meta_path: Path,
     kind: str,
+    history_recovery: dict[str, Any] | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     """Build an extended-snapshot candidate list using existing strict gates.
 
@@ -99,7 +236,7 @@ def prepare_candidate_extension(
     credential/cookie/proxy restrictions.  Existing complete-snapshot sites and
     duplicates are rejected before the official Android engine sees the list.
     """
-    if kind not in ("weekly", "history"):
+    if kind not in CANDIDATE_KINDS:
         raise ValueError("unsupported candidate kind")
     base_raw = Path(base_snapshot_path).read_bytes()
     base_sha = _sha256_bytes(base_raw)
@@ -171,7 +308,11 @@ def prepare_candidate_extension(
             ):
                 reason = "READING_EVIDENCE_INCOMPLETE"
         if reason:
-            rejected.append({"candidate_id": cid, "reason": reason})
+            rejected.append({
+                "candidate_id": cid,
+                "reason": reason,
+                "origins": _normalize_origins(item, [{"kind": kind, "origin": f"{kind}_source"}]),
+            })
             continue
         candidates.append((copy.deepcopy(source), copy.deepcopy(item)))
         seen_keys.update(keys)
@@ -184,6 +325,7 @@ def prepare_candidate_extension(
             "candidate_index": len(base_snapshot) + offset,
             "entry": md3_pilot._choose_entry(source)[0],
             "mode": md3_pilot._mode_for_entry(source, *md3_pilot._choose_entry(source))[0],
+            "origins": _normalize_origins(item, [{"kind": kind, "origin": f"{kind}_source"}]),
         }
         for offset, (source, item) in enumerate(candidates)
     ]
@@ -217,7 +359,7 @@ def prepare_candidate_extension(
             if isinstance(s, dict)
         }
         anomalies = [s for s in base_snapshot if _is_historical_anomaly(s)]
-        manifest["historical_coverage"] = {
+        historical_coverage = {
             "coverage_scope": "repository_reproducible_rules_only",
             "partial_coverage": True,
             "reference_history_metadata_total": REFERENCE_HISTORY_METADATA_TOTAL,
@@ -226,7 +368,14 @@ def prepare_candidate_extension(
             "repo_base_complete_rules": len(base_snapshot),
             "repo_default_rules": len(export),
             "repo_recoverable_candidates": len(candidates),
+            "repo_rejected_candidates": len(rejected),
             "preserved_anomalies": len(anomalies),
+            "actual_scope": {
+                "complete_snapshot_rules": len(base_snapshot),
+                "default_and_recovered_source_rows": len(export),
+                "source_rows_after_filter": len(candidates),
+                "source_rows_rejected_after_filter": len(rejected),
+            },
             "missing_items": [
                 "frozen_per_candidate_rules_for_non_repo_history",
                 "cache/probe upstream raw candidate bins",
@@ -237,7 +386,186 @@ def prepare_candidate_extension(
             "no_private_local_path_dependency": True,
             "raw_history_uploaded": False,
         }
+        if history_recovery is not None:
+            historical_coverage["tracked_history_recovery"] = copy.deepcopy(history_recovery)
+        manifest["historical_coverage"] = historical_coverage
     return candidate_snapshot, manifest
+
+
+def _git_bytes(base_dir: Path, args: list[str]) -> bytes | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(base_dir), *args],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def recover_tracked_history(
+    base_dir: Path,
+    base_snapshot_path: Path,
+    default_export_path: Path,
+    default_meta_path: Path,
+) -> tuple[list[Any], list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    """Recover non-current rules from locally tracked git history.
+
+    Only the locally available git objects are read; no remote fetch or private
+    historical corpus is used.  Historical default export/meta pairs are bound
+    together, rows already in the current base/default lists are skipped, and
+    surviving non-current rows keep commit/path provenance for the shared
+    filter and official-engine run.
+    """
+    base_dir = Path(base_dir).resolve()
+    base_snapshot_path = Path(base_snapshot_path).resolve()
+    default_export_path = Path(default_export_path).resolve()
+    default_meta_path = Path(default_meta_path).resolve()
+    base_snapshot = json.loads(base_snapshot_path.read_text("utf-8"))
+    if not isinstance(base_snapshot, list):
+        raise ValueError("base snapshot must be an array")
+    current_export = json.loads(default_export_path.read_text("utf-8"))
+    current_meta = json.loads(default_meta_path.read_text("utf-8"))
+    current_items = current_meta.get("items") if isinstance(current_meta, dict) else None
+    if not isinstance(current_export, list) or not isinstance(current_items, list) or len(current_export) != len(current_items):
+        raise ValueError("source export and metadata are not aligned")
+    try:
+        rel_export = default_export_path.relative_to(base_dir).as_posix()
+        rel_meta = default_meta_path.relative_to(base_dir).as_posix()
+    except ValueError:
+        rel_export = ""
+        rel_meta = ""
+    current_origins = [{"kind": "history", "origin": "current_default"}]
+    current_package_items = []
+    for item in current_items:
+        cloned = copy.deepcopy(item)
+        cloned["candidate_origins"] = current_origins
+        current_package_items.append(cloned)
+    current_export_identities = {_source_identity(source) for source in current_export if isinstance(source, dict)}
+    base_identities = {_source_identity(source) for source in base_snapshot if isinstance(source, dict)}
+
+    inside = _git_bytes(base_dir, ["rev-parse", "--is-inside-work-tree"]) if rel_export else None
+    git_available = inside is not None and inside.strip() == b"true"
+    shallow = False
+    commit_count = 0
+    versions: list[dict[str, Any]] = []
+    historical_by_identity: dict[str, dict[str, Any]] = {}
+    historical_rows_seen = 0
+    existing_complete_skipped = 0
+    invalid_versions = 0
+    missing_reason: str | None = None
+    if git_available:
+        shallow_raw = _git_bytes(base_dir, ["rev-parse", "--is-shallow-repository"])
+        shallow = shallow_raw is not None and shallow_raw.strip() == b"true"
+        count_raw = _git_bytes(base_dir, ["rev-list", "--all", "--count"])
+        try:
+            commit_count = int(count_raw.decode("utf-8").strip()) if count_raw else 0
+        except ValueError:
+            commit_count = 0
+        commits_raw = _git_bytes(base_dir, ["rev-list", "--all", "--", rel_export])
+        commits = [line.strip() for line in (commits_raw or b"").decode("utf-8").splitlines() if line.strip()]
+        for commit in commits:
+            export_raw = _git_bytes(base_dir, ["show", f"{commit}:{rel_export}"])
+            meta_raw = _git_bytes(base_dir, ["show", f"{commit}:{rel_meta}"])
+            if export_raw is None or meta_raw is None:
+                invalid_versions += 1
+                continue
+            try:
+                old_sources = json.loads(export_raw.decode("utf-8"))
+                old_meta = json.loads(meta_raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                invalid_versions += 1
+                continue
+            old_items = old_meta.get("items") if isinstance(old_meta, dict) else None
+            if not isinstance(old_sources, list) or not isinstance(old_items, list) or len(old_sources) != len(old_items):
+                invalid_versions += 1
+                continue
+            versions.append({"commit": commit, "path": rel_export, "row_count": len(old_sources)})
+            for source, item in zip(old_sources, old_items):
+                if not isinstance(source, dict) or not isinstance(item, dict):
+                    continue
+                historical_rows_seen += 1
+                identity = _source_identity(source)
+                if identity in current_export_identities:
+                    continue
+                if identity in base_identities:
+                    existing_complete_skipped += 1
+                    continue
+                origin = {
+                    "kind": "history",
+                    "origin": "git_history",
+                    "commit": commit,
+                    "path": rel_export,
+                }
+                if identity not in historical_by_identity:
+                    cloned = copy.deepcopy(item)
+                    cloned["candidate_origins"] = [origin]
+                    historical_by_identity[identity] = {"source": copy.deepcopy(source), "item": cloned}
+                else:
+                    existing = historical_by_identity[identity]["item"]
+                    origins = existing.setdefault("candidate_origins", [])
+                    if origin not in origins:
+                        origins.append(origin)
+    else:
+        missing_reason = "LOCAL_GIT_HISTORY_UNAVAILABLE"
+
+    historical_sources = [entry["source"] for entry in historical_by_identity.values()]
+    historical_items = [entry["item"] for entry in historical_by_identity.values()]
+    packages = [{
+        "kind": "history",
+        "sources": current_export,
+        "items": current_package_items,
+    }]
+    if historical_sources:
+        packages.append({
+            "kind": "history",
+            "sources": historical_sources,
+            "items": historical_items,
+        })
+    combined_sources, combined_items, combined_meta, combined_manifest = merge_candidate_sources(packages)
+    if missing_reason is None and not historical_sources:
+        if shallow:
+            missing_reason = "LOCAL_SHALLOW_HISTORY_NO_EARLIER_TRACKED_RULE_VERSIONS"
+        else:
+            missing_reason = "NO_NON_CURRENT_TRACKED_RULE_VERSIONS"
+    report = {
+        "schema_version": 1,
+        "kind": "legado-history-git-recovery",
+        "status": "recovered" if historical_sources else ("unavailable" if not git_available else "no_non_current_tracked_rules"),
+        "repo_git_available": git_available,
+        "local_history_is_shallow": shallow,
+        "local_tracked_commit_count": commit_count,
+        "tracked_rule_versions_scanned": len(versions),
+        "tracked_rule_versions": versions,
+        "invalid_tracked_versions_skipped": invalid_versions,
+        "historical_rows_seen": historical_rows_seen,
+        "historical_non_current_unique_rules": len(historical_by_identity),
+        "historical_existing_complete_rows_skipped": existing_complete_skipped,
+        "historical_recovered_source_rows": len(historical_sources),
+        "repo_reproducible_source_rows_before_filter": len(combined_sources),
+        "source_merge": {
+            k: combined_manifest[k]
+            for k in (
+                "input_source_total",
+                "combined_source_total",
+                "exact_duplicates_merged",
+                "distinct_sites",
+                "origin_counts",
+                "origin_tag_total",
+            )
+        },
+        "missing_reason": missing_reason,
+        "missing_items": (
+            ["earlier tracked rule versions predate the local shallow clone boundary"]
+            if shallow and not historical_sources
+            else []
+        ),
+        "no_private_local_path_dependency": True,
+        "raw_history_uploaded": False,
+    }
+    return combined_sources, combined_items, combined_meta, report
 
 
 def _count_reasons(rows: list[dict[str, Any]]) -> dict[str, int]:
@@ -257,7 +585,15 @@ def validate_candidate_package(
     results_path: Path,
     gate_path: Path,
 ) -> dict[str, Any]:
-    """Bind one candidate validation result back to its recomputed rules."""
+    """Bind one official-engine validation result back to its recomputed rules.
+
+    In the daily single-run flow the result/gate snapshot is base + selected
+    candidates, tested once.  The return value separates existing base entries
+    from new candidate entries so publish keeps every base row (including old
+    anomalies) and only appends reading-PASS candidates.
+    """
+    if kind not in CANDIDATE_KINDS:
+        raise ValueError("unsupported candidate kind")
     candidate_snapshot, recomputed = prepare_candidate_extension(
         base_snapshot_path, source_export_path, source_meta_path, kind
     )
@@ -299,6 +635,7 @@ def validate_candidate_package(
     by_index = {entry["snapshot_index"]: entry for entry in results_doc["results"]}
     base_len = len(candidate_snapshot) - len(recomputed["candidates"])
     meta_by_index = {item["candidate_index"]: item for item in manifest.get("candidates", [])}
+    base_entries = [copy.deepcopy(by_index[index]) for index in range(base_len)]
     accepted: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
     for offset in range(len(recomputed["candidates"])):
@@ -327,12 +664,17 @@ def validate_candidate_package(
                 "reason": "READING_NOT_PASS" if state == "RAN" else f"STATE_{state}",
                 "reading_status": status,
                 "classification": classification,
+                "origins": info.get("origins", []),
             })
     return {
         "kind": kind,
         "manifest": manifest,
         "candidate_sha256": candidate_sha,
         "base_len": base_len,
+        "base_entries": base_entries,
+        "results_doc": copy.deepcopy(results_doc),
+        "tested_existing_count": base_len,
+        "tested_candidate_count": len(recomputed["candidates"]),
         "accepted": accepted,
         "dropped": dropped,
     }
@@ -419,6 +761,125 @@ def combine_candidate_results(
     return snapshot, results_doc, summary
 
 
+def combine_tested_results(
+    base_snapshot: list[Any],
+    package: dict[str, Any],
+) -> tuple[list[Any], dict[str, Any], dict[str, Any]]:
+    """Split one combined official-engine run into base results + PASS additions.
+
+    The single run covered base + all selected candidates exactly once.  Every
+    base row is retained with its own tested result; only candidates whose
+    reading status is PASS/OK/path_verified are appended.  Failed/UNVERIFIED
+    candidates stay in the sanitized dropped list and are absent from publish.
+    """
+    base_len = len(base_snapshot)
+    base_entries = package.get("base_entries")
+    if not isinstance(base_entries, list) or len(base_entries) != base_len:
+        raise ValueError("TESTED_BASE_RESULTS_MISSING_OR_MISALIGNED")
+    if package.get("base_len") != base_len:
+        raise ValueError("TESTED_BASE_LENGTH_MISMATCH")
+    entries_by_index = {
+        entry["snapshot_index"]: copy.deepcopy(entry)
+        for entry in base_entries
+        if isinstance(entry, dict) and isinstance(entry.get("snapshot_index"), int)
+    }
+    if set(entries_by_index) != set(range(base_len)):
+        raise ValueError("TESTED_BASE_RESULTS_MISSING_OR_DUPLICATED")
+    snapshot = copy.deepcopy(base_snapshot)
+    seen_keys = {key for source in base_snapshot if isinstance(source, dict) for key in _source_keys(source)}
+    accepted_summary: list[dict[str, Any]] = []
+    dropped_summary = list(package.get("dropped") or [])
+    for item in package.get("accepted") or []:
+        source = item["source"]
+        keys = _source_keys(source)
+        info = item.get("info") or {}
+        candidate_id = info.get("candidate_id")
+        if keys & seen_keys:
+            dropped_summary.append({
+                "candidate_id": candidate_id,
+                "candidate_index": item["index"],
+                "reason": "DUPLICATE_ACROSS_CANDIDATE_SETS",
+                "origins": info.get("origins", []),
+            })
+            continue
+        new_index = len(snapshot)
+        snapshot.append(copy.deepcopy(source))
+        entry = copy.deepcopy(item["entry"])
+        entry["snapshot_index"] = new_index
+        entries_by_index[new_index] = entry
+        seen_keys.update(keys)
+        accepted_summary.append({
+            "candidate_id": candidate_id,
+            "candidate_index": item["index"],
+            "snapshot_index": new_index,
+            "entry": info.get("entry"),
+            "mode": info.get("mode"),
+            "origins": info.get("origins", []),
+            "reading_status": "PASS",
+            "classification": "OK",
+            "network_verdict": legado_full.GROUP_REACHABLE,
+        })
+    ordered_entries = [entries_by_index[index] for index in range(len(snapshot))]
+    network_groups = {legado_full.GROUP_REACHABLE: 0, legado_full.GROUP_ABNORMAL: 0, legado_full.UNJUDGED: 0}
+    batch_ids: set[str] = set()
+    ran = rejected = 0
+    for entry in ordered_entries:
+        state = entry.get("state")
+        if state == "RAN":
+            ran += 1
+            verdict = entry.get("network_verdict") or legado_full.UNJUDGED
+            network_groups[verdict] = network_groups.get(verdict, 0) + 1
+            if isinstance(entry.get("batch_id"), str):
+                batch_ids.add(entry["batch_id"])
+        elif state == "REJECTED":
+            rejected += 1
+        else:
+            raise ValueError("TESTED_RESULT_STATE_INVALID")
+    results_template = package.get("results_doc") or {}
+    results_doc = {
+        "schema_version": 1,
+        "kind": legado_full.FULL_RESULTS_KIND,
+        "generated_at": results_template.get("generated_at"),
+        "snapshot_sha256": _sha256_bytes(_json_bytes(snapshot)),
+        "seed": results_template.get("seed"),
+        "upstream_commit": results_template.get("upstream_commit"),
+        "total_sources": len(snapshot),
+        "eligible_sources": ran,
+        "rejected_sources": rejected,
+        "batch_count": len(batch_ids),
+        "network_groups": network_groups,
+        "batches": [],
+        "results": ordered_entries,
+    }
+    final_sha = results_doc["snapshot_sha256"]
+    package_summary = {
+        "kind": package.get("kind"),
+        "candidate_sha256": package.get("candidate_sha256"),
+        "tested_existing_count": base_len,
+        "tested_candidate_count": package.get("tested_candidate_count", 0),
+        "candidate_count": package.get("manifest", {}).get("candidate_count"),
+        "accepted": accepted_summary,
+        "accepted_count": len(accepted_summary),
+        "dropped_count": len(dropped_summary),
+        "dropped": dropped_summary,
+    }
+    summary = {
+        "mode": "single_daily_run",
+        "base_total_sources": base_len,
+        "tested_existing_count": base_len,
+        "tested_candidate_count": package.get("tested_candidate_count", 0),
+        "candidate_count": package.get("tested_candidate_count", 0),
+        "accepted_total": len(accepted_summary),
+        "dropped_total": len(dropped_summary),
+        "published_total_sources": len(snapshot),
+        "extended_snapshot_sha256": final_sha,
+        "published_snapshot_sha256": final_sha,
+        "tested_snapshot_sha256": package.get("candidate_sha256"),
+        "packages": [package_summary],
+    }
+    return snapshot, results_doc, summary
+
+
 def history_coverage_report(base_dir: Path, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     base = Path(base_dir)
     base_snapshot = json.loads((base / "dist/refresh-20261220/legado-free-text-sources.json").read_text("utf-8"))
@@ -444,6 +905,8 @@ def history_coverage_report(base_dir: Path, manifest: dict[str, Any] | None = No
         "repo_base_complete_rules": len(base_snapshot),
         "repo_default_rules": len(default_export),
         "repo_reproducible_unique_rules": coverage.get("repo_reproducible_unique_rules"),
+        "actual_scope": coverage.get("actual_scope"),
+        "tracked_history_recovery": coverage.get("tracked_history_recovery"),
         "historical_metadata_baseline": baseline,
         "historical_coverage": coverage,
         "missing_reason": coverage.get("missing_reason"),
@@ -505,10 +968,26 @@ def main(argv: list[str] | None = None) -> int:
     prep.add_argument("--base-snapshot", type=Path, required=True)
     prep.add_argument("--source-export", type=Path, required=True)
     prep.add_argument("--source-meta", type=Path, required=True)
-    prep.add_argument("--kind", choices=("weekly", "history"), required=True)
+    prep.add_argument("--kind", choices=CANDIDATE_KINDS, required=True)
     prep.add_argument("--out-snapshot", type=Path, required=True)
     prep.add_argument("--manifest", type=Path, required=True)
     prep.add_argument("--history-coverage", type=Path)
+    prep.add_argument("--history-recovery", type=Path)
+
+    merge = sub.add_parser("merge-sources", help="collect weekly/monthly sources with origin records")
+    merge.add_argument("--output-dir", type=Path, required=True)
+    merge.add_argument("--manifest", type=Path, required=True)
+    merge.add_argument("--source-kind", action="append", default=[])
+    merge.add_argument("--source-export", action="append", default=[])
+    merge.add_argument("--source-meta", action="append", default=[])
+
+    recover = sub.add_parser("recover-history", help="recover non-current rules from locally tracked git history")
+    recover.add_argument("--base-dir", type=Path, default=Path("."))
+    recover.add_argument("--base-snapshot", type=Path, required=True)
+    recover.add_argument("--default-export", type=Path, required=True)
+    recover.add_argument("--default-meta", type=Path, required=True)
+    recover.add_argument("--output-dir", type=Path, required=True)
+    recover.add_argument("--report", type=Path, required=True)
 
     hist = sub.add_parser("history-coverage", help="write sanitized partial-coverage monthly report")
     hist.add_argument("--base-dir", type=Path, default=Path("."))
@@ -525,8 +1004,12 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "prepare-snapshot":
+        history_recovery = None
+        if args.history_recovery is not None:
+            history_recovery = json.loads(Path(args.history_recovery).read_text("utf-8"))
         snapshot, manifest = prepare_candidate_extension(
-            args.base_snapshot, args.source_export, args.source_meta, args.kind
+            args.base_snapshot, args.source_export, args.source_meta, args.kind,
+            history_recovery=history_recovery,
         )
         args.out_snapshot.parent.mkdir(parents=True, exist_ok=True)
         args.out_snapshot.write_bytes(_json_bytes(snapshot))
@@ -534,6 +1017,43 @@ def main(argv: list[str] | None = None) -> int:
         if args.history_coverage is not None:
             _write_json(args.history_coverage, history_coverage_report(args.base_dir, manifest))
         print(json.dumps({k: manifest[k] for k in ("kind", "base_total_sources", "candidate_count", "total_sources", "snapshot_sha256", "rejected_reasons")}, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "merge-sources":
+        if not (len(args.source_kind) == len(args.source_export) == len(args.source_meta)):
+            raise ValueError("merge-sources flags must be supplied in matching groups")
+        source_packages = []
+        for kind, export_path, meta_path in zip(args.source_kind, args.source_export, args.source_meta):
+            sources = json.loads(Path(export_path).read_text("utf-8"))
+            meta_doc = json.loads(Path(meta_path).read_text("utf-8"))
+            items = meta_doc.get("items") if isinstance(meta_doc, dict) else None
+            if not isinstance(sources, list) or not isinstance(items, list):
+                raise ValueError("CANDIDATE_SOURCE_INVALID")
+            source_packages.append({"kind": kind, "sources": sources, "items": items})
+        combined_sources, combined_items, combined_meta, manifest = merge_candidate_sources(source_packages)
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "export.json").write_bytes(_json_bytes(combined_sources))
+        (output_dir / "meta.json").write_bytes(_json_bytes(combined_meta))
+        _write_json(args.manifest, manifest)
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "recover-history":
+        sources, items, meta_doc, report = recover_tracked_history(
+            args.base_dir, args.base_snapshot, args.default_export, args.default_meta
+        )
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "export.json").write_bytes(_json_bytes(sources))
+        (output_dir / "meta.json").write_bytes(_json_bytes(meta_doc))
+        _write_json(args.report, report)
+        print(json.dumps({
+            k: report[k]
+            for k in (
+                "status", "repo_git_available", "local_history_is_shallow",
+                "tracked_rule_versions_scanned", "historical_recovered_source_rows",
+                "repo_reproducible_source_rows_before_filter", "missing_reason",
+            )
+        }, ensure_ascii=False, indent=2))
         return 0
     if args.command == "history-coverage":
         manifest = None

@@ -67,14 +67,6 @@ jobs:
           path: automation-output/automation-plan.json
           retention-days: 1
 
-  full-validation:
-    name: Daily full validation (read-only, official engine)
-    needs: plan
-    if: needs.plan.outputs.has_full == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/legado-full.yml
-
   weekly-incremental:
     name: Saturday multi-channel incremental search (read-only)
     needs: plan
@@ -156,23 +148,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  weekly-candidate-validation:
-    name: Saturday candidates official-engine isolated validation (read-only)
-    needs:
-      - plan
-      - weekly-incremental
-    if: |
-      needs.plan.outputs.has_weekly == 'true' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'schedule'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/legado-full.yml
-    with:
-      candidate_artifact: legado-weekly-${{ github.run_id }}-${{ github.run_attempt }}
-      candidate_kind: weekly
-      artifact_suffix: -weekly
-
   monthly-history:
     name: Monthly repo-reproducible history recheck preparation (read-only, partial coverage explicit)
     needs: plan
@@ -185,29 +160,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      has_candidates: ${{ steps.history.outputs.has_candidates }}
       candidate_count: ${{ steps.history.outputs.candidate_count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Build repository-reproducible history recheck queue and coverage report
+      - name: Recover tracked historical rules and build repository-reproducible recheck queue
         id: history
         run: |
           set -euo pipefail
           mkdir -p automation-output/candidate-source
-          cp dist/legado-free-text-sources.json automation-output/candidate-source/export.json
-          cp dist/legado-free-text-sources.meta.json automation-output/candidate-source/meta.json
+          python -B tools/legado_candidates.py recover-history \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --default-export dist/legado-free-text-sources.json \
+            --default-meta dist/legado-free-text-sources.meta.json \
+            --output-dir automation-output/candidate-source \
+            --report automation-output/monthly-history-recovery.json
           python -B tools/legado_candidates.py prepare-snapshot \
             --base-dir . \
             --base-snapshot "$FULL_SNAPSHOT" \
-            --source-export dist/legado-free-text-sources.json \
-            --source-meta dist/legado-free-text-sources.meta.json \
+            --source-export automation-output/candidate-source/export.json \
+            --source-meta automation-output/candidate-source/meta.json \
             --kind history \
+            --history-recovery automation-output/monthly-history-recovery.json \
             --out-snapshot automation-output/history-candidate-snapshot.json \
             --manifest automation-output/history-candidate-manifest.json \
             --history-coverage automation-output/monthly-history-status.json
@@ -216,9 +197,7 @@ jobs:
             --output automation-output/monthly-history-frozen-status.json
           candidate_count=$(python -c 'import json; print(json.load(open("automation-output/history-candidate-manifest.json"))["candidate_count"])')
           echo "candidate_count=$candidate_count" >> "$GITHUB_OUTPUT"
-          if [ "$candidate_count" -gt 0 ]; then echo "has_candidates=true" >> "$GITHUB_OUTPUT"; else echo "has_candidates=false" >> "$GITHUB_OUTPUT"; fi
-      - name: Upload repo-reproducible history candidate source for official-engine validation
-        if: steps.history.outputs.has_candidates == 'true'
+      - name: Upload repo-reproducible history candidate source for daily merged validation
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legado-history-${{ github.run_id }}-${{ github.run_attempt }}
@@ -226,6 +205,7 @@ jobs:
             automation-output/candidate-source/export.json
             automation-output/candidate-source/meta.json
             automation-output/history-candidate-manifest.json
+            automation-output/monthly-history-recovery.json
           if-no-files-found: error
           retention-days: 1
       - name: Upload sanitized monthly history coverage status
@@ -237,46 +217,131 @@ jobs:
             automation-output/monthly-history-status.json
             automation-output/monthly-history-frozen-status.json
             automation-output/history-candidate-manifest.json
+            automation-output/monthly-history-recovery.json
           if-no-files-found: warn
           retention-days: 7
 
-  monthly-history-validation:
-    name: Monthly recoverable candidates official-engine isolated validation (read-only)
+  prepare-daily-candidates:
+    name: Collect weekly/monthly candidates once per day (read-only)
     needs:
       - plan
+      - weekly-incremental
       - monthly-history
     if: |
-      needs.plan.outputs.has_monthly == 'true' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'schedule' &&
-      needs.monthly-history.outputs.has_candidates == 'true'
+      always() &&
+      needs.plan.result == 'success' &&
+      (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
+      (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download weekly candidate source if due
+        if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-incremental.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-weekly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/weekly-source
+      - name: Download monthly history candidate source if due
+        if: needs.plan.outputs.has_monthly == 'true' && needs.monthly-history.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-history-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/history-source
+      - name: Merge same-day sources with origin records and same-site best gate
+        env:
+          HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
+          WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
+          HAS_MONTHLY: ${{ needs.plan.outputs.has_monthly }}
+          MONTHLY_RESULT: ${{ needs.monthly-history.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p automation-output/daily-candidate-source
+          SOURCE_ARGS=()
+          if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ]; then
+            W_EXPORT=$(find "$RUNNER_TEMP/weekly-source" -type f -name export.json -print -quit)
+            W_META=$(find "$RUNNER_TEMP/weekly-source" -type f -name meta.json -print -quit)
+            test -n "$W_EXPORT" && test -n "$W_META"
+            SOURCE_ARGS+=(--source-kind weekly --source-export "$W_EXPORT" --source-meta "$W_META")
+          fi
+          if [ "$HAS_MONTHLY" = "true" ] && [ "$MONTHLY_RESULT" = "success" ]; then
+            H_EXPORT=$(find "$RUNNER_TEMP/history-source" -type f -name export.json -print -quit)
+            H_META=$(find "$RUNNER_TEMP/history-source" -type f -name meta.json -print -quit)
+            test -n "$H_EXPORT" && test -n "$H_META"
+            SOURCE_ARGS+=(--source-kind history --source-export "$H_EXPORT" --source-meta "$H_META")
+          fi
+          if [ ${#SOURCE_ARGS[@]} -gt 0 ]; then
+            python -B tools/legado_candidates.py merge-sources \
+              --output-dir automation-output/daily-candidate-source \
+              --manifest automation-output/daily-candidate-source.json \
+              "${SOURCE_ARGS[@]}"
+          else
+            python -B tools/legado_candidates.py merge-sources \
+              --output-dir automation-output/daily-candidate-source \
+              --manifest automation-output/daily-candidate-source.json
+          fi
+          python -B tools/legado_candidates.py prepare-snapshot \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --source-export automation-output/daily-candidate-source/export.json \
+            --source-meta automation-output/daily-candidate-source/meta.json \
+            --kind daily \
+            --out-snapshot automation-output/daily-candidate-snapshot.json \
+            --manifest automation-output/daily-candidate-manifest.json
+      - name: Upload one combined daily candidate source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            automation-output/daily-candidate-source/export.json
+            automation-output/daily-candidate-source/meta.json
+            automation-output/daily-candidate-source.json
+            automation-output/daily-candidate-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
+  full-validation:
+    name: Daily single official-engine validation (base + selected candidates, read-only)
+    needs:
+      - plan
+      - prepare-daily-candidates
+    if: |
+      always() &&
+      needs.plan.outputs.has_full == 'true' &&
+      needs.prepare-daily-candidates.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/legado-full.yml
     with:
-      candidate_artifact: legado-history-${{ github.run_id }}-${{ github.run_attempt }}
-      candidate_kind: history
-      artifact_suffix: -history
+      candidate_artifact: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+      candidate_kind: daily
+      artifact_suffix: -daily
 
   publish:
     name: Publish verified files to default branch (minimal write permission)
     needs:
       - plan
+      - prepare-daily-candidates
       - full-validation
       - weekly-incremental
-      - weekly-candidate-validation
       - monthly-history
-      - monthly-history-validation
     if: |
       always() &&
       github.ref == 'refs/heads/main' &&
       github.event_name == 'schedule' &&
       needs.plan.result == 'success' &&
+      needs.prepare-daily-candidates.result == 'success' &&
       needs.full-validation.result == 'success' &&
       (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
-      (needs.weekly-candidate-validation.result == 'success' || needs.weekly-candidate-validation.result == 'skipped') &&
-      (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped') &&
-      (needs.monthly-history-validation.result == 'success' || needs.monthly-history-validation.result == 'skipped')
+      (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
     permissions:
       contents: write
     environment: legado-automation-publish
@@ -294,10 +359,15 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Download sanitized daily full validation results
+      - name: Download combined daily candidate source
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}
+          name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/daily-candidates-download
+      - name: Download sanitized daily full validation results (single official-engine run)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily
           path: ${{ runner.temp }}/full-download
       - name: Download fixed-whitelist weekly candidate if due
         if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-incremental.result == 'success'
@@ -305,25 +375,10 @@ jobs:
         with:
           name: legado-weekly-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/weekly-download
-      - name: Download weekly candidate validation results if due
-        if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-candidate-validation.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-weekly
-          path: ${{ runner.temp }}/full-weekly-download
-      - name: Download monthly history validation results if due
-        if: needs.plan.outputs.has_monthly == 'true' && needs.monthly-history-validation.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-history
-          path: ${{ runner.temp }}/full-history-download
       - name: Prepare full snapshot candidate and enforce guards
         env:
           HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
           WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
-          WEEKLY_VALIDATION_RESULT: ${{ needs.weekly-candidate-validation.result }}
-          HAS_MONTHLY: ${{ needs.plan.outputs.has_monthly }}
-          MONTHLY_VALIDATION_RESULT: ${{ needs.monthly-history-validation.result }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin main
@@ -331,32 +386,23 @@ jobs:
           BASE_SHA="${{ github.sha }}"
           RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
           GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
-          test -n "$RESULTS"
-          test -n "$GATE"
+          MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
+          EXPORT=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name export.json -print -quit)
+          META=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name meta.json -print -quit)
+          for required in RESULTS GATE MANIFEST EXPORT META; do
+            if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
+          done
           rm -rf "$RUNNER_TEMP/publish-prepared"
-          CAND_ARGS=()
-          if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ] && [ "$WEEKLY_VALIDATION_RESULT" = "success" ]; then
-            W_RESULTS=$(find "$RUNNER_TEMP/full-weekly-download" -type f -name full-results.json -print -quit)
-            W_GATE=$(find "$RUNNER_TEMP/full-weekly-download" -type f -name full-gate.json -print -quit)
-            W_MANIFEST=$(find "$RUNNER_TEMP/full-weekly-download" -type f -name candidate-manifest.json -print -quit)
-            W_EXPORT=$(find "$RUNNER_TEMP/weekly-download" -type f -name export.json -print -quit)
-            W_META=$(find "$RUNNER_TEMP/weekly-download" -type f -name meta.json -print -quit)
-            test -n "$W_RESULTS" && test -n "$W_GATE" && test -n "$W_MANIFEST"
-            test -n "$W_EXPORT" && test -n "$W_META"
-            CAND_ARGS+=(--candidate-results "$W_RESULTS" --candidate-gate "$W_GATE" --candidate-manifest "$W_MANIFEST" --candidate-source-export "$W_EXPORT" --candidate-source-meta "$W_META" --candidate-kind weekly)
-          fi
-          if [ "$HAS_MONTHLY" = "true" ] && [ "$MONTHLY_VALIDATION_RESULT" = "success" ]; then
-            H_RESULTS=$(find "$RUNNER_TEMP/full-history-download" -type f -name full-results.json -print -quit)
-            H_GATE=$(find "$RUNNER_TEMP/full-history-download" -type f -name full-gate.json -print -quit)
-            H_MANIFEST=$(find "$RUNNER_TEMP/full-history-download" -type f -name candidate-manifest.json -print -quit)
-            test -n "$H_RESULTS" && test -n "$H_GATE" && test -n "$H_MANIFEST"
-            CAND_ARGS+=(--candidate-results "$H_RESULTS" --candidate-gate "$H_GATE" --candidate-manifest "$H_MANIFEST" --candidate-source-export dist/legado-free-text-sources.json --candidate-source-meta dist/legado-free-text-sources.meta.json --candidate-kind history)
-          fi
-          if [ ${#CAND_ARGS[@]} -gt 0 ]; then
-            python -B tools/legado_automation.py publish-prepare --base-dir . --results "$RESULTS" --gate "$GATE" --out-dir "$RUNNER_TEMP/publish-prepared" --expected-base-sha "$BASE_SHA" "${CAND_ARGS[@]}"
-          else
-            python -B tools/legado_automation.py publish-prepare --base-dir . --results "$RESULTS" --gate "$GATE" --out-dir "$RUNNER_TEMP/publish-prepared" --expected-base-sha "$BASE_SHA"
-          fi
+          python -B tools/legado_automation.py publish-prepare \
+            --base-dir . \
+            --out-dir "$RUNNER_TEMP/publish-prepared" \
+            --expected-base-sha "$BASE_SHA" \
+            --candidate-results "$RESULTS" \
+            --candidate-gate "$GATE" \
+            --candidate-manifest "$MANIFEST" \
+            --candidate-source-export "$EXPORT" \
+            --candidate-source-meta "$META" \
+            --candidate-kind daily
           python -B tools/legado_automation.py publish-apply --prepared-dir "$RUNNER_TEMP/publish-prepared" --base-dir .
           if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ]; then
             rm -rf "$RUNNER_TEMP/weekly-normalized"

@@ -12,9 +12,9 @@ on:
         default: ''
         type: string
       candidate_kind:
-        description: '候选来源类型 weekly 或 history'
+        description: '候选来源类型 daily（周/月合并）、weekly 或 history'
         required: false
-        default: 'weekly'
+        default: 'daily'
         type: string
       artifact_suffix:
         description: '制品名后缀，用于同一 run 区分日常/周候选/月候选验证'

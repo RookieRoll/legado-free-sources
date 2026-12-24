@@ -37,6 +37,8 @@ jobs:
       run_key: ${{ steps.plan.outputs.run_key }}
       tasks: ${{ steps.plan.outputs.tasks }}
       has_full: ${{ steps.plan.outputs.has_full }}
+      has_weekly: ${{ steps.plan.outputs.has_weekly }}
+      has_monthly: ${{ steps.plan.outputs.has_monthly }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -45,10 +47,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Plan once for the simulated Beijing day
+      - name: Plan once for the simulated Saturday/month-start Beijing day
         id: plan
         env:
-          PLAN_NOW_UTC: ${{ github.event.inputs.now_utc || '' }}
+          # Default rehearsal tick is a real Beijing Saturday + day 1
+          # (2027-05-01 03:17 Asia/Shanghai) so both weekly and monthly
+          # candidates are collected once and validated once together.
+          PLAN_NOW_UTC: ${{ github.event.inputs.now_utc || '2027-04-30T19:17:00Z' }}
         run: |
           set -euo pipefail
           mkdir -p trial-output
@@ -58,37 +63,105 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
           python -B -m unittest discover -s tests -v
           python -B tools/check_output.py
-      - name: Simulate merged Saturday/month-start schedule and candidate-to-publish dry run
-        run: |
-          set -euo pipefail
-          python -B tools/legado_automation.py trial-simulate \
-            --base-dir . \
-            --output trial-output/trial-simulation.json
-          python -B tools/legado_candidates.py verify-default-artifacts \
-            --source-dir . \
-            --base-dir . \
-            --output trial-output/default-artifacts.json
       - name: Upload sanitized trial plan
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legado-trial-plan-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            trial-output/automation-plan.json
-            trial-output/trial-simulation.json
-            trial-output/default-artifacts.json
+          path: trial-output/automation-plan.json
           retention-days: 7
 
-  full-validation:
-    name: Trial end-to-end full validation (read-only)
+  prepare-candidates:
+    name: Build repo-real weekly/monthly candidate source for trial (read-only)
     needs: plan
     permissions:
       contents: read
-    uses: ./.github/workflows/legado-full.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Collect repo-real weekly and history sources with origins and same-site gate
+        run: |
+          set -euo pipefail
+          mkdir -p \
+            trial-output/candidate-sources/weekly \
+            trial-output/candidate-sources/history \
+            trial-output/daily-candidate-source
+          cp dist/legado-free-text-sources.json trial-output/candidate-sources/weekly/export.json
+          cp dist/legado-free-text-sources.meta.json trial-output/candidate-sources/weekly/meta.json
+          python -B tools/legado_candidates.py recover-history \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --default-export dist/legado-free-text-sources.json \
+            --default-meta dist/legado-free-text-sources.meta.json \
+            --output-dir trial-output/candidate-sources/history \
+            --report trial-output/history-recovery.json
+          python -B tools/legado_candidates.py merge-sources \
+            --output-dir trial-output/daily-candidate-source \
+            --manifest trial-output/daily-candidate-source.json \
+            --source-kind weekly \
+            --source-export trial-output/candidate-sources/weekly/export.json \
+            --source-meta trial-output/candidate-sources/weekly/meta.json \
+            --source-kind history \
+            --source-export trial-output/candidate-sources/history/export.json \
+            --source-meta trial-output/candidate-sources/history/meta.json
+          python -B tools/legado_candidates.py prepare-snapshot \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --source-export trial-output/daily-candidate-source/export.json \
+            --source-meta trial-output/daily-candidate-source/meta.json \
+            --kind daily \
+            --out-snapshot trial-output/daily-candidate-snapshot.json \
+            --manifest trial-output/daily-candidate-manifest.json
+          python - <<'PY'
+          import json
+          manifest = json.load(open("trial-output/daily-candidate-manifest.json", encoding="utf-8"))
+          assert manifest["candidate_count"] > 0, "trial must exercise repo-real recoverable candidates"
+          assert all(candidate.get("origins") for candidate in manifest["candidates"]), manifest["candidates"][:1]
+          print(json.dumps({
+              "base_total_sources": manifest["base_total_sources"],
+              "candidate_count": manifest["candidate_count"],
+              "total_sources": manifest["total_sources"],
+              "rejected_reasons": manifest["rejected_reasons"],
+          }, ensure_ascii=False))
+          PY
+      - name: Upload repo-real combined trial candidate source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-trial-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            trial-output/daily-candidate-source/export.json
+            trial-output/daily-candidate-source/meta.json
+            trial-output/daily-candidate-source.json
+            trial-output/daily-candidate-manifest.json
+            trial-output/history-recovery.json
+          if-no-files-found: error
+          retention-days: 1
 
-  dry-run-publish:
-    name: Trial publish dry-run without write permission
+  full-validation:
+    name: Trial end-to-end official-engine validation (repo-real base + candidates, read-only)
     needs:
       - plan
+      - prepare-candidates
+    permissions:
+      contents: read
+    uses: ./.github/workflows/legado-full.yml
+    with:
+      candidate_artifact: legado-trial-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+      candidate_kind: daily
+      artifact_suffix: -trial
+
+  dry-run-publish:
+    name: Trial publish dry-run from real engine artifacts without write permission
+    needs:
+      - plan
+      - prepare-candidates
       - full-validation
     permissions:
       contents: read
@@ -102,26 +175,50 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Download sanitized full validation results
+      - name: Download real official-engine full validation results
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-trial
           path: ${{ runner.temp }}/full-download
+      - name: Download repo-real combined trial candidate source
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-trial-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidates-download
       - name: Prepare candidate in private temp dir and dry-run guard
         run: |
           set -euo pipefail
           mkdir -p trial-output
           RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
           GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
-          test -n "$RESULTS"
-          test -n "$GATE"
+          MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
+          EXPORT=$(find "$RUNNER_TEMP/candidates-download" -type f -name export.json -print -quit)
+          META=$(find "$RUNNER_TEMP/candidates-download" -type f -name meta.json -print -quit)
+          SOURCE_SUMMARY=$(find "$RUNNER_TEMP/candidates-download" -type f -name daily-candidate-source.json -print -quit)
+          CANDIDATE_PREVIEW=$(find "$RUNNER_TEMP/candidates-download" -type f -name daily-candidate-manifest.json -print -quit)
+          HISTORY_RECOVERY=$(find "$RUNNER_TEMP/candidates-download" -type f -name history-recovery.json -print -quit)
+          for required in RESULTS GATE MANIFEST EXPORT META SOURCE_SUMMARY CANDIDATE_PREVIEW HISTORY_RECOVERY; do
+            if [ -z "${!required}" ]; then echo "TRIAL_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
+          done
+          cp "$SOURCE_SUMMARY" trial-output/daily-candidate-source.json
+          cp "$CANDIDATE_PREVIEW" trial-output/daily-candidate-manifest.json
+          cp "$MANIFEST" trial-output/full-candidate-manifest.json
+          cp "$HISTORY_RECOVERY" trial-output/history-recovery.json
+          python -B tools/legado_candidates.py verify-default-artifacts \
+            --source-dir . \
+            --base-dir . \
+            --output trial-output/default-artifacts.json
           rm -rf "$RUNNER_TEMP/trial-publish"
           python -B tools/legado_automation.py publish-prepare \
             --base-dir . \
-            --results "$RESULTS" \
-            --gate "$GATE" \
             --out-dir "$RUNNER_TEMP/trial-publish" \
-            --expected-base-sha "$GITHUB_SHA"
+            --expected-base-sha "$GITHUB_SHA" \
+            --candidate-results "$RESULTS" \
+            --candidate-gate "$GATE" \
+            --candidate-manifest "$MANIFEST" \
+            --candidate-source-export "$EXPORT" \
+            --candidate-source-meta "$META" \
+            --candidate-kind daily
           cp "$RUNNER_TEMP/trial-publish/publish-manifest.json" trial-output/publish-manifest.json
           ARGS=(
             --base-sha "$GITHUB_SHA"
@@ -137,18 +234,43 @@ jobs:
           python -B tools/legado_automation.py publish-guard "${ARGS[@]}"
           python - <<'PY'
           import json
-          guard = json.load(open("trial-output/publish-guard.json", encoding="utf-8"))
-          assert guard["trial"] is True
-          assert guard["publish_allowed"] is False
-          assert guard["reason"] == "DRY_RUN_TRIAL_ONLY"
-          print(json.dumps(guard, ensure_ascii=False))
+          import pathlib
+          guard = json.loads(pathlib.Path("trial-output/publish-guard.json").read_text("utf-8"))
+          manifest = json.loads(pathlib.Path("trial-output/publish-manifest.json").read_text("utf-8"))
+          preview = json.loads(pathlib.Path("trial-output/daily-candidate-manifest.json").read_text("utf-8"))
+          full = json.loads(pathlib.Path("trial-output/full-candidate-manifest.json").read_text("utf-8"))
+          summary = manifest["candidate_summary"]
+          assert preview == full, "prep and official-engine candidate manifests differ"
+          assert guard["trial"] is True, guard
+          assert guard["publish_allowed"] is False, guard
+          assert guard["reason"] == "DRY_RUN_TRIAL_ONLY", guard
+          assert manifest["tested_existing_count"] == manifest["base_total_sources"], manifest
+          assert manifest["tested_candidate_count"] > 0, manifest
+          assert summary["mode"] == "single_daily_run", summary
+          assert summary["tested_existing_count"] == manifest["base_total_sources"], summary
+          assert summary["tested_candidate_count"] == manifest["tested_candidate_count"], summary
+          assert summary["accepted_total"] == manifest["candidate_accepted_total"], summary
+          assert summary["published_total_sources"] == manifest["total_sources"], summary
+          assert summary["accepted_total"] + summary["dropped_total"] == summary["tested_candidate_count"], summary
+          print(json.dumps({
+              "guard": guard["reason"],
+              "tested_existing": manifest["tested_existing_count"],
+              "tested_candidates": manifest["tested_candidate_count"],
+              "accepted": summary["accepted_total"],
+              "dropped": summary["dropped_total"],
+              "published_total_sources": manifest["total_sources"],
+          }, ensure_ascii=False))
           PY
       - name: Upload sanitized trial dry-run evidence only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legado-trial-publish-dry-run-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            trial-output/automation-plan.json
+            trial-output/daily-candidate-source.json
+            trial-output/daily-candidate-manifest.json
+            trial-output/full-candidate-manifest.json
+            trial-output/history-recovery.json
+            trial-output/default-artifacts.json
             trial-output/publish-manifest.json
             trial-output/publish-guard.json
           if-no-files-found: error
