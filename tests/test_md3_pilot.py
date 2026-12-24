@@ -1386,6 +1386,13 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("repository: LegadoTeam/legado", text)
         self.assertIn(":app:assembleAppDebug", text)
         self.assertIn(":app:assembleAppDebugAndroidTest", text)
+        self.assertIn("--init-script .github/scripts/source-browser-test.init.gradle", text)
+        build_step = text.split("Build app debug and instrumentation APKs", 1)[1].split(
+            "Enable KVM for the Android emulator", 1
+        )[0]
+        self.assertIn(":app:assembleAppDebug", build_step)
+        self.assertIn(":app:assembleAppDebugAndroidTest", build_step)
+        self.assertIn("--init-script .github/scripts/source-browser-test.init.gradle", build_step)
         self.assertIn("LegadoPilotInstrumentedTest.kt", text)
         self.assertNotIn("HapeLee/legado-with-MD3", text)
         self.assertNotIn("appCore", text)

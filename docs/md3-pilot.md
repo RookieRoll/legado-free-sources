@@ -11,7 +11,10 @@
   `8cd66ced42bb8452ae811859b49bcd8c62be4049`（已用 `git ls-remote` 核对 master HEAD 与锁定值一致）。
 - 构建入口：JDK 21、Gradle wrapper 8.14.4、任务 `:app:assembleAppDebug` 与
   `:app:assembleAppDebugAndroidTest`（见上游 `app/build.gradle` 与
-  `.github/workflows/source-browser-test.yml`）。
+  `.github/workflows/source-browser-test.yml`）。工作流按上游同一调试构建方式传入
+  `--init-script .github/scripts/source-browser-test.init.gradle`：固定上游的该脚本只为
+  debug 变体把 minSdk 提到 26（未压缩 HtmlUnit 含 `java.lang.invoke.MethodHandle` 调用，
+  默认 minSdk 23 的 D8 不兼容），不修改上游源码或生产 `minSdk=23` 配置。
 - Android 配置：`compileSdk=36`、`targetSdk=36`、`minSdk=23`、AGP 8.13.2、Kotlin 2.4.21；
   flavor 维度 `mode` 下仅 `app`，调试变体为 `app` + `debug`。
 - 包名/命名空间：`namespace=io.legado.app`，`applicationId=com.legado.app`，debug 后缀
