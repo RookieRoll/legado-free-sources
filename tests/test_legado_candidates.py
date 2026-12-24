@@ -292,7 +292,9 @@ class CandidateExtensionTests(unittest.TestCase):
             old_meta["candidate_id"] = "hist_old_recovered"
             old_meta["canonical_site_key"] = old_host
             old_meta["original_site_keys"] = [old_host]
-            old_meta["stability_score"] = 71.25
+            # Real older catalogues omit stability_score; recovery must keep
+            # the strict gate and selection must rank missing scores last.
+            old_meta.pop("stability_score", None)
             evidence = old_meta["evidence"]
             evidence["book_url"] = f"https://{old_host}/book/1"
             evidence["toc_url"] = f"https://{old_host}/book/1/all"

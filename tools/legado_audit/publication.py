@@ -77,7 +77,11 @@ def select(rows, results):
         if keys & blocked:
             continue
         approved += 1
-        rank = (meta["stability_score"], site_key(source["bookSourceUrl"]) == host)
+        try:
+            stability = float(meta.get("stability_score"))
+        except (TypeError, ValueError):
+            stability = float("-inf")
+        rank = (stability, site_key(source["bookSourceUrl"]) == host)
         if host not in best or rank > best[host][0]:
             best[host] = (rank, source, meta)
     return [(s, m) for _, s, m in best.values()], approved

@@ -35,6 +35,15 @@ class PublicationTests(unittest.TestCase):
         direct = row("reader.example")
         self.assertEqual(select([row("alias.example"), direct], []), ([direct], 2))
 
+    def test_missing_historical_stability_score_still_selects_with_lowest_rank(self):
+        direct = row("reader.example")
+        missing = row("alias.example")
+        missing[1].pop("stability_score")
+        self.assertEqual(select([missing, direct], []), ([direct], 2))
+        only = row("only.example")
+        only[1].pop("stability_score")
+        self.assertEqual(select([only], []), ([only], 1))
+
     def test_tagged_alias_blocks_site(self):
         rows = [row("alias.example", name="🔞"), row("reader.example")]
         self.assertEqual(select(rows, [])[0], [])
