@@ -1616,10 +1616,18 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 env = os.environ.copy()
+                # CI's full-validation workflow exports FULL_VALIDATION=1 globally.
+                # Normal/external fixtures must explicitly opt out and drop full-only
+                # variables so they keep exercising the ordinary 0/3 script paths.
+                for full_key in ("FULL_VALIDATION", "FULL_BATCHES", "FULL_SNAPSHOT"):
+                    env.pop(full_key, None)
                 env.update({
                     "GITHUB_WORKSPACE": _bash_path(workspace),
                     "RUNNER_TEMP": _bash_path(runner_temp),
                     "SAMPLE_COUNT": sample_count,
+                    "FULL_VALIDATION": "0",
+                    "FULL_BATCHES": "",
+                    "FULL_SNAPSHOT": "",
                     "UPSTREAM_COMMIT": COMMIT,
                     "FAKE_DEVICE_DIR": device_dir.as_posix(),
                     "FAKE_SELF_SUMMARY": self_file.as_posix(),

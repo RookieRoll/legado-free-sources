@@ -1506,12 +1506,17 @@ class FullShellIntegrationTests(unittest.TestCase):
             os.chmod(adb, 0o755)
             log_file = root / "full-batch-log.txt"
             env = os.environ.copy()
+            # Full fixtures own the full-mode variables explicitly so ambient
+            # normal/0/3 environment values cannot leak in either direction.
+            for full_key in ("FULL_VALIDATION", "FULL_BATCHES", "FULL_SNAPSHOT"):
+                env.pop(full_key, None)
             env.update({
                 "GITHUB_WORKSPACE": _bash_path(workspace),
                 "RUNNER_TEMP": _bash_path(runner_temp),
                 "SAMPLE_COUNT": "0",
                 "FULL_VALIDATION": "1",
                 "FULL_BATCHES": "",
+                "FULL_SNAPSHOT": "dist/refresh-20261220/legado-free-text-sources.json",
                 "UPSTREAM_COMMIT": COMMIT,
                 "FAKE_DEVICE_DIR": device_dir.as_posix(),
                 "FAKE_SELF_SUMMARY": self_file.as_posix(),
