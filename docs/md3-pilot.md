@@ -74,6 +74,76 @@ python -B tools/md3_pilot.py select \
   --count 0 --seed 20261224 --output /tmp/md3-pilot-samples.json
 ```
 
+## 全量验证专用入口（固定快照 211 条）
+
+普通入口 `legado-pilot.yml` 的 `ci/md3-pilot`（0 外部）与 `ci/md3-pilot-external`（3 外部）
+保持不变；全量候选使用独立工作流 `.github/workflows/legado-full.yml`，只监听
+`push` 到专用临时分支 `ci/md3-pilot-full`，并可在该分支上用 `workflow_dispatch` 的可选
+`batch_ids`（严格 `batch_001` 形式、逗号分隔、逐项校验属于计划）补跑中断批次。工作流只保留
+`contents: read`，不使用 secrets、写权限、PR 或定时触发；`SAMPLE_COUNT=0`、
+`FULL_VALIDATION=1`，仍运行原有自建 6 例（5 原版 + observation_guard）门禁，再切到外部
+隔离策略执行全量批次。全量专用入口不复用 `LegadoPilotSampleInstrumentedTest` 的 1..3 限制，
+而是新增 `LegadoPilotFullBatchInstrumentedTest`，要求 `md3Mode=full`、`md3BatchId=batch_NNN`、
+`md3ExpectedSamples` 在 `1..50` 内，并继续执行同样的代理/canary/权限策略检查。
+
+- **计划与快照绑定**：`tools/legado_full.py plan` 只读固定快照
+  `dist/refresh-20261220/legado-free-text-sources.json`（211 条，SHA-256
+  `44fa72a52cea5e3a0fce7751111b6e117510afdddccb8936bb0a6a3d8093b78e`），按快照原顺序
+  对 195 条合格源确定分批，默认每批 20 条，共 10 批（末批 15 条）；每批 `sample_1..n`
+  绑定唯一 `snapshot_index`，批超时按 `90 * n + 120` 秒计算（单源仍为 90 秒上限）。
+  计划制品 `full-plan.json` 只含快照哈希、索引、入口/模式、批次 ID、超时与非敏感拒绝原因码，
+  不含 URL/名称/规则/凭据；`verify-plan` 从快照重建并逐字比对，计划被篡改或快照变化即失败。
+- **资格核实（195 合格 / 16 拒绝）**：211 条中 195 条符合现有白名单、启用/文字类型、入口
+  可解析且模式无歧义规则；16 条被拒绝且逐条给出非敏感原因码：14 条凭据类
+  （`CREDENTIALS_HEADER_UNPARSEABLE` ×9、`CREDENTIALS_LOGIN_UI` ×2、
+  `CREDENTIALS_LOGIN_JS` ×1、`CREDENTIALS_LOGIN_CHECK_JS` ×2，索引 6/21/26/36/63/112/140/
+  141/149/155/156/162/164/178）、1 条入口 URL 选项畸形
+  （索引 15 `ENTRY_URL_OPTIONS_MALFORMED`）、1 条规则歧义
+  （索引 118 `AMBIGUOUS_RULE_TOC`）。拒绝源不运行、不追加网络分组，不放松任何安全限制。
+- **一次构建、一次模拟器内分批执行**：全量工作流复用与普通入口相同的精确 APK 缓存键
+  （补丁/测试源码在摘要内，无 `restore-keys`），只构建/恢复一次 APK 对、启动一次模拟器。
+  模拟器脚本在外部隔离策略、代理清空、调试日志抑制和 canary 正对照全部通过后，按计划逐批：
+  `batch-plan` 生成脱敏批次计划到私有临时目录，`batch-samples` 直接从快照生成仅当前批次的
+  设备计划到 `$RUNNER_TEMP/.../private`，立即 push 并由设备端 `loadSamples()` 读取后删除；
+  每批运行前重新校验代理、日志属性、iptables/ip6tables 规则、canary 存活与命中基线，运行后
+  再次校验 canary 命中恰好等于基线，任何非法命中/回退/监听器异常立即失败关闭；批次命令
+  超时由计划中的 `90*n+120` 秒控制（job 上限 360 分钟）。普通入口的 0/3 路径与阶段顺序不变。
+- **脱敏摘要与批次绑定**：每个批次设备摘要仍经 `verify-batch` 完整白名单校验后按白名单重建，
+  新增顶层 `batch_id` 与可信批次计划、`sample_1..n`、入口/模式逐项绑定；原始设备摘要只进入
+  私有临时目录，验证失败、内容/凭据字段泄漏、批次串换、缺失或 instrumentation 非零退出均不
+  安装该批脱敏摘要，也不进入上传目录。每批通过后在 `pilot-output/full-batches/` 保存脱敏摘要
+  （`full-batch-batch_NNN.json` 与 `.gate.json`），并更新脱敏 `full-progress.json`（已完成/
+  缺失/无效批次、下一批、当前/失败批次、剩余索引）；`full-progress.json` 不含书源或内容。
+- **聚合与本地合并入口**：脚本仅在所有选中批次均验证通过后运行 `legado_full.py aggregate`，
+  严格校验每批 `batch_id`、计划绑定、索引唯一且覆盖 0..210、拒绝原因与快照一致，缺失/无效
+  批次直接失败且不产出 `full-results.json`。随后在私有临时目录生成一次本地导入 JSON 并立即
+  删除，只把不含书源/URL/规则的 `full-report.json`/`full-report.md` 放进上传目录。本地合并命令：
+  ```sh
+  python -B tools/legado_full.py merge \
+    --snapshot dist/refresh-20261220/legado-free-text-sources.json \
+    --results full-results.json \
+    --import-output local/legado-free-text-sources.merged.json \
+    --report-json local/full-report.json \
+    --report-md local/full-report.md
+  ```
+  `merge` 保留 211 条全部原字段与已有 `bookSourceGroup`，仅对有明确网络证据的已运行源追加：
+  成功阅读 `READING_OK` / `CONTENT_QUALITY_LOW` → `网络可达`；真实 2xx 空搜索或真实 2xx
+  结果后阅读失败（含 `SEARCH_EMPTY_AFTER_RETRY`、`CONTENT_EMPTY`、`TOC_TOO_SHORT`、
+  `RULE_ERROR` 等）→ `网络可达`（报告单列阅读失败数，不改写阅读状态字段）；403/其它明确
+  非 2xx（`SEARCH_HTTP_ERROR`）、拦截（`SEARCH_INTERCEPTED` 含 ACCESS_DENIED 403）、
+  限流（`SEARCH_RATE_LIMITED`）、明确网络错误（`TIMEOUT`/`DNS_ERROR`/`TLS_ERROR`/
+  `CONNECT_ERROR`/`NETWORK_ERROR` 或 `NO_RESPONSE` 的明确网络 `error_kind`）→ `网络异常`。
+  未测/环境失败/状态未知/诊断缺失或复测不完整（`PATH_UNVERIFIED`、`CANCELLED`、
+  `ENGINE_ERROR_*`、`SEARCH_DIAGNOSTIC_MISSING/INCOMPLETE`、`SEARCH_STATUS_UNKNOWN`、
+  状态未知的 `RESULTS`、explore 无诊断失败等）不推定，`network_verdict=null` 并在报告按
+  索引和原因码单列；规则拒绝的 16 条不参与网络分组且原文完全不变。导入 JSON 含完整书源
+  规则，只保留在本机，不进入 CI 制品或日志。
+- **中断补跑**：计划、批次 ID、`batch_001..batch_010` 与 `full-progress.json` 给出中断定位；
+  本地/模拟器脚本支持 `FULL_BATCHES=batch_007`（或逗号分隔）只生成并执行指定批次，工作流
+  专用入口的可选 `batch_ids` 同样只运行指定批次。补跑批次产出仍为脱敏 `full-batch-*.json`；
+  本地将各次运行/工件中的脱敏批次摘要汇总到同一目录后再次 `aggregate`，缺失批次未补齐前
+  `aggregate` 保持失败关闭，不使用未验证摘要拼装最终结果。
+
 ## 受控书源选择与计划绑定
 
 - 快照只读使用 `dist/refresh-20261220/legado-free-text-sources.json`（211 条，只读不写回），
@@ -324,6 +394,15 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 
 ## 证据与未验项
 
+全量专用入口上传到 `legado-full-<run_id>-<attempt>` 的仅为脱敏摘要类文件：
+`pilot-diagnostic.json`、`pilot-summary.json`、`gate.json`、`full-plan.json`（仅索引/模式/
+非敏感原因码）、`full-progress.json`、`full-batches/full-batch-batch_NNN.json` 及 `.gate.json`
+（每批白名单重建摘要，含 `batch_id`）、`full-results.json`、`full-gate.json`、
+`full-report.json`、`full-report.md` 与 `emulator-network-policy.txt`。全量完整设备计划、
+本地合并导入 JSON、原始设备摘要、raw instrumentation 日志、logcat、APK 缓存和快照规则体
+均不进入上传目录；批次计划仅存在 `$RUNNER_TEMP` 私有目录并在推送后立即删除。聚合失败时
+只留下脱敏 `full-gate.json`（列出缺失/无效批次）与进度，不安装 `full-results.json`。
+
 工作流上传到 `legado-pilot-<run_id>-<attempt>` 的仅为摘要类文件：
 
 - `pilot-summary.json`：自建 5 例摘要（schema 2、phase `self`、状态、分类、阶段、命中证明、
@@ -340,10 +419,4 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   原始日志，用于在失败时仍从制品定位最后步骤（含模拟器脚本执行前的 `PRE_SCRIPT`）。
 - `emulator-network-policy.txt`。
 
-本机只验证了离线 Python 单测、选择/门禁/脱敏逻辑、工作流静态契约、脚本语法、假 adb 的异常
-制品拦截、阶段/退出码诊断与 canary 计数行为；新引擎 Android 构建、Android 16 模拟器、新引擎
-观测补丁在实际源码上的编译、WebView/Rhino/搜索/发现/详情/目录/正文调用链、iptables 实机规则
-和真实书源站点均未在本机运行。旧 MD3 fork 的运行结果不能替代上述新引擎实测。普通分支
-`ci/md3-pilot` 仍固定 `0` 外部，专用临时分支 `ci/md3-pilot-external` 仅固定 `3` 例且须经
-独立审查通过后由维护者推送同一完整提交触发；未通过的样本不会被当作已验证成功。真实书源
-返回的响应状态、长度与拦截页类型也须待独立审查后远端试跑实测，本机不以真实站点验证。
+本机只验证了离线 Python 单测、选择/门禁/脱敏逻辑、全量计划/分批聚合/进度定位/本地合并与分组映射、工作流静态契约、脚本语法、假 adb 的分批全量成功/敏感泄漏失败关闭/canary 拦截/进度定位、原普通与 3 例外部路径的异常制品拦截、阶段/退出码诊断与 canary 计数行为；新引擎 Android 构建、Android 16 模拟器、新引擎观测补丁在实际源码上的编译、`LegadoPilotFullBatchInstrumentedTest` 的实际执行、全量 195 源真实耗时与 job 360 分钟预算、WebView/Rhino/搜索/发现/详情/目录/正文调用链、iptables 实机规则和真实书源站点均未在本机运行。旧 MD3 fork 的运行结果不能替代上述新引擎实测。普通分支 `ci/md3-pilot` 仍固定 `0` 外部，专用临时分支 `ci/md3-pilot-external` 仅固定 `3` 例；全量使用独立分支 `ci/md3-pilot-full` 与独立工作流 `.github/workflows/legado-full.yml`，均须经独立审查通过后由维护者推送同一完整提交触发；未通过的样本/批次不会被当作已验证成功。真实书源返回的响应状态、长度、拦截页类型、全量实际墙钟耗时与中断补跑流程也须待独立审查后远端试跑实测，本机不以真实站点验证。

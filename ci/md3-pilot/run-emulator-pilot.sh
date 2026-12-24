@@ -6,12 +6,21 @@ OUT="$GITHUB_WORKSPACE/pilot-output"
 DIAG_FILE="$OUT/pilot-diagnostic.json"
 UPSTREAM="$GITHUB_WORKSPACE/upstream"
 TOOLS="$GITHUB_WORKSPACE/tools/md3_pilot.py"
+FULL_TOOLS="$GITHUB_WORKSPACE/tools/legado_full.py"
 RAW_ROOT="${RUNNER_TEMP:-/tmp}/md3-pilot-raw"
 RAW_DIR="$RAW_ROOT/private"
 SAMPLE_COUNT="${SAMPLE_COUNT:-0}"
+FULL_VALIDATION="${FULL_VALIDATION:-0}"
+FULL_BATCHES="${FULL_BATCHES:-}"
+FULL_SNAPSHOT_REL="${FULL_SNAPSHOT:-dist/refresh-20261220/legado-free-text-sources.json}"
+SNAPSHOT_FILE="$GITHUB_WORKSPACE/$FULL_SNAPSHOT_REL"
 UPSTREAM_COMMIT="${UPSTREAM_COMMIT:-}"
+CURRENT_FULL_BATCH=""
 BLOCKED_V4_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4"
-DIAGNOSTIC_STAGE_ENUM="PRE_SCRIPT SCRIPT_BOOTSTRAP PREPARE_OUTPUT CONFIG_VALIDATE ADB_ROOT ADB_WAIT_DEVICE ADB_BOOT_CHECK ADB_ROOT_UID APK_FIND APK_INSTALL_APP APK_INSTALL_TEST APP_UID_RESOLVE RUNNER_RESOLVE PROXY_CLEAR DEBUG_LOG_SET_RUNTIME DEBUG_LOG_SET_PERSIST LOGCAT_LIMIT LOGCAT_CLEAR DEBUG_LOG_VERIFY PROXY_VERIFY SELF_POLICY_APPLY SELF_POLICY_VERIFY DEVICE_FILES_CLEAN SELF_RUN SELF_PULL SELF_VERIFY SELF_INSTALL EXTERNAL_PREPARE SELF_POLICY_REMOVE EXTERNAL_POLICY_APPLY EXTERNAL_POLICY_VERIFY CANARY_START CANARY_POSITIVE_CONTROL PLAN_PUSH EXTERNAL_RUN EXTERNAL_PULL CANARY_VERIFY EXTERNAL_RESULT_CHECK EXTERNAL_VERIFY EXTERNAL_INSTALL COMPLETE"
+DIAGNOSTIC_STAGE_ENUM="PRE_SCRIPT SCRIPT_BOOTSTRAP PREPARE_OUTPUT CONFIG_VALIDATE ADB_ROOT ADB_WAIT_DEVICE ADB_BOOT_CHECK ADB_ROOT_UID APK_FIND APK_INSTALL_APP APK_INSTALL_TEST APP_UID_RESOLVE RUNNER_RESOLVE PROXY_CLEAR DEBUG_LOG_SET_RUNTIME DEBUG_LOG_SET_PERSIST LOGCAT_LIMIT LOGCAT_CLEAR DEBUG_LOG_VERIFY PROXY_VERIFY SELF_POLICY_APPLY SELF_POLICY_VERIFY DEVICE_FILES_CLEAN SELF_RUN SELF_PULL SELF_VERIFY SELF_INSTALL EXTERNAL_PREPARE SELF_POLICY_REMOVE EXTERNAL_POLICY_APPLY EXTERNAL_POLICY_VERIFY CANARY_START CANARY_POSITIVE_CONTROL PLAN_PUSH EXTERNAL_RUN EXTERNAL_PULL CANARY_VERIFY EXTERNAL_RESULT_CHECK EXTERNAL_VERIFY EXTERNAL_INSTALL FULL_PREPARE FULL_BATCH_PREPARE FULL_BATCH_POLICY_VERIFY FULL_BATCH_PUSH FULL_BATCH_RUN FULL_BATCH_PULL FULL_BATCH_CANARY_VERIFY FULL_BATCH_RESULT_CHECK FULL_BATCH_VERIFY FULL_BATCH_INSTALL FULL_AGGREGATE FULL_MERGE FULL_INSTALL COMPLETE"
+RAW_FULL_SUMMARY="$RAW_DIR/full-batch-summary.raw.json"
+RAW_FULL_SANITIZED="$RAW_DIR/full-batch-summary.sanitized.json"
+RAW_FULL_GATE="$RAW_DIR/full-batch-gate.json"
 mkdir -p "$OUT"
 
 CURRENT_STAGE="SCRIPT_BOOTSTRAP"
@@ -69,6 +78,19 @@ cleanup_runtime() {
   rm -rf "$RAW_ROOT" || true
   rm -f "$OUT/pilot-samples.json" || true
 }
+write_full_progress() {
+  [ "${FULL_VALIDATION:-0}" = "1" ] || return 0
+  [ -f "$OUT/full-plan.json" ] || return 0
+  [ -f "$SNAPSHOT_FILE" ] || return 0
+  mkdir -p -m 700 "$OUT/full-batches"
+  python3 -B "$FULL_TOOLS" status \
+    --plan "$OUT/full-plan.json" \
+    --snapshot "$SNAPSHOT_FILE" \
+    --upstream-commit "$UPSTREAM_COMMIT" \
+    --batch-dir "$OUT/full-batches" \
+    --output "$OUT/full-progress.json" \
+    "$@" >/dev/null
+}
 on_exit() {
   local rc=$?
   trap - EXIT INT TERM
@@ -76,6 +98,9 @@ on_exit() {
     write_diagnostic "$CURRENT_STAGE" ok 0 || true
   else
     write_diagnostic "$CURRENT_STAGE" failed "$rc" || true
+    if [ "${FULL_VALIDATION:-0}" = "1" ] && [ -n "${CURRENT_FULL_BATCH:-}" ]; then
+      write_full_progress --current-batch "$CURRENT_FULL_BATCH" --failed-batch "$CURRENT_FULL_BATCH" || true
+    fi
   fi
   cleanup_runtime || true
   exit "$rc"
@@ -87,6 +112,8 @@ trap 'exit 130' INT
 set_stage "SCRIPT_BOOTSTRAP"
 set_stage "PREPARE_OUTPUT"
 rm -f "$OUT/pilot-summary.json" "$OUT/gate.json" "$OUT/sample-summary.json" "$OUT/sample-gate.json"
+rm -f "$OUT/full-progress.json" "$OUT/full-results.json" "$OUT/full-report.json" "$OUT/full-report.md" "$OUT/full-gate.json"
+rm -rf "$OUT/full-batches"
 rm -rf "$RAW_ROOT"
 mkdir -p -m 700 "$RAW_DIR"
 
@@ -95,6 +122,14 @@ case "$SAMPLE_COUNT" in
   0|1|2|3) ;;
   *) echo "Invalid SAMPLE_COUNT; refusing to run." >&2; exit 1 ;;
 esac
+case "$FULL_VALIDATION" in
+  0|1) ;;
+  *) echo "Invalid FULL_VALIDATION; refusing to run." >&2; exit 1 ;;
+esac
+if [ "$FULL_VALIDATION" = "1" ] && [ "$SAMPLE_COUNT" != "0" ]; then
+  echo "Full validation requires SAMPLE_COUNT=0." >&2
+  exit 1
+fi
 if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Invalid UPSTREAM_COMMIT; refusing to run." >&2
   exit 1
@@ -338,6 +373,221 @@ wait_canary_hits() {
   return 1
 }
 
+run_full_validation() {
+  local canary_baseline="$1"
+  local canary_port="$2"
+  local batch_id expected_count batch_timeout batch_status canary_now selected_batches
+  local raw_log="$RAW_DIR/md3-instrumentation.raw"
+  set_stage "FULL_PREPARE"
+  test -f "$OUT/full-plan.json"
+  test -f "$SNAPSHOT_FILE"
+  if ! python3 -B "$FULL_TOOLS" verify-plan \
+    --plan "$OUT/full-plan.json" \
+    --snapshot "$SNAPSHOT_FILE" >/dev/null; then
+    echo "Full validation plan failed verification; refusing sampling." >&2
+    exit 1
+  fi
+  mkdir -p -m 700 "$OUT/full-batches"
+  if [ -n "$FULL_BATCHES" ]; then
+    if ! selected_batches=$(python3 -B "$FULL_TOOLS" batch-list \
+      --plan "$OUT/full-plan.json" \
+      --snapshot "$SNAPSHOT_FILE" \
+      --select "$FULL_BATCHES" | tr -d '\r'); then
+      echo "Invalid full batch selection; refusing sampling." >&2
+      exit 1
+    fi
+  else
+    if ! selected_batches=$(python3 -B "$FULL_TOOLS" batch-list \
+      --plan "$OUT/full-plan.json" \
+      --snapshot "$SNAPSHOT_FILE" | tr -d '\r'); then
+      echo "Full batch list failed; refusing sampling." >&2
+      exit 1
+    fi
+  fi
+  if [ -z "$selected_batches" ]; then
+    echo "No full batches selected; refusing sampling." >&2
+    exit 1
+  fi
+  write_full_progress
+
+  while IFS= read -r batch_id; do
+    [ -n "$batch_id" ] || continue
+    CURRENT_FULL_BATCH="$batch_id"
+    set_stage "FULL_BATCH_PREPARE"
+    if ! read -r expected_count batch_timeout < <(python3 -B "$FULL_TOOLS" batch-meta \
+      --plan "$OUT/full-plan.json" \
+      --snapshot "$SNAPSHOT_FILE" \
+      --batch-id "$batch_id" | tr -d '\r'); then
+      echo "Full batch metadata failed; refusing sampling." >&2
+      exit 1
+    fi
+    case "$expected_count" in
+      ''|*[!0-9]*) echo "Invalid full batch sample count; refusing sampling." >&2; exit 1 ;;
+    esac
+    case "$batch_timeout" in
+      ''|*[!0-9]*) echo "Invalid full batch timeout; refusing sampling." >&2; exit 1 ;;
+    esac
+    if [ "$expected_count" -lt 1 ] || [ "$expected_count" -gt 50 ] || [ "$batch_timeout" -lt 1 ]; then
+      echo "Full batch metadata out of range; refusing sampling." >&2
+      exit 1
+    fi
+    rm -f "$RAW_DIR/full-batch-plan.json" "$RAW_DIR/full-batch-samples.json" \
+      "$RAW_FULL_SUMMARY" "$RAW_FULL_SANITIZED" "$RAW_FULL_GATE"
+    if ! python3 -B "$FULL_TOOLS" batch-plan \
+      --plan "$OUT/full-plan.json" \
+      --snapshot "$SNAPSHOT_FILE" \
+      --batch-id "$batch_id" \
+      --output "$RAW_DIR/full-batch-plan.json" >/dev/null; then
+      echo "Full batch sanitized plan failed; refusing sampling." >&2
+      exit 1
+    fi
+    if ! python3 -B "$FULL_TOOLS" batch-samples \
+      --plan "$OUT/full-plan.json" \
+      --snapshot "$SNAPSHOT_FILE" \
+      --batch-id "$batch_id" \
+      --output "$RAW_DIR/full-batch-samples.json" >/dev/null; then
+      echo "Full batch device plan failed; refusing sampling." >&2
+      exit 1
+    fi
+
+    set_stage "FULL_BATCH_POLICY_VERIFY"
+    require_proxy_disabled
+    require_debug_logging_disabled
+    require_external_policy
+    if ! canary_alive; then
+      echo "Host canary listener stopped before full batch; refusing sampling." >&2
+      exit 1
+    fi
+    if ! canary_now=$(read_canary_hits); then
+      echo "Host canary hit count missing or invalid; full batch evidence rejected." >&2
+      exit 1
+    fi
+    if [ "$canary_now" -ne "$canary_baseline" ]; then
+      echo "Host canary state changed before full batch; refusing sampling." >&2
+      exit 1
+    fi
+
+    set_stage "FULL_BATCH_PUSH"
+    adb push "$RAW_DIR/full-batch-samples.json" "$DEVICE_FILES/md3-pilot-samples.json" >/dev/null
+    rm -f "$RAW_DIR/full-batch-samples.json"
+
+    set_stage "FULL_BATCH_RUN"
+    set +e
+    timeout --foreground "$batch_timeout" adb shell am instrument -w -r \
+      -e class io.legado.app.LegadoPilotFullBatchInstrumentedTest \
+      -e md3Mode full \
+      -e md3BatchId "$batch_id" \
+      -e md3NetworkPolicyVerified true \
+      -e md3ExpectedSamples "$expected_count" \
+      -e md3CanaryHost 10.0.2.2 \
+      -e md3CanaryPort "$canary_port" \
+      -e md3Samples "$DEVICE_FILES/md3-pilot-samples.json" \
+      -e md3Upstream "$UPSTREAM_COMMIT" \
+      "$RUNNER" > "$raw_log" 2>&1
+    batch_status=$?
+    set -e
+    rm -f "$raw_log"
+
+    set_stage "FULL_BATCH_PULL"
+    adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$RAW_FULL_SUMMARY" >/dev/null 2>&1 || true
+    adb shell rm -f "$DEVICE_FILES/md3-pilot-samples.json" \
+      "$DEVICE_FILES/md3-pilot-sample-summary.json" >/dev/null 2>&1 || true
+    adb shell logcat -b default -c >/dev/null
+
+    set_stage "FULL_BATCH_CANARY_VERIFY"
+    if ! canary_alive; then
+      echo "Host canary listener stopped unexpectedly; full batch evidence rejected." >&2
+      exit 1
+    fi
+    if ! canary_now=$(read_canary_hits); then
+      echo "Host canary hit count missing or invalid; full batch evidence rejected." >&2
+      exit 1
+    fi
+    if [ "$canary_now" -gt "$canary_baseline" ]; then
+      echo "Host canary was reached; full batch evidence rejected." >&2
+      exit 1
+    fi
+    if [ "$canary_now" -ne "$canary_baseline" ]; then
+      echo "Host canary hit count regressed; full batch evidence rejected." >&2
+      exit 1
+    fi
+
+    set_stage "FULL_BATCH_RESULT_CHECK"
+    if [ "$batch_status" -ne 0 ]; then
+      echo "Full batch instrumentation failed with exit status $batch_status; raw output was not retained or uploaded." >&2
+      exit "$batch_status"
+    fi
+
+    set_stage "FULL_BATCH_VERIFY"
+    if [ ! -f "$RAW_FULL_SUMMARY" ]; then
+      echo "Full batch summary missing; raw device summary was not copied into uploaded artifacts." >&2
+      exit 1
+    fi
+    if ! python3 -B "$FULL_TOOLS" verify-batch \
+      --summary "$RAW_FULL_SUMMARY" \
+      --plan "$RAW_DIR/full-batch-plan.json" \
+      --batch-id "$batch_id" \
+      --upstream-commit "$UPSTREAM_COMMIT" \
+      --expected-samples "$expected_count" \
+      --max-samples 50 \
+      --output "$RAW_FULL_GATE" \
+      --sanitized-summary "$RAW_FULL_SANITIZED" >/dev/null; then
+      echo "Full batch summary failed verification; raw device summary was not copied into uploaded artifacts." >&2
+      rm -f "$RAW_FULL_SUMMARY" "$RAW_FULL_SANITIZED" "$RAW_FULL_GATE"
+      exit 1
+    fi
+    test -s "$RAW_FULL_SANITIZED"
+
+    set_stage "FULL_BATCH_INSTALL"
+    install -m 600 "$RAW_FULL_SANITIZED" "$OUT/full-batches/full-batch-$batch_id.json"
+    install -m 600 "$RAW_FULL_GATE" "$OUT/full-batches/full-batch-$batch_id.gate.json"
+    rm -f "$RAW_FULL_SUMMARY" "$RAW_FULL_SANITIZED" "$RAW_FULL_GATE" \
+      "$RAW_DIR/full-batch-plan.json"
+    CURRENT_FULL_BATCH=""
+    write_full_progress --current-batch "$batch_id"
+  done <<< "$selected_batches"
+
+  if ! canary_alive; then
+    echo "Host canary listener stopped unexpectedly; full validation evidence rejected." >&2
+    exit 1
+  fi
+  if ! canary_now=$(read_canary_hits) || [ "$canary_now" -ne "$canary_baseline" ]; then
+    echo "Host canary state changed after full batches; full validation evidence rejected." >&2
+    exit 1
+  fi
+  stop_canary
+
+  set_stage "FULL_AGGREGATE"
+  if ! python3 -B "$FULL_TOOLS" aggregate \
+    --plan "$OUT/full-plan.json" \
+    --snapshot "$SNAPSHOT_FILE" \
+    --upstream-commit "$UPSTREAM_COMMIT" \
+    --batch-dir "$OUT/full-batches" \
+    --output "$OUT/full-results.json" \
+    --gate-output "$OUT/full-gate.json" >/dev/null; then
+    write_full_progress || true
+    echo "Full validation aggregation failed; incomplete or unverified batches were not merged." >&2
+    exit 1
+  fi
+
+  set_stage "FULL_MERGE"
+  rm -f "$OUT/full-report.json" "$OUT/full-report.md"
+  if ! python3 -B "$FULL_TOOLS" merge \
+    --snapshot "$SNAPSHOT_FILE" \
+    --results "$OUT/full-results.json" \
+    --import-output "$RAW_DIR/full-local-import.json" \
+    --report-json "$OUT/full-report.json" \
+    --report-md "$OUT/full-report.md" >/dev/null; then
+    echo "Full validation local report generation failed; local import JSON was not retained." >&2
+    exit 1
+  fi
+  rm -f "$RAW_DIR/full-local-import.json"
+
+  set_stage "FULL_INSTALL"
+  write_full_progress || true
+  set_stage "COMPLETE"
+}
+
 clear_proxy_and_logs
 set_stage "PROXY_VERIFY"
 require_proxy_disabled
@@ -392,23 +642,25 @@ set_stage "SELF_INSTALL"
 install -m 600 "$RAW_SELF_SANITIZED" "$OUT/pilot-summary.json"
 install -m 600 "$RAW_SELF_GATE" "$OUT/gate.json"
 
-if [ "$SAMPLE_COUNT" = "0" ]; then
+if [ "$SAMPLE_COUNT" = "0" ] && [ "$FULL_VALIDATION" != "1" ]; then
   rm -f "$OUT/sample-summary.json" "$OUT/sample-gate.json"
   adb shell logcat -b default -c >/dev/null
   set_stage "COMPLETE"
   exit 0
 fi
 
-set_stage "EXTERNAL_PREPARE"
-test -f "$OUT/pilot-samples.json"
-test -s "$OUT/sample-plan.json"
-python3 - "$OUT/pilot-samples.json" "$SAMPLE_COUNT" <<'PY'
+if [ "$FULL_VALIDATION" != "1" ]; then
+  set_stage "EXTERNAL_PREPARE"
+  test -f "$OUT/pilot-samples.json"
+  test -s "$OUT/sample-plan.json"
+  python3 - "$OUT/pilot-samples.json" "$SAMPLE_COUNT" <<'PY'
 import json, pathlib, sys
 plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 expected = int(sys.argv[2])
 if not isinstance(plan, list) or len(plan) != expected or not 1 <= len(plan) <= 3:
     raise SystemExit("pilot plan count mismatch; refusing external sampling")
 PY
+fi
 
 # Switch from the self-test loopback policy to the external public-only policy.
 set_stage "SELF_POLICY_REMOVE"
@@ -456,6 +708,11 @@ fi
 if ! canary_alive; then
   echo "Host canary listener stopped after positive control; refusing sampling." >&2
   exit 1
+fi
+
+if [ "$FULL_VALIDATION" = "1" ]; then
+  run_full_validation "$CANARY_BASELINE" "$CANARY_PORT"
+  exit 0
 fi
 
 set_stage "PLAN_PUSH"

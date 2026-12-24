@@ -39,6 +39,10 @@ DIAGNOSTIC_STAGES = {
     "EXTERNAL_POLICY_VERIFY", "CANARY_START", "CANARY_POSITIVE_CONTROL",
     "PLAN_PUSH", "EXTERNAL_RUN", "EXTERNAL_PULL", "CANARY_VERIFY",
     "EXTERNAL_RESULT_CHECK", "EXTERNAL_VERIFY", "EXTERNAL_INSTALL",
+    "FULL_PREPARE", "FULL_BATCH_PREPARE", "FULL_BATCH_POLICY_VERIFY",
+    "FULL_BATCH_PUSH", "FULL_BATCH_RUN", "FULL_BATCH_PULL",
+    "FULL_BATCH_CANARY_VERIFY", "FULL_BATCH_RESULT_CHECK", "FULL_BATCH_VERIFY",
+    "FULL_BATCH_INSTALL", "FULL_AGGREGATE", "FULL_MERGE", "FULL_INSTALL",
     "COMPLETE",
 }
 PRE_SCRIPT_DIAGNOSTIC = (
@@ -2446,7 +2450,7 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             self.assertIn(symbol, text)
         for case_id in md3_pilot.SELF_CASES:
             self.assertIn(f'"{case_id}"', text)
-        self.assertEqual(text.count("@Test"), 7)
+        self.assertEqual(text.count("@Test"), 8)
         self.assertIn('"only_summary_no_content", true', text)
         self.assertIn("import io.legado.app.pilot.PilotProbe", text)
         self.assertIn("PilotProbe.beginSample(", text)

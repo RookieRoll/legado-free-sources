@@ -1,0 +1,246 @@
+name: Legado 全量验证候选
+
+on:
+  push:
+    branches:
+      - ci/md3-pilot-full
+  workflow_dispatch:
+    inputs:
+      batch_ids:
+        description: '可选：仅补跑指定批次（逗号分隔 batch_001,batch_002；留空执行全部分批）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legado-full-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_COMMIT: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+  SAMPLE_COUNT: "0"
+  FULL_VALIDATION: "1"
+  FULL_SNAPSHOT: dist/refresh-20261220/legado-free-text-sources.json
+  FULL_BATCHES: "${{ github.event.inputs.batch_ids || '' }}"
+
+jobs:
+  android-full:
+    name: Isolated KVM Legado full validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - name: Verify dedicated full validation ref
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/ci/md3-pilot-full"
+
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Offline repository tests and export check
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s tests -v
+          python -B tools/check_output.py
+
+      - name: Prepare full validation plan
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          python -B tools/legado_full.py plan \
+            --snapshot "$FULL_SNAPSHOT" \
+            --seed 20261224 \
+            --batch-size 20 \
+            --expect-total 211 \
+            --expect-eligible 195 \
+            --expect-rejected 16 \
+            --output pilot-output/full-plan.json
+          python -B tools/legado_full.py verify-plan \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT"
+
+      - name: Check out pinned LegadoTeam/legado upstream
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: LegadoTeam/legado
+          ref: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Install pinned Android SDK packages
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+
+      - name: Verify pinned upstream and stage pilot test
+        run: |
+          set -euo pipefail
+          UPSTREAM="$GITHUB_WORKSPACE/upstream"
+          test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$UPSTREAM" apply --check "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          git -C "$UPSTREAM" apply "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
+          cp ci/md3-pilot/LegadoPilotInstrumentedTest.kt \
+            "$UPSTREAM/app/src/androidTest/java/io/legado/app/LegadoPilotInstrumentedTest.kt"
+          git -C "$UPSTREAM" status --short
+
+      - name: Compute debug APK pair cache key
+        id: apk-key
+        run: |
+          set -euo pipefail
+          KEY=$(python -B tools/md3_apk_cache.py key \
+            --repo "$GITHUB_WORKSPACE" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --jdk 21 \
+            --android-platform android-36 \
+            --android-build-tools 36.0.0 \
+            --gradle-tasks ":app:assembleAppDebug :app:assembleAppDebugAndroidTest" \
+            --gradle-args "--init-script .github/scripts/source-browser-test.init.gradle --no-daemon --no-configuration-cache")
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached debug APK pair
+        id: apk-restore
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+
+      - name: Validate cached debug APK pair
+        id: apk-cache
+        env:
+          CACHE_HIT: ${{ steps.apk-restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          python -B tools/md3_apk_cache.py resolve \
+            --cache-hit "$CACHE_HIT" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Build app debug and instrumentation APKs
+        if: steps.apk-cache.outputs.valid != 'true'
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleAppDebug :app:assembleAppDebugAndroidTest \
+            --init-script .github/scripts/source-browser-test.init.gradle \
+            --no-daemon \
+            --no-configuration-cache
+
+      - name: Stage and verify built debug APK pair
+        if: steps.apk-cache.outputs.valid != 'true'
+        run: |
+          set -euo pipefail
+          python -B tools/md3_apk_cache.py stage \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache"
+
+      - name: Save debug APK pair cache
+        if: success() && steps.apk-cache.outputs.valid != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+
+      - name: Enable KVM for the Android emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+          ls -l /dev/kvm
+
+      - name: Initialize sanitized pilot diagnostic
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          printf '%s\n' '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"PRE_SCRIPT","result":"running","exit_code":null}' \
+            > pilot-output/pilot-diagnostic.json
+
+      - name: Run isolated full validation on standard ubuntu with KVM
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: >-
+            -no-snapshot -no-window -no-audio -no-boot-anim
+            -gpu swiftshader_indirect -camera-back none -camera-front none
+            -memory 3072
+          script: bash ci/md3-pilot/run-emulator-pilot.sh
+
+      - name: Record sanitized full gate fallback
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          if [ ! -f pilot-output/gate.json ]; then
+            printf '%s\n' '{"ok":false,"errors":["no verified self summary; raw instrumentation and build logs were not copied into artifacts"]}' \
+              > pilot-output/gate.json
+          fi
+          if [ ! -f pilot-output/full-gate.json ]; then
+            printf '%s\n' '{"ok":false,"errors":["no verified full validation result; raw instrumentation, build logs and source rules were not copied into artifacts"]}' \
+              > pilot-output/full-gate.json
+          fi
+          if [ ! -f pilot-output/pilot-diagnostic.json ]; then
+            printf '%s\n' '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"PRE_SCRIPT","result":"running","exit_code":null}' \
+              > pilot-output/pilot-diagnostic.json
+          fi
+
+      - name: Upload sanitized full validation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pilot-output/pilot-diagnostic.json
+            pilot-output/pilot-summary.json
+            pilot-output/gate.json
+            pilot-output/full-plan.json
+            pilot-output/full-progress.json
+            pilot-output/full-batches/
+            pilot-output/full-results.json
+            pilot-output/full-gate.json
+            pilot-output/full-report.json
+            pilot-output/full-report.md
+            pilot-output/emulator-network-policy.txt
+          if-no-files-found: warn
+          retention-days: 7

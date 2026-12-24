@@ -24,6 +24,9 @@ ENTRIES = ("search", "explore")
 RULE_KEYS = ("ruleSearch", "ruleExplore", "ruleBookInfo", "ruleToc", "ruleContent")
 JS_FIELDS = {"webJs", "formatJs", "preUpdateJs", "bodyJs", "callBackJs"}
 MAX_SAMPLES = 3
+MAX_BATCH_SAMPLES = 50
+MAX_BATCH_SUMMARY_CASES = MAX_BATCH_SAMPLES
+BATCH_ID_RE = re.compile(r"^batch_[0-9]{3}$")
 DEFAULT_KEYWORD = "诡秘之主"
 SELF_CASES: dict[str, dict[str, Any]] = {
     "static_search_chain": {
@@ -997,16 +1000,41 @@ def verify_samples(
     plan: Any,
     upstream_commit: str,
     expected_samples: int | None = None,
+    *,
+    max_samples: int = MAX_SAMPLES,
+    batch_id: str | None = None,
 ) -> dict[str, Any]:
+    if (
+        not isinstance(max_samples, int)
+        or isinstance(max_samples, bool)
+        or not 1 <= max_samples <= MAX_BATCH_SAMPLES
+    ):
+        return {
+            "ok": False,
+            "errors": [f"max_samples must be between 1 and {MAX_BATCH_SAMPLES}"],
+            "phase": "external",
+        }
+    if batch_id is not None and (
+        not isinstance(batch_id, str) or not BATCH_ID_RE.fullmatch(batch_id)
+    ):
+        return {
+            "ok": False,
+            "errors": ["batch_id is invalid"],
+            "phase": "external",
+        }
+    allowed_top = _EXTERNAL_TOP_KEYS | ({"batch_id"} if batch_id is not None else set())
     errors = _base_summary_errors(
-        summary, upstream_commit, phase="external", allowed_top=_EXTERNAL_TOP_KEYS
+        summary, upstream_commit, phase="external", allowed_top=allowed_top
     )
+    if batch_id is not None and isinstance(summary, dict):
+        if summary.get("batch_id") != batch_id:
+            errors.append("batch_id mismatch")
     try:
         plan_items = _extract_plan_samples(plan)
     except ValueError as exc:
         return {"ok": False, "errors": errors + [f"invalid plan: {exc}"], "phase": "external"}
-    if not 1 <= len(plan_items) <= MAX_SAMPLES:
-        errors.append(f"plan must select between 1 and {MAX_SAMPLES} samples")
+    if not 1 <= len(plan_items) <= max_samples:
+        errors.append(f"plan must select between 1 and {max_samples} samples")
     if expected_samples is not None and len(plan_items) != expected_samples:
         errors.append(
             f"plan sample count mismatch: expected {expected_samples}, got {len(plan_items)}"
@@ -1281,9 +1309,19 @@ def sanitize_samples(
     plan: Any,
     upstream_commit: str,
     expected_samples: int | None = None,
+    *,
+    max_samples: int = MAX_SAMPLES,
+    batch_id: str | None = None,
 ) -> dict[str, Any]:
     """Return a freshly rebuilt external summary only after its gate passes."""
-    result = verify_samples(summary, plan, upstream_commit, expected_samples)
+    result = verify_samples(
+        summary,
+        plan,
+        upstream_commit,
+        expected_samples,
+        max_samples=max_samples,
+        batch_id=batch_id,
+    )
     if not result["ok"]:
         raise ValueError("sample summary failed verification: " + "; ".join(result["errors"]))
     plan_items = _extract_plan_samples(plan)
@@ -1327,7 +1365,7 @@ def sanitize_samples(
                 "retry": diagnostics["retry"],
             }
         clean_cases.append(item)
-    return {
+    sanitized = {
         "schema_version": 2,
         "phase": "external",
         "generated_at": _copy_generated_at(summary),
@@ -1349,6 +1387,9 @@ def sanitize_samples(
         "only_summary_no_content": True,
         "cases": clean_cases,
     }
+    if batch_id is not None:
+        sanitized["batch_id"] = batch_id
+    return sanitized
 
 
 def _load_json(path: Path) -> Any:

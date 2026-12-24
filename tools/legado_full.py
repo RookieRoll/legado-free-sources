@@ -1,0 +1,1273 @@
+#!/usr/bin/env python3
+"""Offline full-snapshot validation planning, aggregation and local merge.
+
+This module never fetches a source.  It deterministically splits the fixed
+snapshot's eligible sources into batches, verifies and aggregates already
+sanitized batch summaries, locates interrupted batches, and locally combines
+sanitized results with the original snapshot while appending network groups
+and preserving every original field and existing group.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+import re
+import sys
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import md3_pilot  # noqa: E402
+
+DEFAULT_SEED = "20261224"
+DEFAULT_BATCH_SIZE = 20
+MAX_BATCH_SIZE = 50
+PER_SOURCE_TIMEOUT_SECONDS = 90
+BATCH_OVERHEAD_SECONDS = 120
+FULL_PLAN_KIND = "legado-full-plan"
+FULL_RESULTS_KIND = "legado-full-results"
+FULL_REPORT_KIND = "legado-full-merge-report"
+FULL_PROGRESS_KIND = "legado-full-progress"
+GROUP_REACHABLE = "网络可达"
+GROUP_ABNORMAL = "网络异常"
+UNJUDGED = "未判定"
+BATCH_ID_RE = re.compile(r"^batch_[0-9]{3}$")
+NETWORK_ERROR_CLASSIFICATIONS = {
+    "TIMEOUT", "DNS_ERROR", "TLS_ERROR", "CONNECT_ERROR", "NETWORK_ERROR",
+}
+NETWORK_ERROR_KINDS = {"TIMEOUT", "DNS_ERROR", "TLS_ERROR", "CONNECT_ERROR", "IO_ERROR"}
+NO_VERDICT_CLASSIFICATIONS = {
+    "PATH_UNVERIFIED", "SEARCH_DIAGNOSTIC_MISSING", "SEARCH_DIAGNOSTIC_INCOMPLETE",
+    "SEARCH_STATUS_UNKNOWN", "CANCELLED", "ASSERTION_MISMATCH", "UNSUPPORTED_ENTRY",
+    "SAMPLE_COUNT_INVALID", "SAMPLE_PLAN_COUNT_MISMATCH", "ISOLATION_MODE_MISMATCH",
+    "SYSTEM_PROXY_ACTIVE", "ISOLATION_HOST_REACHABLE", "NETWORK_POLICY_UNVERIFIED",
+    "ISOLATION_CANARY_CONFIG_INVALID", "ISOLATION_CANARY_PROBE_TIMEOUT",
+    "ISOLATION_CANARY_PROBE_ERROR",
+}
+_REJECTED_FIELDS = (
+    "loginUrl", "loginUi", "loginJs", "loginCheckJs",
+)
+
+
+def _json_bytes(value: Any) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _write_bytes_atomic(path: Path, data: bytes, *, private: bool = False) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(data)
+    if private:
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+    temporary.replace(path)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_json_atomic(path: Path, value: Any, *, private: bool = False) -> str:
+    return _write_bytes_atomic(path, _json_bytes(value), private=private)
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).upper()
+
+
+def rejection_reasons(source: Any) -> list[str]:
+    """Return non-sensitive reason codes for a source rejected by md3_pilot."""
+    if not isinstance(source, dict):
+        return ["NOT_OBJECT"]
+    reasons: list[str] = []
+    if source.get("bookSourceType") != 0:
+        reasons.append("BOOK_SOURCE_TYPE_NOT_TEXT")
+    if source.get("enabled") is not True:
+        reasons.append("DISABLED")
+    for field, code in (
+        ("loginUrl", "CREDENTIALS_LOGIN_URL"),
+        ("loginUi", "CREDENTIALS_LOGIN_UI"),
+        ("loginJs", "CREDENTIALS_LOGIN_JS"),
+        ("loginCheckJs", "CREDENTIALS_LOGIN_CHECK_JS"),
+    ):
+        if str(source.get(field) or "").strip():
+            reasons.append(code)
+    if source.get("enabledCookieJar") is True:
+        reasons.append("CREDENTIALS_COOKIE_JAR")
+    header = source.get("header")
+    if isinstance(header, str) and header.strip():
+        try:
+            parsed = json.loads(header)
+        except Exception:
+            reasons.append("CREDENTIALS_HEADER_UNPARSEABLE")
+        else:
+            if not isinstance(parsed, dict):
+                reasons.append("CREDENTIALS_HEADER_NON_OBJECT")
+            else:
+                for key, value in parsed.items():
+                    if (
+                        str(key).lower() in md3_pilot._SENSITIVE_HEADER_KEYS
+                        and str(value or "").strip()
+                    ):
+                        reasons.append("CREDENTIALS_SENSITIVE_HEADER")
+                        break
+    if not md3_pilot.is_public_source_url(source.get("bookSourceUrl")):
+        reasons.append("BASE_URL_NOT_PUBLIC")
+    toc = source.get("ruleToc")
+    content = source.get("ruleContent")
+    if not isinstance(toc, dict) or not str(toc.get("chapterList") or "").strip():
+        reasons.append("TOC_RULE_MISSING")
+    if not isinstance(content, dict) or not str(content.get("content") or "").strip():
+        reasons.append("CONTENT_RULE_MISSING")
+    entry, explore_url = md3_pilot._choose_entry(source)
+    if not entry:
+        reasons.append("ENTRY_MISSING")
+    else:
+        base = str(source.get("bookSourceUrl") or "")
+        raw_entry = str(source.get("searchUrl") or "") if entry == "search" else explore_url
+        _, _, malformed = md3_pilot._split_url_option(raw_entry)
+        entry_url = md3_pilot._resolved_url(base, raw_entry)
+        if malformed:
+            reasons.append("ENTRY_URL_OPTIONS_MALFORMED")
+        elif not entry_url or not md3_pilot.is_public_source_url(entry_url):
+            reasons.append("ENTRY_URL_NOT_PUBLIC")
+    for key in md3_pilot.RULE_KEYS:
+        if md3_pilot._rule_modes(source.get(key))[2]:
+            reasons.append(f"AMBIGUOUS_RULE_{_snake(key.removeprefix('rule'))}")
+    if md3_pilot._url_modes(source.get("searchUrl"))[2]:
+        reasons.append("AMBIGUOUS_SEARCH_URL")
+    if md3_pilot._url_modes(explore_url)[2]:
+        reasons.append("AMBIGUOUS_EXPLORE_URL")
+    for key in ("searchUrl", "exploreUrl", *md3_pilot.RULE_KEYS):
+        if not md3_pilot._public_url_literals(source.get(key)):
+            reasons.append("PRIVATE_URL_LITERAL")
+            break
+    return sorted(set(reasons)) or ["ELIGIBILITY_REJECTED"]
+
+
+def build_full_plan(
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    seed: str = DEFAULT_SEED,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> dict[str, Any]:
+    if not isinstance(snapshot, list):
+        raise ValueError("snapshot root must be an array")
+    if not isinstance(seed, str) or not seed.strip():
+        raise ValueError("seed must be a non-empty string")
+    if (
+        not isinstance(batch_size, int)
+        or isinstance(batch_size, bool)
+        or not 1 <= batch_size <= MAX_BATCH_SIZE
+    ):
+        raise ValueError(f"batch_size must be between 1 and {MAX_BATCH_SIZE}")
+    eligible: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for index, source in enumerate(snapshot):
+        if md3_pilot._eligible(source):
+            entry, explore_url = md3_pilot._choose_entry(source)
+            mode, _ = md3_pilot._mode_for_entry(source, entry, explore_url)
+            eligible.append({
+                "snapshot_index": index,
+                "entry": entry,
+                "mode": mode,
+            })
+        else:
+            rejected.append({
+                "snapshot_index": index,
+                "reason_codes": rejection_reasons(source),
+            })
+    batches: list[dict[str, Any]] = []
+    for batch_number, start in enumerate(range(0, len(eligible), batch_size), 1):
+        chunk = eligible[start:start + batch_size]
+        batch_id = f"batch_{batch_number:03d}"
+        samples = [
+            {
+                "id": f"sample_{offset}",
+                "mode": item["mode"],
+                "entry": item["entry"],
+                "snapshot_index": item["snapshot_index"],
+            }
+            for offset, item in enumerate(chunk, 1)
+        ]
+        batches.append({
+            "batch_id": batch_id,
+            "sample_count": len(samples),
+            "timeout_seconds": PER_SOURCE_TIMEOUT_SECONDS * len(samples) + BATCH_OVERHEAD_SECONDS,
+            "samples": samples,
+        })
+    return {
+        "schema_version": 1,
+        "kind": FULL_PLAN_KIND,
+        "snapshot_sha256": snapshot_sha256,
+        "seed": seed,
+        "total_sources": len(snapshot),
+        "eligible_sources": len(eligible),
+        "rejected_sources": len(rejected),
+        "batch_size": batch_size,
+        "batch_count": len(batches),
+        "per_source_timeout_seconds": PER_SOURCE_TIMEOUT_SECONDS,
+        "batch_overhead_seconds": BATCH_OVERHEAD_SECONDS,
+        "batches": batches,
+        "rejected": rejected,
+    }
+
+
+def _validate_plan_shape(plan: Any) -> None:
+    if not isinstance(plan, dict):
+        raise ValueError("full plan must be an object")
+    if plan.get("schema_version") != 1 or plan.get("kind") != FULL_PLAN_KIND:
+        raise ValueError("invalid full plan schema")
+    batch_size = plan.get("batch_size")
+    if (
+        not isinstance(batch_size, int)
+        or isinstance(batch_size, bool)
+        or not 1 <= batch_size <= MAX_BATCH_SIZE
+    ):
+        raise ValueError("invalid full plan batch_size")
+    total_sources = plan.get("total_sources")
+    if (
+        not isinstance(total_sources, int)
+        or isinstance(total_sources, bool)
+        or total_sources < 0
+    ):
+        raise ValueError("invalid full plan total_sources")
+    batches = plan.get("batches")
+    if not isinstance(batches, list):
+        raise ValueError("full plan batches must be a list")
+    seen_ids: set[str] = set()
+    seen_indices: set[int] = set()
+    for batch in batches:
+        if not isinstance(batch, dict):
+            raise ValueError("malformed batch entry")
+        batch_id = batch.get("batch_id")
+        if not isinstance(batch_id, str) or not BATCH_ID_RE.fullmatch(batch_id):
+            raise ValueError("invalid batch id")
+        if batch_id in seen_ids:
+            raise ValueError("duplicate batch id")
+        seen_ids.add(batch_id)
+        samples = batch.get("samples")
+        if not isinstance(samples, list) or not 1 <= len(samples) <= MAX_BATCH_SIZE:
+            raise ValueError("invalid batch samples")
+        if batch.get("sample_count") != len(samples):
+            raise ValueError("batch sample_count mismatch")
+        timeout = batch.get("timeout_seconds")
+        if timeout != PER_SOURCE_TIMEOUT_SECONDS * len(samples) + BATCH_OVERHEAD_SECONDS:
+            raise ValueError("batch timeout mismatch")
+        for offset, sample in enumerate(samples, 1):
+            if not isinstance(sample, dict):
+                raise ValueError("malformed batch sample")
+            if sample.get("id") != f"sample_{offset}":
+                raise ValueError("batch sample ids must be sequential")
+            if sample.get("mode") not in md3_pilot.MODES:
+                raise ValueError("invalid batch sample mode")
+            if sample.get("entry") not in md3_pilot.ENTRIES:
+                raise ValueError("invalid batch sample entry")
+            index = sample.get("snapshot_index")
+            if (
+                not isinstance(index, int)
+                or isinstance(index, bool)
+                or not 0 <= index < total_sources
+            ):
+                raise ValueError("invalid batch snapshot index")
+            if index in seen_indices:
+                raise ValueError("duplicate snapshot index in full plan")
+            seen_indices.add(index)
+    rejected = plan.get("rejected")
+    if not isinstance(rejected, list):
+        raise ValueError("full plan rejected must be a list")
+    for item in rejected:
+        if not isinstance(item, dict):
+            raise ValueError("malformed rejected entry")
+        index = item.get("snapshot_index")
+        if (
+            not isinstance(index, int)
+            or isinstance(index, bool)
+            or not 0 <= index < total_sources
+        ):
+            raise ValueError("invalid rejected snapshot index")
+        if index in seen_indices:
+            raise ValueError("duplicate snapshot index between rejected and batches")
+        seen_indices.add(index)
+        codes = item.get("reason_codes")
+        if (
+            not isinstance(codes, list)
+            or not codes
+            or not all(isinstance(code, str) and code for code in codes)
+        ):
+            raise ValueError("invalid rejection reason codes")
+    if seen_indices != set(range(total_sources)):
+        raise ValueError("full plan indices do not cover snapshot exactly once")
+
+
+def verify_plan_against_snapshot(
+    plan: Any,
+    snapshot: list[Any],
+    snapshot_sha256: str,
+) -> dict[str, Any]:
+    _validate_plan_shape(plan)
+    if plan.get("snapshot_sha256") != snapshot_sha256:
+        raise ValueError("full plan snapshot hash does not match snapshot")
+    expected = build_full_plan(
+        snapshot,
+        snapshot_sha256,
+        str(plan.get("seed", DEFAULT_SEED)),
+        int(plan.get("batch_size", DEFAULT_BATCH_SIZE)),
+    )
+    if expected != plan:
+        raise ValueError("full plan does not match snapshot eligibility and batches")
+    return plan
+
+
+def batch_plan_for(plan: dict[str, Any], batch_id: str) -> dict[str, Any]:
+    _validate_plan_shape(plan)
+    if not isinstance(batch_id, str) or not BATCH_ID_RE.fullmatch(batch_id):
+        raise ValueError("invalid batch id")
+    for batch in plan.get("batches", []):
+        if batch.get("batch_id") == batch_id:
+            return {
+                "schema_version": 2,
+                "selected": len(batch["samples"]),
+                "seed": plan["seed"],
+                "snapshot_sha256": plan["snapshot_sha256"],
+                "samples": [
+                    {
+                        "id": sample["id"],
+                        "mode": sample["mode"],
+                        "entry": sample["entry"],
+                    }
+                    for sample in batch["samples"]
+                ],
+            }
+    raise ValueError(f"unknown batch id: {batch_id}")
+
+
+def batch_meta(plan: dict[str, Any], batch_id: str) -> tuple[int, int]:
+    _validate_plan_shape(plan)
+    if not isinstance(batch_id, str) or not BATCH_ID_RE.fullmatch(batch_id):
+        raise ValueError("invalid batch id")
+    for batch in plan.get("batches", []):
+        if batch.get("batch_id") == batch_id:
+            return int(batch["sample_count"]), int(batch["timeout_seconds"])
+    raise ValueError(f"unknown batch id: {batch_id}")
+
+
+def batch_list(plan: dict[str, Any], select: str = "") -> list[str]:
+    _validate_plan_shape(plan)
+    known = [batch["batch_id"] for batch in plan.get("batches", [])]
+    if not select:
+        return known
+    requested: list[str] = []
+    for raw in select.split(","):
+        token = raw.strip()
+        if not token or not BATCH_ID_RE.fullmatch(token):
+            raise ValueError("invalid batch selection")
+        if token in requested:
+            raise ValueError("duplicate batch selection")
+        if token not in known:
+            raise ValueError("unknown batch selection")
+        requested.append(token)
+    return [batch_id for batch_id in known if batch_id in requested]
+
+
+def batch_samples_for(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    batch_id: str,
+) -> list[dict[str, Any]]:
+    verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    if not isinstance(batch_id, str) or not BATCH_ID_RE.fullmatch(batch_id):
+        raise ValueError("invalid batch id")
+    for batch in plan.get("batches", []):
+        if batch.get("batch_id") != batch_id:
+            continue
+        samples: list[dict[str, Any]] = []
+        for planned in batch["samples"]:
+            index = planned["snapshot_index"]
+            source = snapshot[index]
+            if not md3_pilot._eligible(source):
+                raise ValueError("planned source is not eligible")
+            entry, explore_url = md3_pilot._choose_entry(source)
+            mode, _ = md3_pilot._mode_for_entry(source, entry, explore_url)
+            if entry != planned["entry"] or mode != planned["mode"]:
+                raise ValueError("planned source binding changed")
+            samples.append({
+                "id": planned["id"],
+                "mode": mode,
+                "entry": entry,
+                "keyword": md3_pilot._sample_keyword(source) if entry == "search" else "",
+                "exploreUrl": explore_url if entry == "explore" else "",
+                "source": copy.deepcopy(source),
+            })
+        return samples
+    raise ValueError(f"unknown batch id: {batch_id}")
+
+
+def _known_2xx(attempt: dict[str, Any]) -> bool:
+    status = attempt.get("http_status")
+    return (
+        attempt.get("http_status_known") is True
+        and isinstance(status, int)
+        and not isinstance(status, bool)
+        and 200 <= status <= 299
+        and attempt.get("interception") == "NONE"
+    )
+
+
+def network_verdict(case: dict[str, Any]) -> tuple[str | None, str]:
+    """Map one verified sanitized sample case to a network group or no verdict."""
+    status = case.get("status")
+    classification = str(case.get("classification") or "UNKNOWN")
+    planned_entry = case.get("planned_entry")
+    if status == "UNVERIFIED" or classification == "PATH_UNVERIFIED":
+        return None, "PATH_UNVERIFIED"
+    if classification in NO_VERDICT_CLASSIFICATIONS:
+        return None, classification
+    if classification.startswith("ENGINE_ERROR_"):
+        return None, "ENGINE_ERROR"
+    if status == "PASS" and classification == "OK":
+        return GROUP_REACHABLE, "READING_OK"
+    if classification in NETWORK_ERROR_CLASSIFICATIONS:
+        return GROUP_ABNORMAL, f"NETWORK_ERROR_{classification}"
+    if classification == "CONTENT_QUALITY_LOW":
+        return GROUP_REACHABLE, "READING_QUALITY_LOW"
+    diagnostics = case.get("search_diagnostics")
+    attempts = diagnostics.get("attempts", []) if isinstance(diagnostics, dict) else []
+    if not attempts:
+        if planned_entry == "explore":
+            return None, "NO_NETWORK_DIAGNOSTIC_EXPLORE"
+        return None, f"NO_NETWORK_DIAGNOSTIC_{classification}"
+    last = attempts[-1]
+    outcome = last.get("outcome")
+    if outcome == "INTERCEPTED":
+        interception = str(last.get("interception") or "UNKNOWN")
+        return GROUP_ABNORMAL, f"INTERCEPTED_{interception}"
+    if outcome == "RATE_LIMITED":
+        return GROUP_ABNORMAL, "RATE_LIMITED"
+    if outcome == "HTTP_ERROR":
+        http_status = last.get("http_status")
+        if (
+            isinstance(http_status, int)
+            and not isinstance(http_status, bool)
+            and 100 <= http_status <= 599
+        ):
+            return GROUP_ABNORMAL, f"HTTP_STATUS_{http_status}"
+        return None, "HTTP_STATUS_UNKNOWN"
+    if outcome == "NO_RESPONSE":
+        error_kind = str(last.get("error_kind") or "UNKNOWN")
+        if error_kind in NETWORK_ERROR_KINDS:
+            return GROUP_ABNORMAL, f"NETWORK_ERROR_{error_kind}"
+        return None, f"ERROR_KIND_{error_kind}"
+    if outcome == "STATUS_UNKNOWN":
+        return None, "HTTP_STATUS_UNKNOWN"
+    if outcome == "RESULT_UNKNOWN":
+        return None, "RESULT_UNKNOWN"
+    if outcome == "RESULTS":
+        if _known_2xx(last):
+            return GROUP_REACHABLE, "HTTP_2XX_RESULTS_READING_FAILED"
+        return None, "RESULTS_STATUS_UNKNOWN"
+    if outcome == "EMPTY_RESULT":
+        if _known_2xx(last):
+            return GROUP_REACHABLE, "HTTP_2XX_SEARCH_EMPTY_READING_FAILED"
+        return None, "EMPTY_RESULT_STATUS_UNKNOWN"
+    return None, "OUTCOME_UNKNOWN"
+
+
+def _verify_and_sanitize_batch(
+    plan: dict[str, Any],
+    batch: dict[str, Any],
+    summary: Any,
+    upstream_commit: str,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    batch_id = batch["batch_id"]
+    batch_plan = batch_plan_for(plan, batch_id)
+    expected_count = len(batch["samples"])
+    result = md3_pilot.verify_samples(
+        summary,
+        batch_plan,
+        upstream_commit,
+        expected_samples=expected_count,
+        max_samples=MAX_BATCH_SIZE,
+        batch_id=batch_id,
+    )
+    if not result["ok"]:
+        return None, [f"{batch_id}: {error}" for error in result["errors"]]
+    try:
+        clean = md3_pilot.sanitize_samples(
+            summary,
+            batch_plan,
+            upstream_commit,
+            expected_samples=expected_count,
+            max_samples=MAX_BATCH_SIZE,
+            batch_id=batch_id,
+        )
+    except ValueError:
+        return None, [f"{batch_id}: sanitized summary rebuild failed"]
+    return clean, []
+
+
+def _failed_gate(
+    errors: list[str],
+    missing_batches: list[str],
+    invalid_batches: list[str],
+) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "errors": errors[:80],
+        "phase": "full",
+        "missing_batches": missing_batches,
+        "invalid_batches": invalid_batches,
+    }
+
+
+def aggregate_full_results(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    batch_summaries: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    errors: list[str] = []
+    try:
+        verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    except (ValueError, TypeError, KeyError):
+        return None, _failed_gate(["invalid full plan or snapshot binding"], [], [])
+
+    batches_meta: list[dict[str, Any]] = []
+    ran_by_index: dict[int, dict[str, Any]] = {}
+    missing_batches: list[str] = []
+    invalid_batches: list[str] = []
+    for batch in plan["batches"]:
+        batch_id = batch["batch_id"]
+        if batch_id not in batch_summaries or batch_summaries[batch_id] is None:
+            missing_batches.append(batch_id)
+            continue
+        clean, batch_errors = _verify_and_sanitize_batch(
+            plan, batch, batch_summaries[batch_id], upstream_commit
+        )
+        if clean is None:
+            invalid_batches.append(batch_id)
+            errors.extend(batch_errors)
+            continue
+        clean_by_id = {case["id"]: case for case in clean["cases"]}
+        batch_indices: list[int] = []
+        for planned in batch["samples"]:
+            snapshot_index = planned["snapshot_index"]
+            clean_case = clean_by_id.get(planned["id"])
+            if clean_case is None:
+                errors.append(f"{batch_id}: missing verified case {planned['id']}")
+                continue
+            if snapshot_index in ran_by_index:
+                errors.append(f"duplicate snapshot index in batches: {snapshot_index}")
+                continue
+            verdict, reason = network_verdict(clean_case)
+            ran_by_index[snapshot_index] = {
+                "snapshot_index": snapshot_index,
+                "state": "RAN",
+                "batch_id": batch_id,
+                "network_verdict": verdict,
+                "network_reason": reason,
+                "case": clean_case,
+            }
+            batch_indices.append(snapshot_index)
+        batches_meta.append({
+            "batch_id": batch_id,
+            "sample_count": len(batch["samples"]),
+            "snapshot_indices": batch_indices,
+            "status": "VERIFIED",
+            "summary_sha256": hashlib.sha256(_json_bytes(clean)).hexdigest(),
+        })
+
+    rejected_by_index: dict[int, dict[str, Any]] = {}
+    for item in plan["rejected"]:
+        index = item["snapshot_index"]
+        if index in rejected_by_index or index in ran_by_index:
+            errors.append(f"duplicate snapshot index across plan: {index}")
+            continue
+        source = snapshot[index]
+        expected_reasons = rejection_reasons(source)
+        if source is not None and md3_pilot._eligible(source):
+            errors.append(f"rejected source is eligible at snapshot index: {index}")
+            continue
+        if item["reason_codes"] != expected_reasons:
+            errors.append(f"rejected reason codes changed at snapshot index: {index}")
+            continue
+        rejected_by_index[index] = {
+            "snapshot_index": index,
+            "state": "REJECTED",
+            "reason_codes": list(item["reason_codes"]),
+            "network_verdict": None,
+            "network_reason": "NOT_ELIGIBLE",
+        }
+    expected_indices = set(range(plan["total_sources"]))
+    actual_indices = set(ran_by_index) | set(rejected_by_index)
+    if actual_indices != expected_indices:
+        missing = sorted(expected_indices - actual_indices)
+        extra = sorted(actual_indices - expected_indices)
+        if missing:
+            errors.append(f"missing snapshot indices: {missing[:20]}")
+        if extra:
+            errors.append(f"unexpected snapshot indices: {extra[:20]}")
+    if len(ran_by_index) != plan["eligible_sources"]:
+        errors.append("ran source count does not match eligible count")
+    if len(rejected_by_index) != plan["rejected_sources"]:
+        errors.append("rejected source count does not match rejected count")
+    if missing_batches or invalid_batches or errors:
+        return None, _failed_gate(errors, missing_batches, invalid_batches)
+
+    results = [
+        item
+        for _, item in sorted(
+            list(ran_by_index.items()) + list(rejected_by_index.items()),
+            key=lambda pair: pair[0],
+        )
+    ]
+    verdict_counts = Counter(
+        item["network_verdict"] or UNJUDGED
+        for item in results
+        if item["state"] == "RAN"
+    )
+    network_groups = {
+        GROUP_REACHABLE: verdict_counts.get(GROUP_REACHABLE, 0),
+        GROUP_ABNORMAL: verdict_counts.get(GROUP_ABNORMAL, 0),
+        UNJUDGED: verdict_counts.get(UNJUDGED, 0),
+    }
+    gate = {
+        "ok": True,
+        "errors": [],
+        "phase": "full",
+        "snapshot_sha256": snapshot_sha256,
+        "upstream_commit": upstream_commit,
+        "total_sources": plan["total_sources"],
+        "eligible_sources": plan["eligible_sources"],
+        "rejected_sources": plan["rejected_sources"],
+        "batch_count": len(plan["batches"]),
+        "ran_sources": len(ran_by_index),
+        "rejected_verified": len(rejected_by_index),
+        "network_groups": network_groups,
+    }
+    document = {
+        "schema_version": 1,
+        "kind": FULL_RESULTS_KIND,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "snapshot_sha256": snapshot_sha256,
+        "seed": plan["seed"],
+        "upstream_commit": upstream_commit,
+        "total_sources": plan["total_sources"],
+        "eligible_sources": plan["eligible_sources"],
+        "rejected_sources": plan["rejected_sources"],
+        "batch_count": len(plan["batches"]),
+        "network_groups": network_groups,
+        "batches": batches_meta,
+        "results": results,
+    }
+    return document, gate
+
+
+def build_progress(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    batch_summaries: dict[str, Any],
+    current_batch: str | None = None,
+    failed_batch: str | None = None,
+) -> dict[str, Any]:
+    verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    known = [batch["batch_id"] for batch in plan["batches"]]
+    for value in (current_batch, failed_batch):
+        if value and value not in known:
+            raise ValueError("unknown progress batch id")
+    completed: list[str] = []
+    missing: list[str] = []
+    invalid: list[str] = []
+    completed_indices: set[int] = set()
+    for batch in plan["batches"]:
+        batch_id = batch["batch_id"]
+        if batch_id not in batch_summaries or batch_summaries[batch_id] is None:
+            missing.append(batch_id)
+            continue
+        clean, _ = _verify_and_sanitize_batch(
+            plan, batch, batch_summaries[batch_id], upstream_commit
+        )
+        if clean is None:
+            invalid.append(batch_id)
+            continue
+        clean_by_id = {case["id"]: case for case in clean["cases"]}
+        if any(planned["id"] not in clean_by_id for planned in batch["samples"]):
+            invalid.append(batch_id)
+            continue
+        completed.append(batch_id)
+        completed_indices.update(
+            planned["snapshot_index"] for planned in batch["samples"]
+        )
+    missing_indices: list[int] = []
+    for batch in plan["batches"]:
+        if batch["batch_id"] in completed:
+            continue
+        missing_indices.extend(sample["snapshot_index"] for sample in batch["samples"])
+    next_batch_id = next(
+        (batch_id for batch_id in known if batch_id not in completed), None
+    )
+    return {
+        "schema_version": 1,
+        "kind": FULL_PROGRESS_KIND,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "snapshot_sha256": snapshot_sha256,
+        "seed": plan["seed"],
+        "upstream_commit": upstream_commit,
+        "total_batches": len(known),
+        "total_eligible_sources": plan["eligible_sources"],
+        "completed_batches": completed,
+        "completed_batch_count": len(completed),
+        "missing_batches": missing,
+        "invalid_batches": invalid,
+        "completed_sources": len(completed_indices),
+        "missing_snapshot_indices": sorted(missing_indices),
+        "remaining_sources": len(missing_indices),
+        "complete": not missing and not invalid,
+        "next_batch_id": next_batch_id,
+        "current_batch_id": current_batch or None,
+        "failed_batch_id": failed_batch or None,
+    }
+
+
+def _append_group(existing: Any, token: str) -> str:
+    if not isinstance(existing, str) or not existing.strip():
+        return token
+    tokens = [part.strip() for part in re.split(r"[,，]", existing) if part.strip()]
+    if token in tokens:
+        return existing
+    separator = "，" if "，" in existing and "," not in existing else ","
+    return existing + separator + token
+
+
+def _validate_case_shape(case: Any) -> None:
+    if not isinstance(case, dict):
+        raise ValueError("RAN result lacks sanitized case")
+    if not set(case) <= md3_pilot._SAMPLE_CASE_KEYS:
+        raise ValueError("case contains unexpected fields")
+    for key in (
+        "id", "kind", "planned_entry", "planned_mode", "entry", "mode",
+        "observed_modes", "verification", "path_verified", "status",
+        "classification", "stage",
+    ):
+        if key not in case:
+            raise ValueError(f"case lacks required field: {key}")
+    if case.get("kind") != "sample":
+        raise ValueError("case kind is invalid")
+    if case.get("status") not in {"PASS", "FAIL", "UNVERIFIED"}:
+        raise ValueError("case status is invalid")
+    if not md3_pilot._valid_sample_classification(case.get("classification")):
+        raise ValueError("case classification is invalid")
+    if md3_pilot._scan_summary(case):
+        raise ValueError("case contains forbidden content-like fields")
+
+
+def merge_results(
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    results_doc: dict[str, Any],
+) -> tuple[list[Any], dict[str, Any]]:
+    if not isinstance(results_doc, dict):
+        raise ValueError("results document must be an object")
+    if (
+        results_doc.get("schema_version") != 1
+        or results_doc.get("kind") != FULL_RESULTS_KIND
+    ):
+        raise ValueError("invalid full results schema")
+    if results_doc.get("snapshot_sha256") != snapshot_sha256:
+        raise ValueError("results snapshot hash does not match snapshot")
+    if results_doc.get("total_sources") != len(snapshot):
+        raise ValueError("results source count does not match snapshot")
+    if md3_pilot._scan_summary(results_doc):
+        raise ValueError("results document contains forbidden content-like fields")
+    entries = results_doc.get("results")
+    if not isinstance(entries, list) or len(entries) != len(snapshot):
+        raise ValueError("results must contain exactly one entry per snapshot source")
+    by_index: dict[int, dict[str, Any]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("malformed result entry")
+        index = entry.get("snapshot_index")
+        if (
+            not isinstance(index, int)
+            or isinstance(index, bool)
+            or not 0 <= index < len(snapshot)
+        ):
+            raise ValueError("result snapshot_index is invalid")
+        if index in by_index:
+            raise ValueError(f"duplicate result snapshot index: {index}")
+        by_index[index] = entry
+    if set(by_index) != set(range(len(snapshot))):
+        missing = sorted(set(range(len(snapshot))) - set(by_index))
+        raise ValueError(f"missing result snapshot indices: {missing[:20]}")
+
+    imported: list[Any] = []
+    entries_report: list[dict[str, Any]] = []
+    network_groups: Counter[str] = Counter()
+    status_counts: Counter[str] = Counter()
+    classification_counts: Counter[str] = Counter()
+    network_reason_counts: Counter[str] = Counter()
+    rejection_counts: Counter[str] = Counter()
+    batch_counts: Counter[str] = Counter()
+    unclassified: list[dict[str, Any]] = []
+    reading_failed_reachable = 0
+    ran_count = 0
+    rejected_count = 0
+    for index, source in enumerate(snapshot):
+        entry = by_index[index]
+        state = entry.get("state")
+        item = copy.deepcopy(source)
+        if state == "RAN":
+            ran_count += 1
+            if md3_pilot._eligible(source) is not True:
+                raise ValueError(f"results mark ineligible source as RAN: {index}")
+            case = entry.get("case")
+            _validate_case_shape(case)
+            assert isinstance(case, dict)
+            verdict, reason = network_verdict(case)
+            if entry.get("network_verdict") != verdict or entry.get("network_reason") != reason:
+                raise ValueError(f"network verdict mismatch at snapshot index: {index}")
+            batch_id = entry.get("batch_id")
+            if not isinstance(batch_id, str) or not BATCH_ID_RE.fullmatch(batch_id):
+                raise ValueError(f"invalid batch id at snapshot index: {index}")
+            batch_counts[batch_id] += 1
+            status = str(case.get("status", "UNKNOWN"))
+            classification = str(case.get("classification", "UNKNOWN"))
+            status_counts[status] += 1
+            classification_counts[classification] += 1
+            network_reason_counts[reason] += 1
+            if verdict in (GROUP_REACHABLE, GROUP_ABNORMAL):
+                network_groups[verdict] += 1
+                if isinstance(item, dict):
+                    item["bookSourceGroup"] = _append_group(
+                        item.get("bookSourceGroup"), verdict
+                    )
+                if verdict == GROUP_REACHABLE and status != "PASS":
+                    reading_failed_reachable += 1
+            else:
+                network_groups[UNJUDGED] += 1
+                unclassified.append({
+                    "snapshot_index": index,
+                    "classification": classification,
+                    "network_reason": reason,
+                })
+            expected_item = copy.deepcopy(source)
+            if verdict in (GROUP_REACHABLE, GROUP_ABNORMAL):
+                expected_item["bookSourceGroup"] = _append_group(
+                    expected_item.get("bookSourceGroup"), verdict
+                )
+            if item != expected_item:
+                raise ValueError(f"unexpected field mutation at snapshot index: {index}")
+            entries_report.append({
+                "snapshot_index": index,
+                "state": "RAN",
+                "batch_id": batch_id,
+                "network_verdict": verdict,
+                "network_reason": reason,
+                "reading_status": status,
+                "classification": classification,
+                "path_verified": case.get("path_verified"),
+            })
+        elif state == "REJECTED":
+            rejected_count += 1
+            if md3_pilot._eligible(source) is True:
+                raise ValueError(f"results mark eligible source as REJECTED: {index}")
+            expected_reasons = rejection_reasons(source)
+            if entry.get("reason_codes") != expected_reasons:
+                raise ValueError(f"rejection reason mismatch at snapshot index: {index}")
+            if entry.get("network_verdict") is not None:
+                raise ValueError(f"rejected source cannot carry a network group: {index}")
+            if entry.get("network_reason") != "NOT_ELIGIBLE":
+                raise ValueError(f"rejected source carries a network verdict reason: {index}")
+            if item != source:
+                raise ValueError(f"rejected source fields changed at snapshot index: {index}")
+            for code in expected_reasons:
+                rejection_counts[code] += 1
+            entries_report.append({
+                "snapshot_index": index,
+                "state": "REJECTED",
+                "batch_id": None,
+                "network_verdict": None,
+                "network_reason": "NOT_ELIGIBLE",
+                "reading_status": None,
+                "classification": None,
+                "path_verified": None,
+                "rejection_reason_codes": list(expected_reasons),
+            })
+        else:
+            raise ValueError(f"unknown result state at snapshot index: {index}")
+        imported.append(item)
+    if ran_count != results_doc.get("eligible_sources") or rejected_count != results_doc.get("rejected_sources"):
+        raise ValueError("results state counts do not match metadata")
+    if results_doc.get("batch_count") != len(batch_counts):
+        raise ValueError("results batch count does not match entries")
+    computed_groups = {
+        GROUP_REACHABLE: network_groups.get(GROUP_REACHABLE, 0),
+        GROUP_ABNORMAL: network_groups.get(GROUP_ABNORMAL, 0),
+        UNJUDGED: network_groups.get(UNJUDGED, 0),
+    }
+    if results_doc.get("network_groups") != computed_groups:
+        raise ValueError("results network group summary does not match entries")
+    import_sha256 = hashlib.sha256(_json_bytes(imported)).hexdigest()
+    report = {
+        "schema_version": 1,
+        "kind": FULL_REPORT_KIND,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "snapshot_sha256": snapshot_sha256,
+        "seed": results_doc.get("seed"),
+        "upstream_commit": results_doc.get("upstream_commit"),
+        "total_sources": len(snapshot),
+        "eligible_sources": results_doc.get("eligible_sources"),
+        "rejected_sources": results_doc.get("rejected_sources"),
+        "ran_sources": ran_count,
+        "rejected_verified": rejected_count,
+        "batch_count": results_doc.get("batch_count"),
+        "network_groups": computed_groups,
+        "reading_failed_reachable": reading_failed_reachable,
+        "reading_status_counts": dict(sorted(status_counts.items())),
+        "classification_counts": dict(sorted(classification_counts.items())),
+        "network_reason_counts": dict(sorted(network_reason_counts.items())),
+        "rejection_reason_counts": dict(sorted(rejection_counts.items())),
+        "unclassified": unclassified,
+        "rejected": [
+            entry for entry in entries_report if entry["state"] == "REJECTED"
+        ],
+        "entries": entries_report,
+        "import_fields_preserved": True,
+        "duplicate_or_missing_indices": 0,
+        "import_sha256": import_sha256,
+    }
+    return imported, report
+
+
+def _report_markdown(report: dict[str, Any]) -> str:
+    lines = [
+        "# Legado #303 全量验证本地合并报告",
+        "",
+        f"- 快照 SHA-256：`{report['snapshot_sha256']}`",
+        f"- 上游提交：`{report['upstream_commit']}`",
+        f"- 总书源：{report['total_sources']}；符合规则已运行：{report['ran_sources']}；"
+        f"规则拒绝：{report['rejected_verified']}；批次数：{report['batch_count']}",
+        f"- 防重漏：重复/缺失索引 {report['duplicate_or_missing_indices']}；"
+        f"原字段保留：{report['import_fields_preserved']}",
+        f"- 本地导入 JSON SHA-256：`{report['import_sha256']}`",
+        "- 本地导入 JSON 含原始书源规则，仅保存在本机，不进入 CI 日志或上传制品。",
+        "",
+        "## 网络分组（仅符合规则已运行的源；与阅读状态分开）",
+        "",
+        "| 网络分组 | 数量 |",
+        "| --- | ---: |",
+    ]
+    for key in (GROUP_REACHABLE, GROUP_ABNORMAL, UNJUDGED):
+        lines.append(f"| {key} | {report['network_groups'].get(key, 0)} |")
+    lines.extend([
+        f"\n网络可达中阅读失败/质量不足：{report['reading_failed_reachable']}（仍只追加“{GROUP_REACHABLE}”，"
+        "不覆盖或改写阅读状态字段）。规则拒绝的 16 条不参与网络分组，也不追加任何网络标签。",
+        "",
+        "## 阅读状态与分类（仅已运行源）",
+        "",
+        "| 阅读状态 | 数量 |",
+        "| --- | ---: |",
+    ])
+    for key, value in report["reading_status_counts"].items():
+        lines.append(f"| {key} | {value} |")
+    lines.extend(["", "| 样本分类 | 数量 |", "| --- | ---: |"])
+    for key, value in report["classification_counts"].items():
+        lines.append(f"| {key} | {value} |")
+    lines.extend(["", "## 网络判定原因", "", "| 原因码 | 数量 |", "| --- | ---: |"])
+    for key, value in report["network_reason_counts"].items():
+        lines.append(f"| {key} | {value} |")
+    lines.extend([
+        "",
+        "## 规则拒绝原因（非敏感）",
+        "",
+        "| 原因码 | 数量 |",
+        "| --- | ---: |",
+    ])
+    for key, value in report["rejection_reason_counts"].items():
+        lines.append(f"| {key} | {value} |")
+    lines.extend([
+        "",
+        "| 快照索引 | 非敏感原因码 |",
+        "| ---: | --- |",
+    ])
+    for item in report["rejected"]:
+        lines.append(
+            f"| {item['snapshot_index']} | {', '.join(item['rejection_reason_codes'])} |"
+        )
+    lines.extend([
+        "",
+        "## 未判定明细（未测/环境失败/状态未知/诊断缺失不推定）",
+        "",
+        f"共 {len(report['unclassified'])} 条未追加网络分组。",
+        "",
+        "| 快照索引 | 分类 | 原因码 |",
+        "| ---: | --- | --- |",
+    ])
+    for item in report["unclassified"]:
+        lines.append(
+            f"| {item['snapshot_index']} | {item['classification']} | {item['network_reason']} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _read_snapshot(path: Path) -> tuple[list[Any], str]:
+    raw = path.read_bytes()
+    snapshot = json.loads(raw.decode("utf-8"))
+    if not isinstance(snapshot, list):
+        raise ValueError("snapshot root must be an array")
+    return snapshot, hashlib.sha256(raw).hexdigest()
+
+
+def _load_verified_plan(plan_path: Path, snapshot_path: Path) -> tuple[dict[str, Any], list[Any], str]:
+    plan = json.loads(plan_path.read_text("utf-8"))
+    snapshot, sha = _read_snapshot(snapshot_path)
+    verify_plan_against_snapshot(plan, snapshot, sha)
+    return plan, snapshot, sha
+
+
+def _load_batch_summaries(plan: dict[str, Any], batch_dir: Path) -> dict[str, Any]:
+    summaries: dict[str, Any] = {}
+    for batch in plan["batches"]:
+        batch_id = batch["batch_id"]
+        path = batch_dir / f"full-batch-{batch_id}.json"
+        if not path.is_file():
+            continue
+        try:
+            summaries[batch_id] = json.loads(path.read_text("utf-8"))
+        except Exception:
+            summaries[batch_id] = {"__invalid_json__": True}
+    return summaries
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    plan_parser = sub.add_parser("plan", help="build deterministic full-validation batches")
+    plan_parser.add_argument("--snapshot", type=Path, required=True)
+    plan_parser.add_argument("--seed", default=DEFAULT_SEED)
+    plan_parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    plan_parser.add_argument("--output", type=Path, required=True)
+    plan_parser.add_argument("--expect-total", type=int)
+    plan_parser.add_argument("--expect-eligible", type=int)
+    plan_parser.add_argument("--expect-rejected", type=int)
+
+    verify_plan_parser = sub.add_parser("verify-plan", help="verify a full plan against the snapshot")
+    verify_plan_parser.add_argument("--plan", type=Path, required=True)
+    verify_plan_parser.add_argument("--snapshot", type=Path, required=True)
+
+    batch_plan_parser = sub.add_parser("batch-plan", help="write a sanitized batch plan")
+    batch_plan_parser.add_argument("--plan", type=Path, required=True)
+    batch_plan_parser.add_argument("--snapshot", type=Path, required=True)
+    batch_plan_parser.add_argument("--batch-id", required=True)
+    batch_plan_parser.add_argument("--output", type=Path, required=True)
+
+    batch_samples_parser = sub.add_parser("batch-samples", help="write a private device sample plan for one batch")
+    batch_samples_parser.add_argument("--plan", type=Path, required=True)
+    batch_samples_parser.add_argument("--snapshot", type=Path, required=True)
+    batch_samples_parser.add_argument("--batch-id", required=True)
+    batch_samples_parser.add_argument("--output", type=Path, required=True)
+
+    batch_meta_parser = sub.add_parser("batch-meta", help="print sample count and timeout for one batch")
+    batch_meta_parser.add_argument("--plan", type=Path, required=True)
+    batch_meta_parser.add_argument("--snapshot", type=Path, required=True)
+    batch_meta_parser.add_argument("--batch-id", required=True)
+
+    batch_list_parser = sub.add_parser("batch-list", help="print selected batch ids in plan order")
+    batch_list_parser.add_argument("--plan", type=Path, required=True)
+    batch_list_parser.add_argument("--snapshot", type=Path, required=True)
+    batch_list_parser.add_argument("--select", default="")
+
+    verify_batch_parser = sub.add_parser("verify-batch", help="gate and sanitize one full batch summary")
+    verify_batch_parser.add_argument("--summary", type=Path, required=True)
+    verify_batch_parser.add_argument("--plan", type=Path, required=True)
+    verify_batch_parser.add_argument("--batch-id", required=True)
+    verify_batch_parser.add_argument("--upstream-commit", required=True)
+    verify_batch_parser.add_argument("--expected-samples", type=int, required=True)
+    verify_batch_parser.add_argument("--max-samples", type=int, default=MAX_BATCH_SIZE)
+    verify_batch_parser.add_argument("--output", type=Path)
+    verify_batch_parser.add_argument("--sanitized-summary", type=Path)
+
+    agg_parser = sub.add_parser("aggregate", help="verify and aggregate all sanitized batch summaries")
+    agg_parser.add_argument("--plan", type=Path, required=True)
+    agg_parser.add_argument("--snapshot", type=Path, required=True)
+    agg_parser.add_argument("--upstream-commit", required=True)
+    agg_parser.add_argument("--batch-dir", type=Path, required=True)
+    agg_parser.add_argument("--output", type=Path, required=True)
+    agg_parser.add_argument("--gate-output", type=Path, required=True)
+
+    status_parser = sub.add_parser("status", help="verify available batches and write sanitized progress")
+    status_parser.add_argument("--plan", type=Path, required=True)
+    status_parser.add_argument("--snapshot", type=Path, required=True)
+    status_parser.add_argument("--upstream-commit", required=True)
+    status_parser.add_argument("--batch-dir", type=Path, required=True)
+    status_parser.add_argument("--output", type=Path, required=True)
+    status_parser.add_argument("--current-batch", default="")
+    status_parser.add_argument("--failed-batch", default="")
+    status_parser.add_argument("--strict", action="store_true")
+
+    merge_parser = sub.add_parser("merge", help="merge verified results into local import JSON and report")
+    merge_parser.add_argument("--snapshot", type=Path, required=True)
+    merge_parser.add_argument("--results", type=Path, required=True)
+    merge_parser.add_argument("--import-output", type=Path, required=True)
+    merge_parser.add_argument("--report-json", type=Path, required=True)
+    merge_parser.add_argument("--report-md", type=Path, required=True)
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "plan":
+            snapshot, sha = _read_snapshot(args.snapshot)
+            plan = build_full_plan(snapshot, sha, args.seed, args.batch_size)
+            if args.expect_total is not None and plan["total_sources"] != args.expect_total:
+                raise ValueError("snapshot total source count mismatch")
+            if args.expect_eligible is not None and plan["eligible_sources"] != args.expect_eligible:
+                raise ValueError("snapshot eligible source count mismatch")
+            if args.expect_rejected is not None and plan["rejected_sources"] != args.expect_rejected:
+                raise ValueError("snapshot rejected source count mismatch")
+            _write_json_atomic(args.output, plan)
+            print(json.dumps({
+                "kind": FULL_PLAN_KIND,
+                "snapshot_sha256": sha,
+                "total_sources": plan["total_sources"],
+                "eligible_sources": plan["eligible_sources"],
+                "rejected_sources": plan["rejected_sources"],
+                "batch_count": plan["batch_count"],
+                "batch_size": plan["batch_size"],
+            }, ensure_ascii=False))
+            return 0
+        if args.command == "verify-plan":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            print(json.dumps({
+                "ok": True,
+                "snapshot_sha256": sha,
+                "eligible_sources": plan["eligible_sources"],
+                "batch_count": plan["batch_count"],
+            }, ensure_ascii=False))
+            return 0
+        if args.command == "batch-plan":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            batch_plan = batch_plan_for(plan, args.batch_id)
+            _write_json_atomic(args.output, batch_plan)
+            return 0
+        if args.command == "batch-samples":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            samples = batch_samples_for(plan, snapshot, sha, args.batch_id)
+            _write_json_atomic(args.output, samples, private=True)
+            return 0
+        if args.command == "batch-meta":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            count, timeout = batch_meta(plan, args.batch_id)
+            print(f"{count} {timeout}")
+            return 0
+        if args.command == "batch-list":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            selected = batch_list(plan, args.select)
+            print("\n".join(selected))
+            return 0
+        if args.command == "verify-batch":
+            if not BATCH_ID_RE.fullmatch(args.batch_id):
+                raise ValueError("invalid batch id")
+            summary = json.loads(args.summary.read_text("utf-8"))
+            batch_plan = json.loads(args.plan.read_text("utf-8"))
+            result = md3_pilot.verify_samples(
+                summary,
+                batch_plan,
+                args.upstream_commit,
+                expected_samples=args.expected_samples,
+                max_samples=args.max_samples,
+                batch_id=args.batch_id,
+            )
+            sanitized: dict[str, Any] | None = None
+            if result["ok"]:
+                try:
+                    sanitized = md3_pilot.sanitize_samples(
+                        summary,
+                        batch_plan,
+                        args.upstream_commit,
+                        expected_samples=args.expected_samples,
+                        max_samples=args.max_samples,
+                        batch_id=args.batch_id,
+                    )
+                except ValueError:
+                    result = {
+                        **result,
+                        "ok": False,
+                        "errors": list(result["errors"]) + ["sanitized batch summary rebuild failed"],
+                    }
+            if args.sanitized_summary:
+                if result["ok"] and sanitized is not None:
+                    _write_json_atomic(args.sanitized_summary, sanitized, private=True)
+                else:
+                    args.sanitized_summary.unlink(missing_ok=True)
+            if args.output:
+                _write_json_atomic(args.output, result)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["ok"] else 1
+        if args.command == "aggregate":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            summaries = _load_batch_summaries(plan, args.batch_dir)
+            document, gate = aggregate_full_results(
+                plan, snapshot, sha, args.upstream_commit, summaries
+            )
+            _write_json_atomic(args.gate_output, gate)
+            if document is None or not gate.get("ok"):
+                args.output.unlink(missing_ok=True)
+                print(json.dumps(gate, ensure_ascii=False))
+                return 1
+            _write_json_atomic(args.output, document)
+            print(json.dumps(gate, ensure_ascii=False))
+            return 0
+        if args.command == "status":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            summaries = _load_batch_summaries(plan, args.batch_dir)
+            progress = build_progress(
+                plan,
+                snapshot,
+                sha,
+                args.upstream_commit,
+                summaries,
+                current_batch=args.current_batch or None,
+                failed_batch=args.failed_batch or None,
+            )
+            _write_json_atomic(args.output, progress)
+            print(json.dumps(progress, ensure_ascii=False))
+            if args.strict and not progress["complete"]:
+                return 1
+            return 0
+        if args.command == "merge":
+            snapshot, sha = _read_snapshot(args.snapshot)
+            results_doc = json.loads(args.results.read_text("utf-8"))
+            imported, report = merge_results(snapshot, sha, results_doc)
+            import_sha = _write_json_atomic(args.import_output, imported)
+            if import_sha != report["import_sha256"]:
+                raise ValueError("local import digest mismatch")
+            _write_json_atomic(args.report_json, report)
+            args.report_md.parent.mkdir(parents=True, exist_ok=True)
+            args.report_md.write_text(_report_markdown(report), encoding="utf-8", newline="\n")
+            print(json.dumps({
+                "ok": True,
+                "import_output": str(args.import_output),
+                "report_json": str(args.report_json),
+                "report_md": str(args.report_md),
+                "network_groups": report["network_groups"],
+                "import_sha256": report["import_sha256"],
+            }, ensure_ascii=False))
+            return 0
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        # Never echo potentially sensitive snapshot/result field values from an exception.
+        print("full-validation error: invalid input or verification failure", file=sys.stderr)
+        return 1
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -55,6 +55,8 @@ import javax.net.ssl.SSLException
 
 private const val CASE_TIMEOUT_MS = 60_000L
 private const val SAMPLE_TIMEOUT_MS = 90_000L
+private const val FULL_BATCH_MAX_SAMPLES = 50
+private val FULL_BATCH_ID_PATTERN = Regex("^batch_[0-9]{3}$")
 private const val DEFAULT_KEYWORD = "诡秘之主"
 private const val RETRY_KEYWORD_PRIMARY = "斗破苍穹"
 private const val RETRY_KEYWORD_SECONDARY = "凡人修仙传"
@@ -497,10 +499,16 @@ private object SampleRuntime {
     private var systemProxyDirect = false
     private var hostCanaryBlocked = false
     private var networkPolicyVerified = false
+    private var batchId: String? = null
 
     @Synchronized
     fun setExternalMode(value: Boolean) {
         externalMode = value
+    }
+
+    @Synchronized
+    fun setBatchId(value: String?) {
+        batchId = value
     }
 
     @Synchronized
@@ -559,6 +567,7 @@ private object SampleRuntime {
                 .put("sample_verified", cases.size - unverified)
                 .put("sample_unverified", unverified))
             .put("only_summary_no_content", true)
+        batchId?.let { summary.put("batch_id", it) }
         val array = JSONArray()
         cases.forEach { item ->
             val obj = JSONObject()
@@ -1477,6 +1486,41 @@ class LegadoPilotSampleInstrumentedTest {
         requirePilot(policyVerified, "NETWORK_POLICY_UNVERIFIED")
         val expected = args.getString("md3ExpectedSamples")?.toIntOrNull() ?: -1
         requirePilot(expected in 1..3, "SAMPLE_COUNT_INVALID")
+        val samples = loadSamples()
+        requirePilot(samples.size == expected, "SAMPLE_PLAN_COUNT_MISMATCH")
+        for (sample in samples) runSample(sample)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun stopHarness() {
+            SampleRuntime.finish()
+        }
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class LegadoPilotFullBatchInstrumentedTest {
+    @Test
+    fun controlled_full_snapshot_batch() {
+        val args = InstrumentationRegistry.getArguments()
+        val fullMode = args.getString("md3Mode") == "full"
+        SampleRuntime.setExternalMode(fullMode)
+        requirePilot(fullMode, "ISOLATION_MODE_MISMATCH")
+        val batchId = args.getString("md3BatchId").orEmpty()
+        requirePilot(FULL_BATCH_ID_PATTERN.matches(batchId), "SAMPLE_PLAN_COUNT_MISMATCH")
+        SampleRuntime.setBatchId(batchId)
+        val policyVerified = args.getString("md3NetworkPolicyVerified") == "true"
+        SampleRuntime.setNetworkPolicyVerified(policyVerified)
+        val proxyDirect = isSystemProxyDirect()
+        SampleRuntime.setSystemProxyDirect(proxyDirect)
+        requirePilot(proxyDirect, "SYSTEM_PROXY_ACTIVE")
+        requireHostCanaryBlocked(args)
+        SampleRuntime.setHostCanaryBlocked(true)
+        requirePilot(policyVerified, "NETWORK_POLICY_UNVERIFIED")
+        val expected = args.getString("md3ExpectedSamples")?.toIntOrNull() ?: -1
+        requirePilot(expected in 1..FULL_BATCH_MAX_SAMPLES, "SAMPLE_COUNT_INVALID")
         val samples = loadSamples()
         requirePilot(samples.size == expected, "SAMPLE_PLAN_COUNT_MISMATCH")
         for (sample in samples) runSample(sample)
