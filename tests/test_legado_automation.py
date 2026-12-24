@@ -818,6 +818,113 @@ class WorkflowContractTests(unittest.TestCase):
             for block in blocks:
                 self.assertIn("default: ''", block)
 
+    def test_resume_input_pair_guard_is_earliest_and_blocks_always_downstream(self):
+        def job_block(text, name):
+            marker = f"  {name}:\n"
+            start = text.index(marker) + len(marker)
+            match = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", text[start:])
+            return text[start:start + match.start()] if match else text[start:]
+
+        def steps(block):
+            return [part for part in re.split(r"(?m)(?=^      - )", block) if part.startswith("      - ")]
+
+        for path, label, mode in (
+            (TRIAL_WORKFLOW, "trial", "trial"),
+            (AUTOMATION_WORKFLOW, "automation", "production"),
+        ):
+            with self.subTest(caller=label):
+                text = path.read_text("utf-8")
+                plan = job_block(text, "plan")
+                plan_steps = steps(plan)
+                guard = plan_steps[0]
+                self.assertIn("id: resume-input-guard", guard)
+                self.assertIn(f"RESUME_MODE: {mode}", guard)
+                self.assertIn(
+                    "RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}", guard
+                )
+                self.assertIn(
+                    "RESUME_ARTIFACT: ${{ github.event.inputs.resume_artifact || '' }}", guard
+                )
+                self.assertNotRegex(guard, r"(?m)^        if:")
+                self.assertNotIn("continue-on-error", guard)
+                guard_pos = plan.index("id: resume-input-guard")
+                markers = [
+                    "actions/checkout@",
+                    "actions/setup-python@",
+                    "tools/legado_automation.py plan",
+                    "Upload sanitized",
+                ]
+                if label == "trial":
+                    markers.append("ScheduleTests")
+                for marker in markers:
+                    self.assertLess(guard_pos, plan.index(marker), marker)
+                # A failing guard is the first step, so no later plan step with
+                # an unconditional/always condition may keep working.
+                for step in plan_steps[1:]:
+                    self.assertNotRegex(step, r"(?m)^        if:\s*(always|failure)\(\)")
+                    self.assertNotIn("continue-on-error: true", step)
+                if label == "automation":
+                    weekly = job_block(text, "weekly-incremental")
+                    monthly = job_block(text, "monthly-history")
+                    prepare = job_block(text, "prepare-daily-candidates")
+                    full = job_block(text, "full-validation")
+                    publish = job_block(text, "publish")
+                    self.assertIn("needs.plan.outputs.has_weekly == 'true'", weekly)
+                    self.assertIn("github.event_name == 'schedule'", weekly)
+                    self.assertIn("needs.plan.outputs.has_monthly == 'true'", monthly)
+                    self.assertIn("github.event_name == 'schedule'", monthly)
+                    # Job-level always() cannot bypass a failed plan guard.
+                    self.assertIn("always()", prepare)
+                    self.assertIn("needs.plan.result == 'success'", prepare)
+                    self.assertIn("always()", full)
+                    self.assertIn("needs.plan.outputs.has_full == 'true'", full)
+                    self.assertIn("needs.prepare-daily-candidates.result == 'success'", full)
+                    self.assertIn("always()", publish)
+                    self.assertIn("needs.plan.result == 'success'", publish)
+                    self.assertIn("github.event_name == 'schedule'", publish)
+                else:
+                    prepare = job_block(text, "prepare-candidates")
+                    full = job_block(text, "full-validation")
+                    dry = job_block(text, "dry-run-publish")
+                    self.assertIn("needs: plan", prepare)
+                    self.assertNotIn("always()", prepare)
+                    self.assertIn("- plan", full)
+                    self.assertIn("- prepare-candidates", full)
+                    self.assertIn("- plan", dry)
+                    self.assertIn("- full-validation", dry)
+
+        full_text = FULL_WORKFLOW.read_text("utf-8")
+        callee = job_block(full_text, "android-full")
+        callee_steps = steps(callee)
+        guard = callee_steps[0]
+        self.assertIn("id: resume-input-guard", guard)
+        self.assertIn("ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix || '' }}", guard)
+        self.assertIn("RESUME_RUN_ID: ${{ inputs.resume_run_id || '' }}", guard)
+        self.assertIn("RESUME_ARTIFACT: ${{ inputs.resume_artifact || '' }}", guard)
+        self.assertNotRegex(guard, r"(?m)^        if:")
+        self.assertNotIn("continue-on-error", guard)
+        guard_pos = callee.index("id: resume-input-guard")
+        for marker in (
+            "actions/checkout@",
+            "actions/setup-python@",
+            "python -B -m unittest discover -s tests -v",
+            "Download candidate source artifact",
+            "Download prior incomplete batch artifact for same-commit resume",
+            "Verify trusted prior full run metadata before any resume download",
+            "tools/legado_full.py plan",
+            "Run isolated full validation on standard ubuntu with KVM",
+        ):
+            self.assertLess(guard_pos, callee.index(marker), marker)
+        always_steps = [
+            step for step in callee_steps
+            if re.search(r"(?m)^        if:.*always\(\)", step)
+        ]
+        self.assertGreaterEqual(len(always_steps), 2)
+        for step in always_steps:
+            self.assertIn("steps.resume-input-guard.outcome == 'success'", step)
+        for step in callee_steps[1:]:
+            self.assertNotRegex(step, r"(?m)^        if:\s*failure\(\)")
+
     def test_resume_entrypoints_require_verified_metadata_and_skip_recollection(self):
         automation = AUTOMATION_WORKFLOW.read_text("utf-8")
         trial = TRIAL_WORKFLOW.read_text("utf-8")

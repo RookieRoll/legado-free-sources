@@ -52,6 +52,38 @@ jobs:
       has_weekly: ${{ steps.plan.outputs.has_weekly }}
       has_monthly: ${{ steps.plan.outputs.has_monthly }}
     steps:
+      - name: Validate resume run id and artifact pair before any plan work
+        id: resume-input-guard
+        shell: bash
+        env:
+          RESUME_MODE: production
+          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
+          RESUME_ARTIFACT: ${{ github.event.inputs.resume_artifact || '' }}
+        run: |
+          set -euo pipefail
+          case "${RESUME_MODE:-}" in
+            trial) EXPECTED_SUFFIX=-trial ;;
+            production) EXPECTED_SUFFIX=-daily ;;
+            standalone) EXPECTED_SUFFIX= ;;
+            *) echo "RESUME_MODE_INVALID" >&2; exit 1 ;;
+          esac
+          if [ -z "${RESUME_RUN_ID:-}" ] && [ -z "${RESUME_ARTIFACT:-}" ]; then
+            printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":false}\n' "$RESUME_MODE"
+            exit 0
+          fi
+          if [ -z "${RESUME_RUN_ID:-}" ] || [ -z "${RESUME_ARTIFACT:-}" ]; then
+            echo "RESUME_INPUT_PAIR_REQUIRED" >&2
+            exit 1
+          fi
+          case "$RESUME_RUN_ID" in
+            ''|0*|*[!0-9]*) echo "RESUME_RUN_ID_INVALID" >&2; exit 1 ;;
+          esac
+          EXPECTED_PATTERN="^legado-full-${RESUME_RUN_ID}-[1-9][0-9]*${EXPECTED_SUFFIX}$"
+          if [[ ! "$RESUME_ARTIFACT" =~ $EXPECTED_PATTERN ]]; then
+            echo "RESUME_ARTIFACT_NAME_MISMATCH" >&2
+            exit 1
+          fi
+          printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":true}\n' "$RESUME_MODE"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}

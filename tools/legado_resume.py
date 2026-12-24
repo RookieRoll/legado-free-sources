@@ -43,6 +43,7 @@ ISOLATIONS: dict[str, dict[str, Any]] = {
 }
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_RUN_ID_RE = re.compile(r"^[1-9][0-9]*$")
 _ARTIFACT_ROLES = ("candidate", "full", "both")
 
 SOURCE_SUMMARY_KEYS = {
@@ -95,6 +96,21 @@ def _read_json(path: Path, error: str) -> Any:
     try:
         return json.loads(path.read_text("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(error) from exc
+
+
+def _parse_positive_decimal(value: Any, error: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(error)
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError(error)
+        return value
+    if not isinstance(value, str) or not _RUN_ID_RE.fullmatch(value):
+        raise ValueError(error)
+    try:
+        return int(value)
+    except ValueError as exc:
         raise ValueError(error) from exc
 
 
@@ -227,12 +243,7 @@ def verify_github_resume_metadata(
     if not isinstance(expected_sha, str) or not _SHA_RE.fullmatch(expected_sha.lower()):
         raise ValueError("RESUME_EXPECTED_SHA_INVALID")
     sha = expected_sha.lower()
-    try:
-        run_id = int(str(expected_run_id))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("RESUME_RUN_ID_INVALID") from exc
-    if run_id <= 0 or str(run_id) != str(expected_run_id).strip():
-        raise ValueError("RESUME_RUN_ID_INVALID")
+    run_id = _parse_positive_decimal(expected_run_id, "RESUME_RUN_ID_INVALID")
     if not isinstance(run_meta, dict) or not isinstance(artifacts_doc, dict):
         raise ValueError("RESUME_METADATA_INVALID")
 
