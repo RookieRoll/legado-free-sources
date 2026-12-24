@@ -47,18 +47,25 @@ def case(case_id, kind, engine, entry, status="PASS", classification="OK", **ext
 def summary(sample_statuses=("PASS",)):
     cases = [
         case("static_search_chain", "positive", "STATIC", "search",
+             expected_chapter_count=7, expected_marker_count=3,
              chapter_count=7, chapter_positions=["early", "mid", "late"],
              content_markers_matched=3),
         case("js_search_chain", "positive", "JS", "search",
+             expected_chapter_count=5, expected_marker_count=3,
              chapter_count=5, chapter_positions=["early", "mid", "late"],
              content_markers_matched=3),
         case("webview_explore_chain", "positive", "WEBVIEW", "explore",
+             expected_chapter_count=5, expected_marker_count=3,
              chapter_count=5, chapter_positions=["early", "mid", "late"],
              content_markers_matched=3),
         case("negative_empty_content", "negative", "STATIC", "search",
-             classification="CONTENT_EMPTY", expected_classification="CONTENT_EMPTY"),
+             classification="CONTENT_EMPTY", expected_classification="CONTENT_EMPTY",
+             expected_stage="content", observed_stage="content",
+             required_request_hits_matched=True),
         case("negative_empty_search", "negative", "STATIC", "search",
-             classification="SEARCH_EMPTY", expected_classification="SEARCH_EMPTY"),
+             classification="SEARCH_EMPTY", expected_classification="SEARCH_EMPTY",
+             expected_stage="search", observed_stage="search",
+             required_request_hits_matched=True),
     ]
     for index, status in enumerate(sample_statuses, 1):
         if status == "PASS":
@@ -185,7 +192,34 @@ class SummaryGateTests(unittest.TestCase):
                 item["classification"] = "RULE_ERROR"
         self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
 
+    def test_positive_requires_exact_chapters_and_all_three_markers(self):
+        for index, chapters in ((0, 7), (1, 5), (2, 5)):
+            for mutate in (
+                lambda item, n=chapters: item.update(chapter_count=n - 1),
+                lambda item, n=chapters: item.update(expected_chapter_count=n - 1),
+                lambda item: item.update(content_markers_matched=2),
+                lambda item: item.pop("expected_marker_count", None),
+                lambda item: item.update(chapter_positions=["early", "late"]),
+            ):
+                broken = summary(())
+                mutate(broken["cases"][index])
+                self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
+
+    def test_negative_requires_stage_and_request_hit_proof(self):
+        for index in (3, 4):
+            for mutate in (
+                lambda item: item.update(observed_stage="setup"),
+                lambda item: item.update(expected_stage="setup"),
+                lambda item: item.update(required_request_hits_matched=False),
+                lambda item: item.pop("required_request_hits_matched", None),
+                lambda item: item.pop("observed_stage", None),
+            ):
+                broken = summary(())
+                mutate(broken["cases"][index])
+                self.assertFalse(md3_pilot.verify_summary(broken, 0, COMMIT)["ok"])
+
     def test_sample_count_commit_and_content_key_are_checked(self):
+        self.assertFalse(md3_pilot.verify_summary(summary(("PASS",)), 0, COMMIT)["ok"])
         self.assertFalse(md3_pilot.verify_summary(summary(("PASS",)), 2, COMMIT)["ok"])
         self.assertFalse(md3_pilot.verify_summary(summary(("PASS",)), 1, "0" * 40)["ok"])
         leaked = summary(("PASS",))
@@ -216,13 +250,38 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("target: google_apis", text)
         self.assertIn("arch: x86_64", text)
         self.assertIn("/dev/kvm", text)
+        self.assertIn("SAMPLE_COUNT: '0'", text)
+        self.assertNotIn("sample_count", text)
+        self.assertNotIn("inputs:", text)
+        self.assertIn('--count "$SAMPLE_COUNT"', text)
         self.assertIn("script: bash ci/md3-pilot/run-emulator-pilot.sh", text)
         self.assertIn("pilot-summary.json", text)
+        self.assertIn("raw instrumentation and build logs were not copied into artifacts", text)
+        upload_block = text.split("uses: actions/upload-artifact", 1)[1]
+        self.assertNotIn("instrumentation.txt", upload_block)
+        self.assertNotIn("pilot-samples.json", upload_block)
         script = EMU_SCRIPT.read_text("utf-8")
-        self.assertIn("iptables", script)
-        self.assertIn("ip6tables", script)
         self.assertIn("verify-summary", script)
         self.assertIn("adb pull", script)
+        self.assertIn("pm list packages -U io.legato.kazusa.debug", script)
+        self.assertIn('--uid-owner $APP_UID', script)
+        self.assertIn("iptables -N MD3_PILOT_OUT", script)
+        self.assertIn("iptables -A MD3_PILOT_OUT -o lo -d 127.0.0.1/32 -j ACCEPT", script)
+        self.assertIn("iptables -A MD3_PILOT_OUT -j REJECT", script)
+        self.assertIn("ip6tables -N MD3_PILOT_OUT6", script)
+        self.assertIn("ip6tables -A MD3_PILOT_OUT6 -j REJECT", script)
+        self.assertNotIn("iptables -F OUTPUT", script)
+        self.assertNotIn("iptables -P OUTPUT", script)
+        self.assertNotIn("ip6tables -F OUTPUT", script)
+        self.assertNotIn("ip6tables -P OUTPUT", script)
+        self.assertNotIn("iptables -F INPUT", script)
+        self.assertNotIn("10.0.2.3", script)
+        self.assertNotIn("instrumentation.txt", script)
+        self.assertNotIn("tee ", script)
+        self.assertIn('RAW_LOG="$RUNNER_TEMP/md3-instrumentation.raw"', script)
+        self.assertIn('> "$RAW_LOG" 2>&1', script)
+        self.assertIn('rm -f "$RAW_LOG"', script)
+        self.assertIn("raw output was not retained or uploaded", script)
         for line in text.splitlines():
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
@@ -251,6 +310,43 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn('"only_summary_no_content", true', text)
         self.assertNotIn("Log.d(", text)
         self.assertNotIn("print(", text)
+        self.assertIn("InstrumentationRegistry.getArguments()", text)
+        self.assertNotIn("instrumentation.arguments", text)
+        self.assertIn("import androidx.test.ext.junit.runners.AndroidJUnit4", text)
+        self.assertIn("@RunWith(AndroidJUnit4::class)", text)
+        self.assertIn("TOC_COUNT_MISMATCH", text)
+        self.assertIn("requireMarkers = true", text)
+        self.assertIn("expectedMarkers.size == 3", text)
+        self.assertIn("CONTENT_MARKER_MISSING_", text)
+        self.assertIn("requirePilot(content.contains(expected!!), markerCategory)", text)
+        self.assertNotIn("val valid = if (expected != null)", text)
+        self.assertIn("expected_stage", text)
+        self.assertIn("observed_stage", text)
+        self.assertIn("required_request_hits_matched", text)
+        self.assertIn('expectedStage = "content"', text)
+        self.assertIn('expectedStage = "search"', text)
+        self.assertIn("requiredHits.all { (path, count) -> server.hitCount(path) >= count }", text)
+        self.assertIn("category == expectedCategory && observedStage == expectedStage && hitsMatched", text)
+
+        def block_after(marker):
+            return text.split(marker, 1)[1].split("@Test", 1)[0]
+
+        content_negative = block_after("fun negative_empty_content_classified()")
+        self.assertIn('expectedCategory = "CONTENT_EMPTY"', content_negative)
+        self.assertIn('expectedStage = "content"', content_negative)
+        self.assertIn('"/static/chapter/1" to 1', content_negative)
+        self.assertIn('"/static/search" to 1', content_negative)
+        self.assertIn("onStage = onStage", content_negative)
+        search_negative = block_after("fun negative_empty_search_classified()")
+        self.assertIn('expectedCategory = "SEARCH_EMPTY"', search_negative)
+        self.assertIn('expectedStage = "search"', search_negative)
+        self.assertIn('requiredHits = mapOf("/neg/search" to 1)', search_negative)
+        self.assertIn('onStage("search")', search_negative)
+        for name, chapters in (("static_search_chain", 7), ("js_search_chain", 5), ("webview_explore_chain", 5)):
+            positive = block_after(f"fun {name}()")
+            self.assertIn(f"expectedChapterCount = {chapters}", positive)
+            self.assertIn("expectedMarkers = mapOf(", positive)
+            self.assertIn("requireMarkers = true", positive)
 
 
 if __name__ == "__main__":

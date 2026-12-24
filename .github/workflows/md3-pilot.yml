@@ -5,17 +5,6 @@ on:
     branches:
       - ci/md3-pilot
   workflow_dispatch:
-    inputs:
-      sample_count:
-        description: 'Controlled snapshot samples (0-3); self-built cases always run'
-        required: true
-        default: '1'
-        type: choice
-        options:
-          - '0'
-          - '1'
-          - '2'
-          - '3'
 
 permissions:
   contents: read
@@ -26,7 +15,8 @@ concurrency:
 
 env:
   UPSTREAM_COMMIT: b63553c9c59436c1eb95900814c019776f830f12
-  SAMPLE_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.sample_count || '0' }}
+  # External sampling is intentionally disabled until its isolation and plan checks are complete.
+  SAMPLE_COUNT: '0'
 
 jobs:
   android-pilot:
@@ -53,7 +43,7 @@ jobs:
           python -B -m unittest discover -s tests -v
           python -B tools/check_output.py
 
-      - name: Select bounded snapshot samples
+      - name: Write locked zero-sample plan
         run: |
           set -euo pipefail
           mkdir -p pilot-output
@@ -143,6 +133,16 @@ jobs:
             -memory 3072
           script: bash ci/md3-pilot/run-emulator-pilot.sh
 
+      - name: Record sanitized gate fallback
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          if [ ! -f pilot-output/gate.json ]; then
+            printf '%s\n' '{"ok":false,"errors":["no verified summary; raw instrumentation and build logs were not copied into artifacts"]}' \
+              > pilot-output/gate.json
+          fi
+
       - name: Upload sanitized pilot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -152,7 +152,6 @@ jobs:
             pilot-output/pilot-summary.json
             pilot-output/gate.json
             pilot-output/sample-plan.json
-            pilot-output/instrumentation.txt
             pilot-output/emulator-network-policy.txt
             pilot-output/upstream-submodules.txt
           if-no-files-found: warn

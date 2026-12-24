@@ -25,23 +25,23 @@ DEFAULT_KEYWORD = "诡秘之主"
 SELF_CASES: dict[str, dict[str, Any]] = {
     "static_search_chain": {
         "kind": "positive", "engine": "STATIC", "entry": "search",
-        "classification": "OK", "min_chapters": 7,
+        "classification": "OK", "chapter_count": 7, "marker_count": 3,
     },
     "js_search_chain": {
         "kind": "positive", "engine": "JS", "entry": "search",
-        "classification": "OK", "min_chapters": 5,
+        "classification": "OK", "chapter_count": 5, "marker_count": 3,
     },
     "webview_explore_chain": {
         "kind": "positive", "engine": "WEBVIEW", "entry": "explore",
-        "classification": "OK", "min_chapters": 5,
+        "classification": "OK", "chapter_count": 5, "marker_count": 3,
     },
     "negative_empty_content": {
         "kind": "negative", "engine": "STATIC", "entry": "search",
-        "classification": "CONTENT_EMPTY",
+        "classification": "CONTENT_EMPTY", "stage": "content",
     },
     "negative_empty_search": {
         "kind": "negative", "engine": "STATIC", "entry": "search",
-        "classification": "SEARCH_EMPTY",
+        "classification": "SEARCH_EMPTY", "stage": "search",
     },
 }
 FORBIDDEN_SUMMARY_KEYS = {
@@ -247,13 +247,23 @@ def verify_summary(
         if spec["kind"] == "positive":
             if case.get("chapter_positions") != ["early", "mid", "late"]:
                 errors.append(f"{case_id}: early/mid/late positions incomplete")
-            if case.get("content_markers_matched") != 3:
-                errors.append(f"{case_id}: content marker count is not 3")
-            if not isinstance(case.get("chapter_count"), int) or case["chapter_count"] < spec["min_chapters"]:
-                errors.append(f"{case_id}: too few chapters")
+            if case.get("expected_marker_count") != spec["marker_count"]:
+                errors.append(f"{case_id}: expected marker count mismatch")
+            if case.get("content_markers_matched") != spec["marker_count"]:
+                errors.append(f"{case_id}: content marker count mismatch")
+            if case.get("expected_chapter_count") != spec["chapter_count"]:
+                errors.append(f"{case_id}: expected chapter count mismatch")
+            if case.get("chapter_count") != spec["chapter_count"]:
+                errors.append(f"{case_id}: exact chapter count mismatch")
         else:
             if case.get("expected_classification") != spec["classification"]:
                 errors.append(f"{case_id}: expected classification mismatch")
+            if case.get("expected_stage") != spec["stage"]:
+                errors.append(f"{case_id}: expected stage mismatch")
+            if case.get("observed_stage") != spec["stage"]:
+                errors.append(f"{case_id}: observed stage mismatch")
+            if case.get("required_request_hits_matched") is not True:
+                errors.append(f"{case_id}: required request hits not proven")
             negative_passed += 1
         self_passed += 1
 

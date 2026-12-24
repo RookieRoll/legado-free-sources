@@ -3,6 +3,7 @@ package io.legado.app
 import android.os.Build
 import android.os.SystemClock
 import android.webkit.WebView
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
@@ -26,6 +27,7 @@ import org.junit.AfterClass
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
+import org.junit.runner.RunWith
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -54,6 +56,8 @@ private data class ChainStats(
     val chapterCount: Int,
     val chapterPositions: List<String>,
     val contentMarkersMatched: Int,
+    val expectedChapterCount: Int?,
+    val expectedMarkerCount: Int?,
 )
 
 private data class PilotCase(
@@ -64,6 +68,11 @@ private data class PilotCase(
     val status: String,
     val classification: String,
     val expectedClassification: String? = null,
+    val expectedStage: String? = null,
+    val observedStage: String? = null,
+    val requiredRequestHitsMatched: Boolean? = null,
+    val expectedChapterCount: Int? = null,
+    val expectedMarkerCount: Int? = null,
     val chapterCount: Int? = null,
     val chapterPositions: List<String>? = null,
     val contentMarkersMatched: Int? = null,
@@ -107,7 +116,7 @@ private object PilotRuntime {
     private fun writeSummary() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val args = instrumentation.arguments
+        val args = InstrumentationRegistry.getArguments()
         val directory = context.getExternalFilesDir(null) ?: context.filesDir
         directory.mkdirs()
         val webPackage = try {
@@ -145,6 +154,11 @@ private object PilotRuntime {
                 .put("classification", item.classification)
                 .put("duration_ms", item.durationMs)
             item.expectedClassification?.let { obj.put("expected_classification", it) }
+            item.expectedStage?.let { obj.put("expected_stage", it) }
+            item.observedStage?.let { obj.put("observed_stage", it) }
+            item.requiredRequestHitsMatched?.let { obj.put("required_request_hits_matched", it) }
+            item.expectedChapterCount?.let { obj.put("expected_chapter_count", it) }
+            item.expectedMarkerCount?.let { obj.put("expected_marker_count", it) }
             item.chapterCount?.let { obj.put("chapter_count", it) }
             item.chapterPositions?.let { obj.put("chapter_positions", JSONArray(it)) }
             item.contentMarkersMatched?.let { obj.put("content_markers_matched", it) }
@@ -319,6 +333,7 @@ private val webExplorePage = """
     </script></body></html>
 """.trimIndent()
 
+@RunWith(AndroidJUnit4::class)
 class Md3PilotInstrumentedTest {
     private lateinit var server: PilotServer
 
@@ -338,12 +353,13 @@ class Md3PilotInstrumentedTest {
                 query = "STATICQ",
                 expectedBookName = "STATIC_BOOK",
                 expectedDetailName = "STATIC_DETAIL",
-                minChapters = 7,
+                expectedChapterCount = 7,
                 expectedMarkers = mapOf(
                     0 to "STATIC_BODY_1_TOKEN",
                     3 to "STATIC_BODY_4_TOKEN",
                     6 to "STATIC_BODY_7_TOKEN",
                 ),
+                requireMarkers = true,
             )
             assertHits(
                 mapOf(
@@ -369,12 +385,13 @@ class Md3PilotInstrumentedTest {
                 query = "JSQ",
                 expectedBookName = "JSBOOK",
                 expectedDetailName = "JSDETAIL",
-                minChapters = 5,
+                expectedChapterCount = 5,
                 expectedMarkers = mapOf(
                     0 to "JS_BODY_1_TOKEN",
                     2 to "JS_BODY_3_TOKEN",
                     4 to "JS_BODY_5_TOKEN",
                 ),
+                requireMarkers = true,
             )
             assertHits(
                 mapOf(
@@ -400,12 +417,13 @@ class Md3PilotInstrumentedTest {
                 query = source.exploreUrl.orEmpty(),
                 expectedBookName = "WEBOOK",
                 expectedDetailName = "WEBDETAIL",
-                minChapters = 5,
+                expectedChapterCount = 5,
                 expectedMarkers = mapOf(
                     0 to "WEB_BODY_1_TOKEN",
                     2 to "WEB_BODY_3_TOKEN",
                     4 to "WEB_BODY_5_TOKEN",
                 ),
+                requireMarkers = true,
             )
             assertHits(
                 mapOf(
@@ -429,15 +447,24 @@ class Md3PilotInstrumentedTest {
             engine = "STATIC",
             entry = "search",
             expectedCategory = "CONTENT_EMPTY",
-        ) {
+            expectedStage = "content",
+            requiredHits = mapOf(
+                "/static/search" to 1,
+                "/static/book/1" to 1,
+                "/static/toc/1" to 1,
+                "/static/chapter/1" to 1,
+            ),
+        ) { onStage ->
             executeChain(
                 source = source,
                 entry = "search",
                 query = "STATICQ",
                 expectedBookName = "STATIC_BOOK",
                 expectedDetailName = "STATIC_DETAIL",
-                minChapters = 7,
+                expectedChapterCount = 7,
                 expectedMarkers = null,
+                requireMarkers = false,
+                onStage = onStage,
             )
         }
     }
@@ -450,7 +477,10 @@ class Md3PilotInstrumentedTest {
             engine = "STATIC",
             entry = "search",
             expectedCategory = "SEARCH_EMPTY",
-        ) {
+            expectedStage = "search",
+            requiredHits = mapOf("/neg/search" to 1),
+        ) { onStage ->
+            onStage("search")
             val books = WebBook.searchBookAwait(source, "NEGQ")
             requirePilot(books.isNotEmpty(), "SEARCH_EMPTY")
         }
@@ -470,8 +500,9 @@ class Md3PilotInstrumentedTest {
                             query = if (sample.entry == "search") sample.keyword else sample.exploreUrl,
                             expectedBookName = null,
                             expectedDetailName = null,
-                            minChapters = 3,
+                            expectedChapterCount = null,
                             expectedMarkers = null,
+                            requireMarkers = false,
                         )
                     }
                 }
@@ -587,9 +618,13 @@ class Md3PilotInstrumentedTest {
         query: String,
         expectedBookName: String?,
         expectedDetailName: String?,
-        minChapters: Int,
+        expectedChapterCount: Int?,
         expectedMarkers: Map<Int, String>?,
+        requireMarkers: Boolean,
+        minChapters: Int = 3,
+        onStage: ((String) -> Unit)? = null,
     ): ChainStats {
+        onStage?.invoke(if (entry == "search") "search" else "explore")
         val books = when (entry) {
             "search" -> WebBook.searchBookAwait(source, query)
             "explore" -> WebBook.exploreBookAwait(source, query)
@@ -601,13 +636,18 @@ class Md3PilotInstrumentedTest {
         if (expectedBookName != null) {
             requirePilot(first.name == expectedBookName, "BOOK_NAME_MISMATCH")
         }
+        onStage?.invoke("detail")
         WebBook.getBookInfoAwait(source, book)
         if (expectedDetailName != null) {
             requirePilot(book.name == expectedDetailName, "DETAIL_NAME_MISMATCH")
         }
+        onStage?.invoke("toc")
         val tocResult = WebBook.getChapterListAwait(source, book)
         val chapters: List<BookChapter> = tocResult.getOrElse { throw it }
         requirePilot(chapters.size >= minChapters && chapters.size >= 3, "TOC_TOO_SHORT")
+        if (expectedChapterCount != null) {
+            requirePilot(chapters.size == expectedChapterCount, "TOC_COUNT_MISMATCH")
+        }
         val picks = listOf(
             "early" to 0,
             "mid" to chapters.size / 2,
@@ -618,6 +658,8 @@ class Md3PilotInstrumentedTest {
         for ((position, index) in picks) {
             val chapter = chapters[index]
             val nextChapterUrl = chapters.getOrNull(index + 1)?.url
+            val markerCategory = "CONTENT_MARKER_MISSING_${position.uppercase(Locale.US)}"
+            onStage?.invoke("content")
             val content = WebBook.getContentAwait(
                 bookSource = source,
                 book = book,
@@ -625,15 +667,22 @@ class Md3PilotInstrumentedTest {
                 nextChapterUrl = nextChapterUrl,
                 needSave = false,
             )
-            val expected = expectedMarkers?.get(index)
-            val valid = if (expected != null) content.contains(expected) else content.isNotBlank()
-            requirePilot(valid, "CONTENT_MARKER_MISSING_${position.uppercase(Locale.US)}")
+            if (requireMarkers) {
+                requirePilot(expectedMarkers != null && expectedMarkers.size == 3, "CONTENT_MARKERS_INVALID")
+                val expected = expectedMarkers!![index]
+                requirePilot(expected != null, markerCategory)
+                requirePilot(content.contains(expected!!), markerCategory)
+            } else {
+                requirePilot(content.isNotBlank(), "CONTENT_UNEXPECTEDLY_EMPTY")
+            }
             markers++
         }
         return ChainStats(
             chapterCount = chapters.size,
             chapterPositions = picks.map { it.first },
             contentMarkersMatched = markers,
+            expectedChapterCount = expectedChapterCount,
+            expectedMarkerCount = if (requireMarkers) 3 else null,
         )
     }
 
@@ -656,6 +705,8 @@ class Md3PilotInstrumentedTest {
                     entry = entry,
                     status = "PASS",
                     classification = "OK",
+                    expectedChapterCount = stats.expectedChapterCount,
+                    expectedMarkerCount = stats.expectedMarkerCount,
                     chapterCount = stats.chapterCount,
                     chapterPositions = stats.chapterPositions,
                     contentMarkersMatched = stats.contentMarkersMatched,
@@ -684,17 +735,24 @@ class Md3PilotInstrumentedTest {
         engine: String,
         entry: String,
         expectedCategory: String,
-        block: suspend () -> Unit,
+        expectedStage: String,
+        requiredHits: Map<String, Int>,
+        block: suspend ((String) -> Unit) -> Unit,
     ) {
         val started = SystemClock.elapsedRealtime()
+        val stage = arrayOf("not_started")
         var observed: Throwable? = null
         try {
             runBlocking {
-                withTimeout(CASE_TIMEOUT_MS) { block() }
+                withTimeout(CASE_TIMEOUT_MS) {
+                    block { stage[0] = it }
+                }
             }
         } catch (error: Throwable) {
             observed = error
         }
+        val observedStage = stage[0]
+        val hitsMatched = requiredHits.all { (path, count) -> server.hitCount(path) >= count }
         if (observed == null) {
             PilotRuntime.record(
                 PilotCase(
@@ -705,13 +763,16 @@ class Md3PilotInstrumentedTest {
                     status = "FAIL",
                     classification = "EXPECTED_REJECTION_NOT_OBSERVED",
                     expectedClassification = expectedCategory,
+                    expectedStage = expectedStage,
+                    observedStage = observedStage,
+                    requiredRequestHitsMatched = hitsMatched,
                     durationMs = SystemClock.elapsedRealtime() - started,
                 ),
             )
             throw AssertionError("pilot negative case $id was not rejected")
         }
         val category = classify(observed)
-        val passed = category == expectedCategory
+        val passed = category == expectedCategory && observedStage == expectedStage && hitsMatched
         PilotRuntime.record(
             PilotCase(
                 id = id,
@@ -721,11 +782,17 @@ class Md3PilotInstrumentedTest {
                 status = if (passed) "PASS" else "FAIL",
                 classification = category,
                 expectedClassification = expectedCategory,
+                expectedStage = expectedStage,
+                observedStage = observedStage,
+                requiredRequestHitsMatched = hitsMatched,
                 durationMs = SystemClock.elapsedRealtime() - started,
             ),
         )
         if (!passed) {
-            throw AssertionError("pilot negative case $id classified $category, expected $expectedCategory")
+            throw AssertionError(
+                "pilot negative case $id got $observedStage/$category hitsMatched=$hitsMatched; " +
+                    "expected $expectedStage/$expectedCategory",
+            )
         }
     }
 
