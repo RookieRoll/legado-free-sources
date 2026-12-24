@@ -65,7 +65,7 @@ index f6808ed..03f1394 100644
                  cacheFirst = cacheFirst,
                  delayTime = delayTime
 diff --git a/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt b/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt
-index 285f229..433dc79 100644
+index 285f229..3d020e4 100644
 --- a/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt
 +++ b/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt
 @@ -29,6 +29,7 @@ import io.legado.app.help.webView.WebJsExtensions.Companion.getInjectionString
@@ -108,6 +108,24 @@ index 285f229..433dc79 100644
              }
 
              private fun handleResult(result: String, webView: WebView) {
+@@ -308,7 +313,7 @@ class BackstageWebView(
+
+             private fun buildStrResponse(content: String): StrResponse {
+                 if (!isRedirect) {
+-                    return StrResponse(url, content)
++                    return StrResponse(url, content).apply { pilotStatusKnown = false }
+                 }
+                 val originUrl = this@BackstageWebView.url ?: url
+                 val originResponse = Response.Builder()
+@@ -324,7 +329,7 @@ class BackstageWebView(
+                     .message("OK")
+                     .priorResponse(originResponse)
+                     .build()
+-                return StrResponse(response, content)
++                return StrResponse(response, content).apply { pilotStatusKnown = false }
+             }
+         }
+
 @@ -416,6 +421,7 @@ class BackstageWebView(
                  val webView = mWebView.get() ?: return
                  if (ownsWebView(webView, navigationContext)) {
@@ -116,6 +134,33 @@ index 285f229..433dc79 100644
                  }
              }
          }
+diff --git a/app/src/main/java/io/legado/app/help/http/OkHttpUtils.kt b/app/src/main/java/io/legado/app/help/http/OkHttpUtils.kt
+index d918f0e..d5524fc 100644
+--- a/app/src/main/java/io/legado/app/help/http/OkHttpUtils.kt
++++ b/app/src/main/java/io/legado/app/help/http/OkHttpUtils.kt
+@@ -55,7 +55,9 @@ suspend fun OkHttpClient.newCallStrResponse(
+     builder: Request.Builder.() -> Unit
+ ): StrResponse {
+     return newCallResponse(retry, builder).let {
+-        StrResponse(it, it.body.text())
++        StrResponse(it, it.body.text()).also { response ->
++            response.pilotStatusKnown = true
++        }
+     }
+ }
+
+diff --git a/app/src/main/java/io/legado/app/help/http/StrResponse.kt b/app/src/main/java/io/legado/app/help/http/StrResponse.kt
+index ee9d52e..ed55f42 100644
+--- a/app/src/main/java/io/legado/app/help/http/StrResponse.kt
++++ b/app/src/main/java/io/legado/app/help/http/StrResponse.kt
+@@ -21,6 +21,7 @@ class StrResponse {
+     var errorBody: ResponseBody? = null
+         private set
+     var callTime = 0
++    var pilotStatusKnown: Boolean = false
+
+     constructor(rawResponse: Response, body: String?) {
+         this.raw = rawResponse
 diff --git a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt
 index 7591a02..70618b4 100644
 --- a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt
@@ -183,7 +228,7 @@ index 7591a02..70618b4 100644
          fun AnalyzeRule.setCoroutineContext(context: CoroutineContext): AnalyzeRule {
              coroutineContext = context.minusKey(ContinuationInterceptor)
 diff --git a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt
-index 3533c7d..5aba484 100644
+index 3533c7d..42ab7a8 100644
 --- a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt
 +++ b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt
 @@ -40,6 +40,7 @@ import io.legado.app.help.http.postJson
@@ -253,7 +298,24 @@ index 3533c7d..5aba484 100644
                      ).getStrResponse()
                  }
              } else {
-@@ -821,6 +829,7 @@ class AnalyzeUrl(
+@@ -549,10 +557,14 @@ class AnalyzeUrl(
+                     val isXml = it.raw.body.contentType()?.toString()
+                         ?.matches(AppPattern.xmlContentTypeRegex) == true
+                     if (isXml && it.body?.trim()?.startsWith("<?xml", true) == false) {
+-                        StrResponse(it.raw, "<?xml version=\"1.0\"?>" + it.body)
++                        StrResponse(it.raw, "<?xml version=\"1.0\"?>" + it.body).also { response ->
++                            response.pilotStatusKnown = it.pilotStatusKnown
++                        }
+                     } else if (bodyJs != null) {
+                         val body = evalJS(bodyJs!!, it.body).toString()
+-                        StrResponse(it.raw, body)
++                        StrResponse(it.raw, body).also { response ->
++                            response.pilotStatusKnown = it.pilotStatusKnown
++                        }
+                     } else it
+                 }
+             }
+@@ -821,6 +833,7 @@ class AnalyzeUrl(
      companion object {
          val paramPattern: Pattern = Pattern.compile("\\s*,\\s*(?=\\{)")
          private val pagePattern = Pattern.compile("<(.*?)>")
@@ -262,9 +324,10 @@ index 3533c7d..5aba484 100644
              RFC3986.UNRESERVED.orNew(PercentCodec.of("!$%&()*+,/:;=?@[\\]^`{|}"))
          fun AnalyzeUrl.getMediaItem(): MediaItem {
 diff --git a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt b/app/src/main/java/io/legado/app/model/webBook/WebBook.kt
+index d7a924c..437aa0d 100644
 --- a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt
 +++ b/app/src/main/java/io/legado/app/model/webBook/WebBook.kt
-@@ -20,6 +20,7 @@
+@@ -20,6 +20,7 @@ import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
  import io.legado.app.model.analyzeRule.AnalyzeUrl
  import io.legado.app.model.analyzeRule.RuleData
  import io.legado.app.model.jsSource.JsSourceBook
@@ -272,7 +335,7 @@ diff --git a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt b/app/src/
  import io.legado.app.ui.main.explore.ExploreAdapter.Companion.exploreInfoMapList
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.CoroutineStart
-@@ -75,6 +76,7 @@
+@@ -75,6 +76,7 @@ object WebBook {
              coroutineContext = currentCoroutineContext()
          )
          val checkJs = bookSource.loginCheckJs
@@ -280,7 +343,7 @@ diff --git a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt b/app/src/
          val res = kotlin.runCatching {
              analyzeUrl.getStrResponseAwait().let {
                  if (!checkJs.isNullOrBlank()) { //检测书源是否已登录
-@@ -93,12 +95,15 @@
+@@ -93,12 +95,19 @@ object WebBook {
                          }
                      }
                  } catch (_: Throwable) {
@@ -292,15 +355,20 @@ diff --git a/app/src/main/java/io/legado/app/model/webBook/WebBook.kt b/app/src/
                  throw throwable
              }
          }
-+        PilotProbe.recordSearchResponse(pilotToken, res.code(), res.body)
++        PilotProbe.recordSearchResponse(
++            pilotToken,
++            if (res.pilotStatusKnown) res.code() else null,
++            res.body
++        )
          checkRedirect(bookSource, res)
          BookList.analyzeBookList(
              bookSource = bookSource,
 diff --git a/app/src/main/java/io/legado/app/pilot/PilotProbe.kt b/app/src/main/java/io/legado/app/pilot/PilotProbe.kt
 new file mode 100644
+index 0000000..f1fdc62
 --- /dev/null
 +++ b/app/src/main/java/io/legado/app/pilot/PilotProbe.kt
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,176 @@
 +package io.legado.app.pilot
 +
 +import java.util.concurrent.atomic.AtomicLong
@@ -310,14 +378,16 @@ new file mode 100644
 + *
 + * Callers pass only an opaque sample token. Scripts, URLs and evaluation
 + * results never enter this API. Search response bodies are inspected
-+ * transiently for HTTP status, decoded length and a coarse interception guess;
-+ * no body, URL, header or keyword is stored. Every hook is inert unless the
++ * transiently for decoded length, a coarse interception guess and, only for
++ * real HTTP responses, status; synthetic WebView responses keep status unknown.
++ * No body, URL, header or keyword is stored. Every hook is inert unless the
 + * instrumented sample harness has opened a matching run.
 + */
 +object PilotProbe {
 +    private class Run(val source: Any)
 +    data class SearchObservation(
 +        val responseObtained: Boolean,
++        val httpStatusKnown: Boolean,
 +        val httpStatus: Int?,
 +        val responseLengthBytes: Int?,
 +        val interception: String,
@@ -354,12 +424,13 @@ new file mode 100644
 +    fun recordWebView(token: Long?) = add(token, "webview")
 +
 +    @Synchronized
-+    fun recordSearchResponse(token: Long?, status: Int, body: String?) {
++    fun recordSearchResponse(token: Long?, status: Int?, body: String?) {
 +        val list = activeObservations(token) ?: return
 +        val bytes = body?.toByteArray(Charsets.UTF_8)?.size ?: 0
 +        list.add(
 +            SearchObservation(
 +                responseObtained = true,
++                httpStatusKnown = status != null,
 +                httpStatus = status,
 +                responseLengthBytes = bytes,
 +                interception = interceptionKind(status, body),
@@ -374,6 +445,7 @@ new file mode 100644
 +        list.add(
 +            SearchObservation(
 +                responseObtained = false,
++                httpStatusKnown = false,
 +                httpStatus = null,
 +                responseLengthBytes = null,
 +                interception = "NONE",
@@ -412,7 +484,7 @@ new file mode 100644
 +        return result
 +    }
 +
-+    private fun interceptionKind(status: Int, body: String?): String {
++    private fun interceptionKind(status: Int?, body: String?): String {
 +        if (status == 429) return "RATE_LIMITED"
 +        if (status == 401 || status == 403) return "ACCESS_DENIED"
 +        val text = body.orEmpty().lowercase()

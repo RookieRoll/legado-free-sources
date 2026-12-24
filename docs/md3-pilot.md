@@ -160,10 +160,18 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 ### 官方搜索响应诊断与限次复测
 
 - 观测补丁在固定上游 `WebBook.searchBookAwait` 实际取得 `StrResponse` 的位置调用
-  `PilotProbe.recordSearchResponse(pilotToken, res.code(), res.body)`；响应获取抛异常时在两条
-  `throw throwable` 路径调用 `PilotProbe.recordSearchFailure(pilotToken, throwable)` 后原样抛出。
-  `pilotToken` 按活动样本的 source 对象身份捕获，无活动样本或迟到事件为惰性 no-op。
-- `PilotProbe` 仅在内存中瞬时计算并记录：`http_status`（HTTP 状态码）；`response_length_bytes`
+  `PilotProbe.recordSearchResponse(pilotToken, if (res.pilotStatusKnown) res.code() else null,
+  res.body)`；响应获取抛异常时在两条 `throw throwable` 路径调用
+  `PilotProbe.recordSearchFailure(pilotToken, throwable)` 后原样抛出。`pilotToken` 按活动样本的
+  source 对象身份捕获，无活动样本或迟到事件为惰性 no-op。
+- 真实 HTTP 状态来源可审计：`StrResponse.pilotStatusKnown` 默认 `false`；只有 OkHttp 真实响应
+  `newCallStrResponse` 标记 `true`，`AnalyzeUrl` 从中派生的 XML/`bodyJs` 响应保留该标记；由
+  `BackstageWebView.buildStrResponse`（含其合成的 302/200 重定向对）或 `StrResponse(url, body)`
+  合成 200 的响应明确标记 `false`。因此 WebView/POST/合成响应不会被当作真实 2xx，`http_status`
+  为 `null` 且 `http_status_known=false`（状态未知），不会误报 HTTP 错误，也不会阻止已正常解析
+  出的结果继续阅读（`RESULTS`）。
+- `PilotProbe` 仅在内存中瞬时计算并记录：`http_status_known` 与 `http_status`（仅真实响应为
+  HTTP 状态码，状态未知或无响应时均为 `null`/`false`）；`response_length_bytes`
   （解码后响应正文的 UTF-8 字节数，单位由同字段 `response_length_unit: "utf8_bytes"` 明示）；
   以及疑似拦截页面的有限枚举 `interception`：`NONE`、`RATE_LIMITED`、`CAPTCHA_CHALLENGE`、
   `WAF_CHALLENGE`、`ACCESS_DENIED`、`LOGIN_REQUIRED`。枚举来自 429/401/403 状态及有限标记
@@ -172,28 +180,35 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   `just a moment`/`checking your browser`/`cf-challenge`/`challenge-platform`/`attention required`/
   `__cf_chl`/`web应用防火墙`/`访问被拦截`、`请先登录`/`登录后查看`/`login required`），只是
   “疑似”粗分类，不据此绕过或放宽任何限制。**不保留或输出正文、URL、请求头、关键词或敏感值**；
-  无响应时 `response_obtained=false`、`http_status`/`response_length_bytes` 均为 `null`、
-  `interception=NONE`，`error_kind` 记录 `TIMEOUT`/`DNS_ERROR`/`TLS_ERROR`/`CONNECT_ERROR`/
-  `IO_ERROR`/`OTHER` 之一，从证据上区分“未获得响应/网络异常”和“拿到了正常响应但没有结果”。
+  无响应时 `response_obtained=false`、`http_status_known=false`、`http_status`/
+  `response_length_bytes` 均为 `null`、`interception=NONE`，`error_kind` 记录 `TIMEOUT`/
+  `DNS_ERROR`/`TLS_ERROR`/`CONNECT_ERROR`/`IO_ERROR`/`OTHER` 之一，从证据上区分“未获得响应/
+  网络异常”和“拿到了响应但没有结果”。
 - 设备端每次搜索尝试输出 `outcome`：`RESULTS`、`EMPTY_RESULT`、`NO_RESPONSE`、`HTTP_ERROR`、
-  `INTERCEPTED`、`RATE_LIMITED` 或 `RESULT_UNKNOWN`（拿到正常响应后在解析结果前抛错）。
-  首次为正常 2xx 响应、`interception=NONE` 但结果为空时，使用另一个不同的常见书名限次复测
-  1 次（优先 `斗破苍穹`；若原关键词已是该词则用 `凡人修仙传`），保留首轮与复测两轮证据并把
-  `retry` 记为 `DIFFERENT_KEYWORD`；摘要仍不记录任何关键词。首轮有结果直接继续；首轮为拦截、
-  限流或 HTTP 错误时**不重试、不绕过**；网络异常不重试；官方观测缺失时以
-  `SEARCH_DIAGNOSTIC_MISSING` 失败关闭，不会被误记为普通空结果。复测仍为空才记
-  `SEARCH_EMPTY_AFTER_RETRY`（`FAIL`，保留两轮 `EMPTY_RESULT`）；拦截、限流、HTTP 错误分别记
-  `SEARCH_INTERCEPTED`、`SEARCH_RATE_LIMITED`、`SEARCH_HTTP_ERROR`；普通 I/O 异常记
-  `NETWORK_ERROR`。单次空结果不判定书源失效，也不绕过门禁，只作为该样本的脱敏失败分类交付。
+  `INTERCEPTED`、`RATE_LIMITED`、`STATUS_UNKNOWN` 或 `RESULT_UNKNOWN`（拿到响应后在确定结果前
+  抛错）。**只有真实 2xx、`interception=NONE` 且结果为空**（`EMPTY_RESULT`）才使用另一个不同的
+  常见书名限次复测 1 次（优先 `斗破苍穹`；若原关键词已是该词则用 `凡人修仙传`），保留首轮与
+  复测两轮证据并把 `retry` 记为 `DIFFERENT_KEYWORD`；摘要仍不记录任何关键词。状态未知且空结果
+  记 `STATUS_UNKNOWN`/`SEARCH_STATUS_UNKNOWN`，禁止换词且不误报 `HTTP_ERROR`；状态未知但已有
+  正常解析结果记 `RESULTS` 并继续阅读。首轮为拦截、限流或 HTTP 错误时**不重试、不绕过**；
+  网络异常不重试；官方观测缺失记 `SEARCH_DIAGNOSTIC_MISSING`；复测请求已在途但在产生第二次
+  观测前抛错时，保留首轮 `EMPTY_RESULT` 证据、`retry=DIFFERENT_KEYWORD`，记
+  `SEARCH_DIAGNOSTIC_INCOMPLETE`，**不虚构第二次响应**。已有拦截/限流/HTTP 错误/状态未知诊断
+  时解析异常优先采用明确诊断分类；复测仍为空记 `SEARCH_EMPTY_AFTER_RETRY`（保留两轮
+  `EMPTY_RESULT`）；拦截、限流、HTTP 错误分别记 `SEARCH_INTERCEPTED`、`SEARCH_RATE_LIMITED`、
+  `SEARCH_HTTP_ERROR`；普通 I/O 异常记 `NETWORK_ERROR`。单样本预期失败只记该样本 `FAIL`/`UNVERIFIED`
+  并留在同一脱敏摘要，不会丢整批结果，也不判定书源失效。
 - 外部摘要白名单新增每个 `search` 样本必填的 `search_diagnostics`：
-  `{attempts: [{attempt, outcome, response_obtained, http_status, response_length_bytes,
-  response_length_unit, interception, error_kind}], retry}`，最多 2 轮，`explore` 样本禁止携带。
-  门禁严格校验键集合、枚举、布尔/整数类型、无响应时状态与长度必须为 `null`、`utf8_bytes` 单位、
-  状态/拦截/结果和分类的一致性、首轮 `EMPTY_RESULT` 必须有一次复测、仅首轮空结果才允许第二轮、
-  重试不得紧跟在拦截之后、`PASS` 的最终观测必须为 `RESULTS`、缺失诊断只能对应
-  `SEARCH_DIAGNOSTIC_MISSING`；未知字段（包括 `keyword`/`query`/`url`/`headers`/`body` 等）直接
-  拒绝，脱敏摘要只按白名单重建这些字段。补丁与测试源码都在 APK 缓存键摘要内，本轮改动会自动
-  使旧缓存键失效，无需放宽键或增加 `restore-keys`。
+  `{attempts: [{attempt, outcome, response_obtained, http_status_known, http_status,
+  response_length_bytes, response_length_unit, interception, error_kind}], retry}`，最多 2 轮，
+  `explore` 样本禁止携带。门禁严格校验键集合、枚举、布尔/整数类型、`http_status_known` 与
+  `http_status` 的一致性（真实响应/未知/无响应三态）、`utf8_bytes` 单位、状态/拦截/结果和分类
+  的一致性、`EMPTY_RESULT` 必须有一次复测、仅首轮空结果才允许第二轮、重试不得紧跟在拦截之后、
+  状态未知不得记为 `HTTP_ERROR` 或触发换词、`PASS` 的最终观测必须为 `RESULTS`（允许状态未知但
+  结果已正常解析）、缺失诊断仅对应 `SEARCH_DIAGNOSTIC_MISSING`、仅首轮证据的不完整诊断仅对应
+  `SEARCH_DIAGNOSTIC_INCOMPLETE`；未知字段（包括 `keyword`/`query`/`url`/`headers`/`body` 等）
+  直接拒绝，脱敏摘要只按白名单重建这些字段。补丁与测试源码都在 APK 缓存键摘要内，本轮改动会
+  自动使旧缓存键失效，无需放宽键或增加 `restore-keys`。
 
 ### 质量与失败分类
 
@@ -204,19 +219,21 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   均为 `GOOD` 且路径绑定为 `VERIFIED`；否则按 `CONTENT_QUALITY_LOW`、`TOC_TOO_SHORT`、
   `CONTENT_EMPTY`、`TIMEOUT`、`DNS_ERROR`、`TLS_ERROR`、`CONNECT_ERROR`、`NETWORK_ERROR`、
   `RULE_ERROR`、`SEARCH_INTERCEPTED`、`SEARCH_RATE_LIMITED`、`SEARCH_HTTP_ERROR`、
-  `SEARCH_EMPTY_AFTER_RETRY`、`SEARCH_DIAGNOSTIC_MISSING` 等分类记 `FAIL` 或 `UNVERIFIED`。
+  `SEARCH_EMPTY_AFTER_RETRY`、`SEARCH_DIAGNOSTIC_MISSING`、`SEARCH_DIAGNOSTIC_INCOMPLETE`、
+  `SEARCH_STATUS_UNKNOWN` 等分类记 `FAIL` 或 `UNVERIFIED`。
   每例抽样超时 90 秒，外层 instrumentation 30 分钟，job 120 分钟。
 
 ### 书源问题与环境错误的区分
 
 - 书源/内容问题：`TIMEOUT`、`DNS_ERROR`、`TLS_ERROR`、`CONNECT_ERROR`、`NETWORK_ERROR`、
   `RULE_ERROR`、`SEARCH_INTERCEPTED`、`SEARCH_RATE_LIMITED`、`SEARCH_HTTP_ERROR`、
-  `SEARCH_EMPTY_AFTER_RETRY`、`SEARCH_DIAGNOSTIC_MISSING`、`SEARCH_EMPTY`、`EXPLORE_EMPTY`、
+  `SEARCH_EMPTY_AFTER_RETRY`、`SEARCH_DIAGNOSTIC_MISSING`、`SEARCH_DIAGNOSTIC_INCOMPLETE`、
+  `SEARCH_STATUS_UNKNOWN`、`SEARCH_EMPTY`、`EXPLORE_EMPTY`、
   `TOC_EMPTY`、`TOC_TOO_SHORT`、`CONTENT_EMPTY`、`CONTENT_QUALITY_LOW` 等只记入该样本的
   `FAIL`/`UNVERIFIED` 分类；隔离、计划和摘要白名单门禁均通过后，`verify-samples` 仍返回
   `ok=true`，在 `sample-summary.json`/`sample-gate.json` 中保留 `sample_failed` 与分类计数，
   工作流据此交付脱敏结果。失败样本不会被计为 `PASS`；搜索样本的 `search_diagnostics` 证据
-  随脱敏摘要一并保留，用于区分拦截/限流、网络无响应、正常空结果复测和诊断缺失。
+  随脱敏摘要一并保留，用于区分拦截/限流、网络无响应、真实空结果复测、状态未知和诊断缺失/不完整。
 - 环境/隔离/配置错误：`ISOLATION_MODE_MISMATCH`、`SYSTEM_PROXY_ACTIVE`、
   `NETWORK_POLICY_UNVERIFIED`、`ISOLATION_CANARY_*`、`ISOLATION_HOST_REACHABLE`、
   `SAMPLE_COUNT_INVALID`、`SAMPLE_PLAN_COUNT_MISMATCH`、canary 正对照/监听器/命中计数异常、

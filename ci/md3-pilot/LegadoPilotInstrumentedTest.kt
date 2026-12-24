@@ -82,6 +82,7 @@ private data class SearchAttemptResult(
     val attempt: Int,
     val outcome: String,
     val responseObtained: Boolean,
+    val httpStatusKnown: Boolean,
     val httpStatus: Int?,
     val responseLengthBytes: Int?,
     val interception: String,
@@ -456,6 +457,13 @@ private fun searchOutcome(observation: PilotProbe.SearchObservation, resultCount
     if (!observation.responseObtained) return "NO_RESPONSE"
     if (observation.interception == "RATE_LIMITED") return "RATE_LIMITED"
     if (observation.interception != "NONE") return "INTERCEPTED"
+    if (!observation.httpStatusKnown) {
+        return when {
+            resultCount == null -> "RESULT_UNKNOWN"
+            resultCount > 0 -> "RESULTS"
+            else -> "STATUS_UNKNOWN"
+        }
+    }
     val status = observation.httpStatus
     if (status == null || status !in 200..299) return "HTTP_ERROR"
     return when {
@@ -473,6 +481,7 @@ private fun searchAttempt(
     attempt = number,
     outcome = searchOutcome(observation, resultCount),
     responseObtained = observation.responseObtained,
+    httpStatusKnown = observation.httpStatusKnown,
     httpStatus = observation.httpStatus,
     responseLengthBytes = observation.responseLengthBytes,
     interception = observation.interception,
@@ -580,6 +589,7 @@ private object SampleRuntime {
                         .put("attempt", attempt.attempt)
                         .put("outcome", attempt.outcome)
                         .put("response_obtained", attempt.responseObtained)
+                        .put("http_status_known", attempt.httpStatusKnown)
                         .put("http_status", attempt.httpStatus ?: JSONObject.NULL)
                         .put("response_length_bytes", attempt.responseLengthBytes ?: JSONObject.NULL)
                         .put("response_length_unit", SEARCH_LENGTH_UNIT)
@@ -813,8 +823,10 @@ class LegadoPilotInstrumentedTest {
             val searchToken = PilotProbe.beginSample(sourceKey)
             PilotProbe.recordSearchResponse(searchToken, 200, "<html>验证码</html>")
             PilotProbe.recordSearchResponse(previousToken, 200, "stale")
+            PilotProbe.recordSearchResponse(searchToken, null, "<html>rendered</html>")
             val searchObserved = PilotProbe.searchObservations(searchToken)
-            requirePilot(searchObserved.size == 1, "GUARD_SEARCH_OBSERVATION_LEAK")
+            requirePilot(searchObserved.size == 2, "GUARD_SEARCH_OBSERVATION_LEAK")
+            requirePilot(searchObserved[0].httpStatusKnown, "GUARD_SEARCH_STATUS_MISSING")
             requirePilot(searchObserved[0].httpStatus == 200, "GUARD_SEARCH_STATUS_MISSING")
             requirePilot(
                 searchObserved[0].responseLengthBytes ==
@@ -824,6 +836,18 @@ class LegadoPilotInstrumentedTest {
             requirePilot(
                 searchObserved[0].interception == "CAPTCHA_CHALLENGE",
                 "GUARD_SEARCH_INTERCEPTION",
+            )
+            requirePilot(
+                !searchObserved[1].httpStatusKnown && searchObserved[1].httpStatus == null,
+                "GUARD_SYNTHETIC_STATUS_KNOWN",
+            )
+            requirePilot(
+                searchOutcome(searchObserved[1], 0) == "STATUS_UNKNOWN",
+                "GUARD_SYNTHETIC_STATUS_RETRY_RISK",
+            )
+            requirePilot(
+                searchOutcome(searchObserved[1], 1) == "RESULTS",
+                "GUARD_SYNTHETIC_RESULTS_BLOCKED",
             )
             PilotProbe.recordSearchFailure(searchToken, IllegalStateException("synthetic"))
             requirePilot(
@@ -1273,7 +1297,7 @@ private suspend fun executeSampleChain(
                     val retryObservation =
                         if (retryObservations.size > evidence.attempts.size) retryObservations.last() else null
                     if (retryObservation == null) {
-                        throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+                        throw PilotRejection("SEARCH_DIAGNOSTIC_INCOMPLETE")
                     }
                     val retryAttempt = searchAttempt(retryObservation, 2, if (retried.isEmpty()) 0 else 1)
                     evidence.attempts.add(retryAttempt)
@@ -1283,12 +1307,14 @@ private suspend fun executeSampleChain(
                         "INTERCEPTED" -> throw PilotRejection("SEARCH_INTERCEPTED")
                         "RATE_LIMITED" -> throw PilotRejection("SEARCH_RATE_LIMITED")
                         "HTTP_ERROR" -> throw PilotRejection("SEARCH_HTTP_ERROR")
-                        else -> throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+                        "STATUS_UNKNOWN" -> throw PilotRejection("SEARCH_STATUS_UNKNOWN")
+                        else -> throw PilotRejection("SEARCH_DIAGNOSTIC_INCOMPLETE")
                     }
                 }
                 "INTERCEPTED" -> throw PilotRejection("SEARCH_INTERCEPTED")
                 "RATE_LIMITED" -> throw PilotRejection("SEARCH_RATE_LIMITED")
                 "HTTP_ERROR" -> throw PilotRejection("SEARCH_HTTP_ERROR")
+                "STATUS_UNKNOWN" -> throw PilotRejection("SEARCH_STATUS_UNKNOWN")
                 else -> throw PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
             }
         }
@@ -1365,12 +1391,24 @@ private fun runSample(sample: SampleSpec) {
     } else {
         null
     }
-    val effectiveFailure = if (
-        sample.entry == "search" && searchDiagnostics != null && searchDiagnostics.attempts.isEmpty()
-    ) {
-        PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
-    } else {
-        failure
+    val latestOutcome = searchDiagnostics?.attempts?.lastOrNull()?.outcome
+    val explicitDiagnosis = when (latestOutcome) {
+        "INTERCEPTED" -> "SEARCH_INTERCEPTED"
+        "RATE_LIMITED" -> "SEARCH_RATE_LIMITED"
+        "HTTP_ERROR" -> "SEARCH_HTTP_ERROR"
+        "STATUS_UNKNOWN" -> "SEARCH_STATUS_UNKNOWN"
+        else -> null
+    }
+    val incompleteRetry = sample.entry == "search" &&
+        evidence.retry == "DIFFERENT_KEYWORD" &&
+        evidence.attempts.size == 1 &&
+        evidence.attempts[0].outcome == "EMPTY_RESULT"
+    val effectiveFailure = when {
+        sample.entry == "search" && searchDiagnostics != null && searchDiagnostics.attempts.isEmpty() ->
+            PilotRejection("SEARCH_DIAGNOSTIC_MISSING")
+        incompleteRetry -> PilotRejection("SEARCH_DIAGNOSTIC_INCOMPLETE")
+        explicitDiagnosis != null -> PilotRejection(explicitDiagnosis)
+        else -> failure
     }
     val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
     if (effectiveFailure != null || stats == null) {

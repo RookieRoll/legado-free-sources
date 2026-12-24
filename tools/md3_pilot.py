@@ -66,7 +66,8 @@ _SAMPLE_CLASSIFICATIONS = {
     "UNSUPPORTED_ENTRY", "SEARCH_EMPTY", "EXPLORE_EMPTY",
     "SEARCH_EMPTY_AFTER_RETRY", "SEARCH_INTERCEPTED",
     "SEARCH_RATE_LIMITED", "SEARCH_HTTP_ERROR",
-    "SEARCH_DIAGNOSTIC_MISSING", "NETWORK_ERROR",
+    "SEARCH_DIAGNOSTIC_MISSING", "SEARCH_DIAGNOSTIC_INCOMPLETE",
+    "SEARCH_STATUS_UNKNOWN", "NETWORK_ERROR",
     "BOOK_NAME_MISMATCH", "DETAIL_NAME_MISMATCH", "TOC_TOO_SHORT",
     "TOC_COUNT_MISMATCH", "CONTENT_MARKERS_INVALID",
     "CONTENT_MARKER_MISSING_EARLY", "CONTENT_MARKER_MISSING_MID",
@@ -127,7 +128,7 @@ _SAMPLE_CASE_KEYS = {
 }
 _SEARCH_OUTCOMES = {
     "RESULTS", "EMPTY_RESULT", "NO_RESPONSE", "HTTP_ERROR",
-    "INTERCEPTED", "RATE_LIMITED", "RESULT_UNKNOWN",
+    "INTERCEPTED", "RATE_LIMITED", "STATUS_UNKNOWN", "RESULT_UNKNOWN",
 }
 _SEARCH_INTERCEPTIONS = {
     "NONE", "RATE_LIMITED", "CAPTCHA_CHALLENGE", "WAF_CHALLENGE",
@@ -139,9 +140,9 @@ _SEARCH_ERROR_KINDS = {
 }
 _SEARCH_RETRY_STATES = {"NOT_ATTEMPTED", "DIFFERENT_KEYWORD"}
 _SEARCH_ATTEMPT_KEYS = (
-    "attempt", "outcome", "response_obtained", "http_status",
-    "response_length_bytes", "response_length_unit", "interception",
-    "error_kind",
+    "attempt", "outcome", "response_obtained", "http_status_known",
+    "http_status", "response_length_bytes", "response_length_unit",
+    "interception", "error_kind",
 )
 _SEARCH_DIAGNOSTIC_KEYS = {"attempts", "retry"}
 _RESPONSE_LENGTH_UNIT = "utf8_bytes"
@@ -791,6 +792,10 @@ def _check_search_attempt(
     if not isinstance(obtained, bool):
         errors.append(f"{path}.response_obtained must be a boolean")
         obtained = None
+    status_known = value.get("http_status_known")
+    if not isinstance(status_known, bool):
+        errors.append(f"{path}.http_status_known must be a boolean")
+        status_known = None
     status = value.get("http_status")
     length = value.get("response_length_bytes")
     interception = value.get("interception")
@@ -805,12 +810,6 @@ def _check_search_attempt(
         errors.append(f"{path}.response_length_unit must be {_RESPONSE_LENGTH_UNIT}")
     if obtained is True:
         if (
-            not isinstance(status, int) or isinstance(status, bool)
-            or not 100 <= status <= 599
-        ):
-            errors.append(f"{path}.http_status must be an integer HTTP status")
-            status = None
-        if (
             not isinstance(length, int) or isinstance(length, bool)
             or length < 0
         ):
@@ -818,6 +817,19 @@ def _check_search_attempt(
             length = None
         if error_kind != "NONE":
             errors.append(f"{path}.error_kind must be NONE when a response was obtained")
+        if status_known is True:
+            if (
+                not isinstance(status, int) or isinstance(status, bool)
+                or not 100 <= status <= 599
+            ):
+                errors.append(f"{path}.http_status must be an integer HTTP status when known")
+                status = None
+            if outcome == "STATUS_UNKNOWN":
+                errors.append(f"{path}.outcome cannot be STATUS_UNKNOWN when HTTP status is known")
+        elif status_known is False:
+            if status is not None:
+                errors.append(f"{path}.http_status must be null when HTTP status is unknown")
+            status = None
         if outcome == "NO_RESPONSE":
             errors.append(f"{path}.outcome is inconsistent with an obtained response")
         if interception is not None and outcome is not None:
@@ -827,17 +839,25 @@ def _check_search_attempt(
             elif interception != "NONE":
                 if outcome != "INTERCEPTED":
                     errors.append(f"{path}.outcome must be INTERCEPTED for interception")
-            elif status is not None and not 200 <= status <= 299:
-                if outcome != "HTTP_ERROR":
-                    errors.append(f"{path}.outcome must be HTTP_ERROR for non-2xx status")
-            elif status is not None and outcome not in {
-                "RESULTS", "EMPTY_RESULT", "RESULT_UNKNOWN"
+            elif status_known is True and status is not None:
+                if not 200 <= status <= 299:
+                    if outcome != "HTTP_ERROR":
+                        errors.append(f"{path}.outcome must be HTTP_ERROR for non-2xx status")
+                elif outcome not in {"RESULTS", "EMPTY_RESULT", "RESULT_UNKNOWN"}:
+                    errors.append(
+                        f"{path}.outcome must be RESULTS, EMPTY_RESULT or "
+                        "RESULT_UNKNOWN for a normal response"
+                    )
+            elif status_known is False and outcome not in {
+                "RESULTS", "STATUS_UNKNOWN", "RESULT_UNKNOWN"
             }:
                 errors.append(
-                    f"{path}.outcome must be RESULTS, EMPTY_RESULT or "
-                    "RESULT_UNKNOWN for a normal response"
+                    f"{path}.outcome must be RESULTS, STATUS_UNKNOWN or "
+                    "RESULT_UNKNOWN when HTTP status is unknown"
                 )
     elif obtained is False:
+        if status_known is True:
+            errors.append(f"{path}.http_status_known must be false without a response")
         if status is not None or length is not None:
             errors.append(f"{path}: no response must not carry status or length")
         if interception != "NONE":
@@ -893,18 +913,22 @@ def _check_search_diagnostics(
     if classification == "SEARCH_DIAGNOSTIC_MISSING":
         if status != "FAIL" or stage != "search":
             errors.append(f"{case_id}: SEARCH_DIAGNOSTIC_MISSING requires FAIL at search stage")
-        if count == 0:
-            if retry != "NOT_ATTEMPTED":
-                errors.append(f"{case_id}: missing search diagnostics must not claim a retry")
-        elif count == 1:
-            if outcomes[0] != "EMPTY_RESULT" or retry != "DIFFERENT_KEYWORD":
-                errors.append(
-                    f"{case_id}: partial search diagnostics require first EMPTY_RESULT "
-                    "and retry DIFFERENT_KEYWORD"
-                )
-        else:
+        if count != 0:
+            errors.append(f"{case_id}: SEARCH_DIAGNOSTIC_MISSING must not carry recorded attempts")
+        if retry != "NOT_ATTEMPTED":
+            errors.append(f"{case_id}: missing search diagnostics must not claim a retry")
+        return {"attempts": clean_attempts, "retry": retry} if retry is not None else None
+    if classification == "SEARCH_DIAGNOSTIC_INCOMPLETE":
+        if status != "FAIL" or stage != "search":
+            errors.append(f"{case_id}: SEARCH_DIAGNOSTIC_INCOMPLETE requires FAIL at search stage")
+        if count != 1 or outcomes[0] != "EMPTY_RESULT":
             errors.append(
-                f"{case_id}: SEARCH_DIAGNOSTIC_MISSING must not carry two recorded attempts"
+                f"{case_id}: incomplete search diagnostics must preserve exactly the first "
+                "EMPTY_RESULT attempt"
+            )
+        if retry != "DIFFERENT_KEYWORD":
+            errors.append(
+                f"{case_id}: incomplete search diagnostics require retry=DIFFERENT_KEYWORD"
             )
         return {"attempts": clean_attempts, "retry": retry} if retry is not None else None
     if count == 0:
@@ -945,15 +969,22 @@ def _check_search_diagnostics(
             errors.append(
                 f"{case_id}: SEARCH_HTTP_ERROR requires HTTP_ERROR diagnostic at search stage"
             )
+    elif classification == "SEARCH_STATUS_UNKNOWN":
+        if status != "FAIL" or stage != "search" or final != "STATUS_UNKNOWN":
+            errors.append(
+                f"{case_id}: SEARCH_STATUS_UNKNOWN requires STATUS_UNKNOWN diagnostic at search stage"
+            )
     else:
-        if final in {"EMPTY_RESULT", "INTERCEPTED", "RATE_LIMITED", "HTTP_ERROR"}:
+        if final in {
+            "EMPTY_RESULT", "INTERCEPTED", "RATE_LIMITED", "HTTP_ERROR", "STATUS_UNKNOWN"
+        }:
             errors.append(f"{case_id}: search diagnostic outcome {final} does not match classification")
         if final == "RESULT_UNKNOWN" and classification in {"OK", "PATH_UNVERIFIED"}:
             errors.append(f"{case_id}: RESULT_UNKNOWN cannot be a successful classification")
     if final == "NO_RESPONSE" and classification in {
         "OK", "SEARCH_EMPTY", "SEARCH_EMPTY_AFTER_RETRY", "SEARCH_INTERCEPTED",
-        "SEARCH_RATE_LIMITED", "SEARCH_HTTP_ERROR", "CONTENT_QUALITY_LOW",
-        "PATH_UNVERIFIED",
+        "SEARCH_RATE_LIMITED", "SEARCH_HTTP_ERROR", "SEARCH_STATUS_UNKNOWN",
+        "CONTENT_QUALITY_LOW", "PATH_UNVERIFIED",
     }:
         errors.append(f"{case_id}: NO_RESPONSE diagnostic is inconsistent with classification")
     if status == "PASS" and final != "RESULTS":
