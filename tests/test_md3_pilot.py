@@ -1426,6 +1426,77 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
 
+    def test_workflow_caches_exact_debug_apk_pair_without_broad_fallback(self):
+        text = WORKFLOW.read_text("utf-8")
+        self.assertEqual(
+            text.count("uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830"),
+            1,
+        )
+        self.assertEqual(
+            text.count("uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830"),
+            1,
+        )
+        self.assertNotIn("restore-keys", text)
+        self.assertNotIn("enableCrossOsArchive", text)
+        key_step = text.split("Compute debug APK pair cache key", 1)[1].split(
+            "Restore cached debug APK pair", 1
+        )[0]
+        for arg in (
+            '--repo "$GITHUB_WORKSPACE"',
+            '--upstream "$GITHUB_WORKSPACE/upstream"',
+            '--upstream-commit "$UPSTREAM_COMMIT"',
+            "--jdk 21",
+            "--android-platform android-36",
+            "--android-build-tools 36.0.0",
+            '--gradle-tasks ":app:assembleAppDebug :app:assembleAppDebugAndroidTest"',
+            '--gradle-args "--init-script .github/scripts/source-browser-test.init.gradle '
+            '--no-daemon --no-configuration-cache"',
+        ):
+            self.assertIn(arg, key_step)
+        restore = text.split("Restore cached debug APK pair", 1)[1].split(
+            "Validate cached debug APK pair", 1
+        )[0]
+        for line in (
+            "continue-on-error: true",
+            "pilot-apk-cache/app-debug.apk",
+            "pilot-apk-cache/app-debug-androidTest.apk",
+            "key: ${{ steps.apk-key.outputs.key }}",
+        ):
+            self.assertIn(line, restore)
+        validate = text.split("Validate cached debug APK pair", 1)[1].split(
+            "Build app debug and instrumentation APKs", 1
+        )[0]
+        self.assertIn("tools/md3_apk_cache.py resolve", validate)
+        self.assertIn("--cache-hit \"$CACHE_HIT\"", validate)
+        build = text.split("Build app debug and instrumentation APKs", 1)[1].split(
+            "Stage and verify built debug APK pair", 1
+        )[0]
+        self.assertIn("if: steps.apk-cache.outputs.valid != 'true'", build)
+        self.assertIn("--init-script .github/scripts/source-browser-test.init.gradle", build)
+        stage = text.split("Stage and verify built debug APK pair", 1)[1].split(
+            "Save debug APK pair cache", 1
+        )[0]
+        self.assertIn("if: steps.apk-cache.outputs.valid != 'true'", stage)
+        self.assertIn("tools/md3_apk_cache.py stage", stage)
+        save = text.split("Save debug APK pair cache", 1)[1].split(
+            "Enable KVM for the Android emulator", 1
+        )[0]
+        for line in (
+            "if: success() && steps.apk-cache.outputs.valid != 'true'",
+            "continue-on-error: true",
+            "pilot-apk-cache/app-debug.apk",
+            "pilot-apk-cache/app-debug-androidTest.apk",
+            "key: ${{ steps.apk-key.outputs.key }}",
+        ):
+            self.assertIn(line, save)
+        self.assertIn("java-version: '21'", text)
+        self.assertIn("platforms;android-36", text)
+        self.assertIn("build-tools;36.0.0", text)
+        self.assertIn('SAMPLE_COUNT: "0"', text)
+        upload_block = text.split("uses: actions/upload-artifact", 1)[1]
+        self.assertNotIn("pilot-apk-cache", upload_block)
+        self.assertNotIn("app-debug.apk", upload_block)
+
     def test_workflow_initializes_pre_script_diagnostic_before_emulator(self):
         text = WORKFLOW.read_text("utf-8")
         pre_step = text.index("Initialize sanitized pilot diagnostic")

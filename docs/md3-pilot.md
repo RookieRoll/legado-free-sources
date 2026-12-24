@@ -25,6 +25,22 @@
 - 已移除旧 MD3 fork 专属适配：`scripts/prepare-ui-forks.py`、`settings.gradle` 的
   `maven.aliyun.com` 清理、递归 submodule 检查/`upstream-submodules.txt`、`appCore` 变体及
   `io.legato.kazusa.debug` 包名；观测补丁仅针对新引擎 `8cd66ced...` 的真实文件路径重放。
+- 调试 APK 成对缓存（在现有 Gradle 缓存之外）：
+  - 缓存键为 `md3-apk-pair-v1-<sha256>`，只由固定上游完整提交、`upstream-observation.patch`、
+    `LegadoPilotInstrumentedTest.kt`、固定提交内全部 `.gradle`/`gradle.properties`/
+    `gradle/libs.versions.toml`/wrapper 配置/`app/google-services.json` 的摘要，以及 JDK 21、
+    android-36、build-tools 36.0.0、Gradle 任务与参数精确计算；**不读取** `dist/`、`SITES.md`
+    或书源清单，书源变化不会使缓存失效。
+  - 仅使用精确 `key` 恢复两个固定路径 `pilot-apk-cache/app-debug.apk` 与
+    `pilot-apk-cache/app-debug-androidTest.apk`，不配置 `restore-keys`，不做宽泛回退；恢复步骤
+    异常不阻断后续重建。
+  - 恢复后校验两包均存在、非空、ZIP 完整、含 `AndroidManifest.xml` 与 `.dex`，全部有效才把固定
+    文件名副本放回上游调试输出目录并跳过 Gradle 编译；未命中、缺失、损坏、解压异常或校验失败
+    一律清理临时目录并重新编译。
+  - 编译成功后仅当主 APK 与测试 APK 各恰好一个且均校验通过，才复制这两个文件到缓存目录并由
+    精确同键保存；保存步骤仅在本次确实重建且此前步骤成功时执行，保存异常不阻断本轮模拟器验证。
+    缓存目录不接收日志、密钥、书源、计划或 `pilot-output` 制品；每轮仍由既有模拟器脚本安装两包
+    并执行零外部自建 5 例与观测门禁，不因命中而跳过设备验证。
 - 首轮外部保持关闭：工作流只触发 `ci/md3-pilot`，固定 `SAMPLE_COUNT=0`，只运行自建样例；
   `ci/md3-pilot-external` 不触发、不启用真实书源。脚本中原有外部抽样代码继续 fail-closed 保留，
   但首轮 CI 不可达；重新启用外部抽样须另行审查并修改工作流。

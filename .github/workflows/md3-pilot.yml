@@ -92,7 +92,45 @@ jobs:
             "$UPSTREAM/app/src/androidTest/java/io/legado/app/LegadoPilotInstrumentedTest.kt"
           git -C "$UPSTREAM" status --short
 
+      - name: Compute debug APK pair cache key
+        id: apk-key
+        run: |
+          set -euo pipefail
+          KEY=$(python -B tools/md3_apk_cache.py key \
+            --repo "$GITHUB_WORKSPACE" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --jdk 21 \
+            --android-platform android-36 \
+            --android-build-tools 36.0.0 \
+            --gradle-tasks ":app:assembleAppDebug :app:assembleAppDebugAndroidTest" \
+            --gradle-args "--init-script .github/scripts/source-browser-test.init.gradle --no-daemon --no-configuration-cache")
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached debug APK pair
+        id: apk-restore
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+
+      - name: Validate cached debug APK pair
+        id: apk-cache
+        env:
+          CACHE_HIT: ${{ steps.apk-restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          python -B tools/md3_apk_cache.py resolve \
+            --cache-hit "$CACHE_HIT" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --github-output "$GITHUB_OUTPUT"
+
       - name: Build app debug and instrumentation APKs
+        if: steps.apk-cache.outputs.valid != 'true'
         working-directory: upstream
         run: |
           set -euo pipefail
@@ -101,6 +139,24 @@ jobs:
             --init-script .github/scripts/source-browser-test.init.gradle \
             --no-daemon \
             --no-configuration-cache
+
+      - name: Stage and verify built debug APK pair
+        if: steps.apk-cache.outputs.valid != 'true'
+        run: |
+          set -euo pipefail
+          python -B tools/md3_apk_cache.py stage \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache"
+
+      - name: Save debug APK pair cache
+        if: success() && steps.apk-cache.outputs.valid != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
 
       - name: Enable KVM for the Android emulator
         run: |
