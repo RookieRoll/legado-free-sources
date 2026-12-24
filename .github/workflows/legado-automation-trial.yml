@@ -11,6 +11,16 @@ on:
         required: false
         default: ''
         type: string
+      resume_run_id:
+        description: '可选：只读续跑时前一次未完成运行的数字 run id（仅手动续跑；首次留空）'
+        required: false
+        default: ''
+        type: string
+      resume_artifact:
+        description: '可选：前一次未完成运行的 legado-full 制品名（仅手动续跑；首次留空）'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -73,6 +83,7 @@ jobs:
     name: Build repo-real weekly/monthly candidate source for trial (read-only)
     needs: plan
     permissions:
+      actions: read
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -86,6 +97,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Collect repo-real weekly and history sources with origins and same-site gate
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.resume_artifact == ''
         run: |
           set -euo pipefail
           mkdir -p \
@@ -118,7 +130,67 @@ jobs:
             --kind daily \
             --out-snapshot trial-output/daily-candidate-snapshot.json \
             --manifest trial-output/daily-candidate-manifest.json
-          python - <<'PY'
+      - name: Verify trusted prior trial run metadata before any resume download
+        id: resume-metadata
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
+          RESUME_ARTIFACT: ${{ github.event.inputs.resume_artifact }}
+        run: |
+          set -euo pipefail
+          test -n "$RESUME_RUN_ID"
+          test -n "$RESUME_ARTIFACT"
+          mkdir -p "$RUNNER_TEMP/resume-meta"
+          curl -fsSL --retry 2 --max-time 30 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}" \
+            -o "$RUNNER_TEMP/resume-meta/run.json"
+          curl -fsSL --retry 2 --max-time 30 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}/artifacts?per_page=100" \
+            -o "$RUNNER_TEMP/resume-meta/artifacts.json"
+          python -B tools/legado_resume.py verify-metadata \
+            --run-json "$RUNNER_TEMP/resume-meta/run.json" \
+            --artifacts-json "$RUNNER_TEMP/resume-meta/artifacts.json" \
+            --expected-repo "$GITHUB_REPOSITORY" \
+            --expected-sha "$GITHUB_SHA" \
+            --run-id "$RESUME_RUN_ID" \
+            --isolation trial \
+            --artifact-role both \
+            --expected-artifact "$RESUME_ARTIFACT" \
+            --expected-branch "$GITHUB_REF_NAME" \
+            --output "$RUNNER_TEMP/resume-meta/verified.json" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Download trusted prior trial candidate source for resume
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ steps.resume-metadata.outputs.candidate_artifact }}
+          path: ${{ runner.temp }}/resume-candidate
+          run-id: ${{ github.event.inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Rebuild extended snapshot from trusted prior candidate source without recollection
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
+        run: |
+          set -euo pipefail
+          python -B tools/legado_resume.py reuse-candidate \
+            --prior-dir "$RUNNER_TEMP/resume-candidate" \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --kind daily \
+            --out-dir trial-output \
+            --require-history-recovery \
+            --output trial-output/candidate-resume.json
+      - name: Verify trial candidate source summary
+        run: |
+          set -euo pipefail
+          python -B - <<'PY'
           import json
           manifest = json.load(open("trial-output/daily-candidate-manifest.json", encoding="utf-8"))
           assert manifest["candidate_count"] > 0, "trial must exercise repo-real recoverable candidates"
@@ -156,6 +228,8 @@ jobs:
       candidate_artifact: legado-trial-candidates-${{ github.run_id }}-${{ github.run_attempt }}
       candidate_kind: daily
       artifact_suffix: -trial
+      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
+      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
 
   dry-run-publish:
     name: Trial publish dry-run from real engine artifacts without write permission

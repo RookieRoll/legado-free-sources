@@ -33,6 +33,16 @@ FULL_PLAN_KIND = "legado-full-plan"
 FULL_RESULTS_KIND = "legado-full-results"
 FULL_REPORT_KIND = "legado-full-merge-report"
 FULL_PROGRESS_KIND = "legado-full-progress"
+RESUME_CONTEXT_KEYS = {
+    "schema_version", "kind", "git_commit", "upstream_commit",
+    "snapshot_sha256", "seed", "batch_size", "batch_ids",
+}
+RESUME_GATE_KEYS = (
+    "ok", "errors", "phase", "upstream_commit", "plan_selected",
+    "sample_total", "sample_passed", "sample_failed", "sample_verified",
+    "sample_unverified", "unverified_ids", "classifications",
+    "only_summary_checked",
+)
 GROUP_REACHABLE = "网络可达"
 GROUP_ABNORMAL = "网络异常"
 UNJUDGED = "未判定"
@@ -1146,15 +1156,27 @@ def resume_verified_batches(
         raise ValueError("RESUME_CONTEXT_INVALID") from exc
     if not isinstance(context, dict):
         raise ValueError("RESUME_CONTEXT_INVALID")
+    context_extra = set(context) - RESUME_CONTEXT_KEYS
+    if context_extra:
+        raise ValueError(
+            "RESUME_CONTEXT_EXTRA_FIELD: " + ",".join(sorted(context_extra))
+        )
+    if context.get("schema_version") != 1 or context.get("kind") != "legado-full-context":
+        raise ValueError("RESUME_CONTEXT_INVALID")
     if context.get("snapshot_sha256") != snapshot_sha256:
         raise ValueError("RESUME_SNAPSHOT_MISMATCH")
     if context.get("upstream_commit") != upstream_commit:
         raise ValueError("RESUME_UPSTREAM_MISMATCH")
-    if expected_git_commit and context.get("git_commit") != expected_git_commit:
-        raise ValueError("RESUME_GIT_COMMIT_MISMATCH")
-    if not isinstance(context.get("git_commit"), str) or not context.get("git_commit"):
+    context_commit = context.get("git_commit")
+    if not isinstance(context_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", context_commit):
         raise ValueError("RESUME_CONTEXT_COMMIT_MISSING")
-    if context.get("batch_ids") is not None and context.get("batch_ids") != [
+    if not expected_git_commit:
+        raise ValueError("RESUME_EXPECTED_GIT_COMMIT_MISSING")
+    if context_commit != expected_git_commit:
+        raise ValueError("RESUME_GIT_COMMIT_MISMATCH")
+    if context.get("seed") != plan["seed"] or context.get("batch_size") != plan["batch_size"]:
+        raise ValueError("RESUME_CONTEXT_PLAN_MISMATCH")
+    if context.get("batch_ids") != [
         batch["batch_id"] for batch in plan["batches"]
     ]:
         raise ValueError("RESUME_CONTEXT_BATCH_IDS_MISMATCH")
@@ -1163,11 +1185,22 @@ def resume_verified_batches(
     resumed: list[str] = []
     missing: list[str] = []
     source_batches = resume_dir / "full-batches"
+    expected_batch_files = {
+        f"full-batch-{batch['batch_id']}{suffix}"
+        for batch in plan["batches"]
+        for suffix in (".json", ".gate.json")
+    }
+    if source_batches.is_dir():
+        for child in source_batches.iterdir():
+            if child.name not in expected_batch_files or not child.is_file():
+                raise ValueError(f"RESUME_UNEXPECTED_BATCH_FILE: {child.name}")
     for batch in plan["batches"]:
         batch_id = batch["batch_id"]
         summary_path = source_batches / f"full-batch-{batch_id}.json"
         gate_path = source_batches / f"full-batch-{batch_id}.gate.json"
         if not summary_path.is_file():
+            if gate_path.exists():
+                raise ValueError(f"RESUME_UNEXPECTED_BATCH_FILE: {gate_path.name}")
             missing.append(batch_id)
             continue
         if not gate_path.is_file():
@@ -1182,18 +1215,38 @@ def resume_verified_batches(
         )
         if clean is None or clean.get("batch_id") != batch_id:
             raise ValueError(f"RESUME_BATCH_INVALID: {batch_id}")
-        if (
-            not isinstance(gate, dict)
-            or gate.get("ok") is not True
-            or gate.get("errors")
-            or gate.get("upstream_commit") != upstream_commit
-        ):
+        if not isinstance(gate, dict):
             raise ValueError(f"RESUME_BATCH_GATE_INVALID: {batch_id}")
+        gate_extra = set(gate) - set(RESUME_GATE_KEYS)
+        if gate_extra:
+            raise ValueError(
+                f"RESUME_BATCH_GATE_EXTRA_FIELD: {batch_id}: "
+                + ",".join(sorted(gate_extra))
+            )
+        if set(gate) != set(RESUME_GATE_KEYS):
+            raise ValueError(f"RESUME_BATCH_GATE_INVALID: {batch_id}")
+        # Rebuild the gate from a fresh verification of the sanitized summary;
+        # never copy the prior artifact's gate document.
+        verification = md3_pilot.verify_samples(
+            clean,
+            batch_plan_for(plan, batch_id),
+            upstream_commit,
+            expected_samples=len(batch["samples"]),
+            max_samples=MAX_BATCH_SIZE,
+            batch_id=batch_id,
+        )
+        if verification.get("ok") is not True or verification.get("errors"):
+            raise ValueError(f"RESUME_BATCH_VERIFY_FAILED: {batch_id}")
+        fresh_gate = {key: verification.get(key) for key in RESUME_GATE_KEYS}
+        if gate != fresh_gate:
+            raise ValueError(f"RESUME_BATCH_GATE_MISMATCH: {batch_id}")
         _write_json_atomic(
             target_batch_dir / f"full-batch-{batch_id}.json", clean, private=True
         )
         _write_json_atomic(
-            target_batch_dir / f"full-batch-{batch_id}.gate.json", gate, private=True
+            target_batch_dir / f"full-batch-{batch_id}.gate.json",
+            fresh_gate,
+            private=True,
         )
         resumed.append(batch_id)
     return {

@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import md3_pilot  # noqa: E402
+import legado_candidates  # noqa: E402
 import legado_full  # noqa: E402
 
 CURRENT_SNAPSHOT = ROOT / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
@@ -1105,6 +1106,86 @@ class FullAggregateAndMappingTests(unittest.TestCase):
                     plan, snapshot, sha, COMMIT, swapped, root / "wrong-owner",
                     expected_git_commit=git_commit,
                 )
+
+            # Extra fields in context/summary/gate and unexpected batch files
+            # are rejected instead of being ignored.
+            context_extra = root / "context-extra"
+            shutil.copytree(resume, context_extra)
+            ctx = json.loads((context_extra / "full-validation-context.json").read_text("utf-8"))
+            ctx["extra_field"] = True
+            (context_extra / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(ctx)
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_CONTEXT_EXTRA_FIELD"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, context_extra, root / "context-extra-target",
+                    expected_git_commit=git_commit,
+                )
+            gate_extra = root / "gate-extra"
+            shutil.copytree(resume, gate_extra)
+            gate_file = gate_extra / "full-batches" / f"full-batch-{b1}.gate.json"
+            gate_doc = json.loads(gate_file.read_text("utf-8"))
+            gate_doc["archive_download_url"] = "must-not-copy"
+            gate_file.write_bytes(legado_full._json_bytes(gate_doc))
+            with self.assertRaisesRegex(ValueError, "RESUME_BATCH_GATE_EXTRA_FIELD"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, gate_extra, root / "gate-extra-target",
+                    expected_git_commit=git_commit,
+                )
+            gate_tampered = root / "gate-tampered"
+            shutil.copytree(resume, gate_tampered)
+            gate_file = gate_tampered / "full-batches" / f"full-batch-{b1}.gate.json"
+            gate_doc = json.loads(gate_file.read_text("utf-8"))
+            gate_doc["sample_total"] = int(gate_doc["sample_total"]) + 1
+            gate_file.write_bytes(legado_full._json_bytes(gate_doc))
+            with self.assertRaisesRegex(ValueError, "RESUME_BATCH_GATE_MISMATCH"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, gate_tampered,
+                    root / "gate-tampered-target", expected_git_commit=git_commit,
+                )
+            summary_extra = root / "summary-extra"
+            shutil.copytree(resume, summary_extra)
+            summary_file = summary_extra / "full-batches" / f"full-batch-{b1}.json"
+            summary_doc = json.loads(summary_file.read_text("utf-8"))
+            summary_doc["extra_field"] = True
+            summary_file.write_bytes(legado_full._json_bytes(summary_doc))
+            with self.assertRaisesRegex(ValueError, "RESUME_BATCH_INVALID"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, summary_extra,
+                    root / "summary-extra-target", expected_git_commit=git_commit,
+                )
+            unexpected = root / "unexpected"
+            shutil.copytree(resume, unexpected)
+            (unexpected / "full-batches/full-batch-batch_999.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(ValueError, "RESUME_UNEXPECTED_BATCH_FILE"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, unexpected, root / "unexpected-target",
+                    expected_git_commit=git_commit,
+                )
+            with self.assertRaisesRegex(ValueError, "RESUME_EXPECTED_GIT_COMMIT_MISSING"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, resume, root / "missing-commit-target"
+                )
+            # Gates are rebuilt from the fresh verification result, not copied
+            # byte-for-byte from the prior artifact (even if valid but reformatted).
+            reformatted = root / "gate-reformatted"
+            shutil.copytree(resume, reformatted)
+            gate_file = reformatted / "full-batches" / f"full-batch-{b1}.gate.json"
+            gate_doc = json.loads(gate_file.read_text("utf-8"))
+            old_bytes = (json.dumps(dict(reversed(list(gate_doc.items()))), ensure_ascii=False, indent=4) + "\n").encode("utf-8")
+            gate_file.write_bytes(old_bytes)
+            rebuilt_target = root / "rebuilt-target"
+            rebuilt_report = legado_full.resume_verified_batches(
+                plan, snapshot, sha, COMMIT, reformatted, rebuilt_target,
+                expected_git_commit=git_commit,
+            )
+            self.assertIn(b1, rebuilt_report["resumed_batches"])
+            rebuilt_gate = rebuilt_target / f"full-batch-{b1}.gate.json"
+            self.assertNotEqual(rebuilt_gate.read_bytes(), old_bytes)
+            self.assertEqual(
+                set(json.loads(rebuilt_gate.read_text("utf-8"))),
+                set(legado_full.RESUME_GATE_KEYS),
+            )
             # Missing context is rejected even without an explicit expected commit.
             no_context = root / "no-context"
             (no_context / "full-batches").mkdir(parents=True)
@@ -2297,6 +2378,97 @@ class FullShellIntegrationTests(unittest.TestCase):
         self.assertIn("Resume artifact verification failed", bad_proc.stderr)
         self.assertNotIn("full-results.json", bad_files)
         self.assertFalse(any(name.startswith("full-batches/") for name in bad_files))
+
+    def test_full_shell_extended_snapshot_interrupted_resume_tamper_reject_and_first_call(self):
+        extended_snapshot, manifest = legado_candidates.prepare_candidate_extension(
+            SNAPSHOT,
+            ROOT / "tests/fixtures/legado-86-export.json",
+            ROOT / "tests/fixtures/legado-86-meta.json",
+            "weekly",
+        )
+        self.assertEqual(len(extended_snapshot), 249)
+        self.assertEqual(manifest["candidate_count"], 38)
+        git_sha = "e" * 40
+        first = self.execute_full(
+            snapshot_data=extended_snapshot,
+            batch_size=50,
+            env_overrides={"FULL_BATCHES": "batch_001", "GITHUB_SHA": git_sha},
+        )
+        proc1, files1, raw_left1, batches, log_text1 = first
+        self.assertEqual(len(batches), 5)
+        expected_counts = [50, 50, 50, 50, 33]
+        self.assertEqual(proc1.returncode, 1)
+        self.assertFalse(raw_left1)
+        self.assertEqual(log_text1.strip().splitlines(), ["batch_001 50"])
+        self.assertIn("full-batches/full-batch-batch_001.json", files1)
+        self.assertIn("full-batches/full-batch-batch_001.gate.json", files1)
+        self.assertNotIn("full-results.json", files1)
+        context = json.loads(files1["full-validation-context.json"])
+        self.assertEqual(context["snapshot_sha256"], manifest["snapshot_sha256"])
+        self.assertEqual(context["batch_ids"], list(batches))
+        self.assertEqual(context["git_commit"], git_sha)
+
+        # Tampered prior gate (extra field) is rejected before any new sampling.
+        tampered_files = dict(files1)
+        gate_key = "full-batches/full-batch-batch_001.gate.json"
+        tampered_gate = json.loads(tampered_files[gate_key])
+        tampered_gate["archive_download_url"] = "https://not-allowed.example"
+        tampered_files[gate_key] = json.dumps(tampered_gate, ensure_ascii=False, indent=2) + "\n"
+        bad_proc, bad_files, bad_raw, _bad_batches, bad_log = self.execute_full(
+            snapshot_data=extended_snapshot,
+            batch_size=50,
+            resume_files=tampered_files,
+            env_overrides={"GITHUB_SHA": git_sha},
+        )
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertFalse(bad_raw)
+        self.assertEqual(bad_log.strip(), "")
+        self.assertIn("Resume artifact verification failed", bad_proc.stderr)
+        self.assertNotIn("full-results.json", bad_files)
+        self.assertFalse(any(name.startswith("full-batches/") for name in bad_files))
+
+        # Same extended snapshot/plan/commit resumes only the four missing
+        # batches; the verified batch_001 is not executed again and the final
+        # results cover all 249 sources with a freshly rebuilt gate.
+        proc, files, raw_left, _batches, log_text = self.execute_full(
+            snapshot_data=extended_snapshot,
+            batch_size=50,
+            resume_files=files1,
+            env_overrides={"GITHUB_SHA": git_sha},
+        )
+        self.assertEqual(
+            proc.returncode, 0,
+            (proc.stdout, proc.stderr, files.get("pilot-diagnostic.json")),
+        )
+        self.assertFalse(raw_left)
+        expected_log = [
+            f"{batch_id} {count}"
+            for batch_id, count in zip(batches[1:], expected_counts[1:])
+        ]
+        self.assertEqual(log_text.strip().splitlines(), expected_log)
+        resume_report = json.loads(files["full-resume.json"])
+        self.assertEqual(resume_report["resumed_batches"], ["batch_001"])
+        self.assertEqual(resume_report["missing_batches"], list(batches[1:]))
+        self.assertEqual(resume_report["git_commit"], git_sha)
+        progress = json.loads(files["full-progress.json"])
+        self.assertTrue(progress["complete"], progress)
+        self.assertEqual(progress["completed_batches"], list(batches))
+        gate = json.loads(files["full-gate.json"])
+        self.assertTrue(gate["ok"], gate)
+        self.assertEqual(gate["batch_count"], 5)
+        results = json.loads(files["full-results.json"])
+        self.assertEqual(len(results["results"]), 249)
+        self.assertEqual(len(results["batches"]), 5)
+        rebuilt_batch_gate = json.loads(
+            files["full-batches/full-batch-batch_001.gate.json"]
+        )
+        self.assertEqual(set(rebuilt_batch_gate), set(legado_full.RESUME_GATE_KEYS))
+        self.assertNotIn("archive_download_url", rebuilt_batch_gate)
+        diagnostic = json.loads(files["pilot-diagnostic.json"])
+        self.assertEqual(
+            (diagnostic["stage"], diagnostic["result"], diagnostic["exit_code"]),
+            ("COMPLETE", "ok", 0),
+        )
 
 if __name__ == "__main__":
     unittest.main()

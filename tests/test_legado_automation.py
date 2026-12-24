@@ -715,6 +715,10 @@ class WorkflowContractTests(unittest.TestCase):
 
         # Both reusable-workflow callers grant the callee's actions: read for
         # same-run artifact access, without expanding top-level or write jobs.
+        expected_action_jobs = {
+            "automation": {"full-validation", "prepare-daily-candidates"},
+            "trial": {"full-validation", "prepare-candidates"},
+        }
         for path, label in (
             (AUTOMATION_WORKFLOW, "automation"),
             (TRIAL_WORKFLOW, "trial"),
@@ -729,18 +733,27 @@ class WorkflowContractTests(unittest.TestCase):
                 )
                 self.assertEqual(full_call.count("permissions:"), 1)
                 self.assertNotIn("contents: write", full_call)
-                # Normal callers pass no resume input, so the callee's guarded
-                # prior-artifact download is not selected.
+                # Normal callers default resume inputs to empty.
                 call_inputs = full_call.split("    with:\n", 1)[1]
-                self.assertNotIn("resume_run_id", call_inputs)
-                self.assertNotIn("resume_artifact", call_inputs)
+                self.assertRegex(
+                    call_inputs,
+                    r"(?m)^      resume_run_id: \$\{\{ github\.event\.inputs\.resume_run_id \|\| '' \}\}$",
+                )
+                self.assertRegex(
+                    call_inputs,
+                    r"(?m)^      resume_artifact: \$\{\{ github\.event\.inputs\.resume_artifact \|\| '' \}\}$",
+                )
                 # Top-level permissions stay read-only contents; actions: read
-                # is only on the full-validation caller job.
+                # is only on the read-only collection/resume and validation jobs.
                 top = text.split("\njobs:\n", 1)[0]
                 self.assertIn("permissions:\n  contents: read\n", top)
                 self.assertNotIn("actions: read", top)
                 self.assertNotIn("actions: write", text)
-                self.assertEqual(text.count("actions: read"), 1)
+                job_names = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", text.split("\njobs:\n", 1)[1])
+                actual_action_jobs = {
+                    name for name in job_names if "actions: read" in job_block(text, name)
+                }
+                self.assertEqual(actual_action_jobs, expected_action_jobs[label])
         automation = AUTOMATION_WORKFLOW.read_text("utf-8")
         publish_job = job_block(automation, "publish")
         self.assertIn("permissions:\n      contents: write\n", publish_job)
@@ -805,6 +818,103 @@ class WorkflowContractTests(unittest.TestCase):
             for block in blocks:
                 self.assertIn("default: ''", block)
 
+    def test_resume_entrypoints_require_verified_metadata_and_skip_recollection(self):
+        automation = AUTOMATION_WORKFLOW.read_text("utf-8")
+        trial = TRIAL_WORKFLOW.read_text("utf-8")
+        full_text = FULL_WORKFLOW.read_text("utf-8")
+
+        for label, text in (("automation", automation), ("trial", trial)):
+            with self.subTest(caller=label):
+                for name in ("resume_run_id", "resume_artifact"):
+                    blocks = re.findall(
+                        rf"(?m)^      {name}:\n((?:        [^\n]*\n)+)", text.split("\njobs:\n", 1)[0]
+                    )
+                    self.assertEqual(len(blocks), 1, (label, name))
+                    self.assertIn("default: ''", blocks[0])
+                self.assertIn("tools/legado_resume.py verify-metadata", text)
+                self.assertIn("tools/legado_resume.py reuse-candidate", text)
+                self.assertIn('--expected-repo "$GITHUB_REPOSITORY"', text)
+                self.assertIn('--expected-sha "$GITHUB_SHA"', text)
+                self.assertIn('--artifact-role both', text)
+                self.assertIn('--expected-artifact "$RESUME_ARTIFACT"', text)
+                self.assertIn('--expected-branch "$GITHUB_REF_NAME"', text)
+                self.assertIn("${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}", text)
+                self.assertIn("/actions/runs/${RESUME_RUN_ID}/artifacts?per_page=100", text)
+                self.assertIn("name: ${{ steps.resume-metadata.outputs.candidate_artifact }}", text)
+                self.assertIn("run-id: ${{ github.event.inputs.resume_run_id }}", text)
+                self.assertIn("--require-history-recovery" if label == "trial" else "--output automation-output/candidate-resume.json", text)
+
+        trial_prepare = trial.split("  prepare-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
+        self.assertIn("if: github.event_name != 'workflow_dispatch' || github.event.inputs.resume_artifact == ''", trial_prepare)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''", trial_prepare)
+        self.assertIn("--isolation trial", trial_prepare)
+        normal_trial = trial_prepare.split("      - name: Verify trusted prior trial run metadata", 1)[0]
+        self.assertIn("recover-history", normal_trial)
+        self.assertIn("merge-sources", normal_trial)
+        resume_trial = trial_prepare.split("      - name: Verify trusted prior trial run metadata", 1)[1]
+        self.assertNotIn("recover-history", resume_trial)
+        self.assertNotIn("merge-sources", resume_trial)
+        self.assertIn("from trusted prior candidate source without recollection", resume_trial)
+        full_call_trial = trial.split("  full-validation:\n", 1)[1].split("  dry-run-publish:", 1)[0]
+        self.assertIn("resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}", full_call_trial)
+        self.assertIn("resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}", full_call_trial)
+
+        formal_prepare = automation.split("  prepare-daily-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
+        self.assertRegex(
+            formal_prepare,
+            r"(?m)^    permissions:\n      actions: read\n      contents: read\n",
+        )
+        self.assertIn("if: github.event_name == 'schedule' || github.event.inputs.resume_artifact == ''", formal_prepare)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''", formal_prepare)
+        self.assertIn("--isolation production", formal_prepare)
+        trial_prepare = trial.split("  prepare-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
+        self.assertLess(
+            trial_prepare.index("Verify trusted prior trial run metadata"),
+            trial_prepare.index("Download trusted prior trial candidate source"),
+        )
+        formal_prepare = automation.split("  prepare-daily-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
+        self.assertLess(
+            formal_prepare.index("Verify trusted prior run metadata"),
+            formal_prepare.index("Download trusted prior daily candidate source"),
+        )
+        normal_formal = formal_prepare.split("      - name: Verify trusted prior run metadata", 1)[0]
+        self.assertIn("merge-sources", normal_formal)
+        resume_formal = formal_prepare.split("      - name: Verify trusted prior run metadata", 1)[1]
+        self.assertNotIn("merge-sources", resume_formal)
+        self.assertNotIn("recover-history", resume_formal)
+        self.assertIn("from trusted prior candidate source without recollection", resume_formal)
+        full_call_formal = automation.split("  full-validation:\n", 1)[1].split("  publish:", 1)[0]
+        self.assertIn("resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}", full_call_formal)
+        self.assertIn("resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}", full_call_formal)
+        # Manual dispatch/resume can never publish; schedule default behavior is unchanged.
+        publish = automation.split("  publish:", 1)[1]
+        self.assertIn("github.event_name == 'schedule'", publish)
+        self.assertNotIn("resume_artifact", publish)
+        self.assertNotIn("resume_run_id", publish)
+        weekly = automation.split("  weekly-incremental:\n", 1)[1].split("  monthly-history:", 1)[0]
+        monthly = automation.split("  monthly-history:\n", 1)[1].split("  prepare-daily-candidates:", 1)[0]
+        for block in (weekly, monthly):
+            self.assertIn("github.event_name == 'schedule'", block)
+
+        # Full workflow verifies GitHub run metadata before downloading any
+        # resume artifact and passes isolation derived from the caller suffix.
+        verify_pos = full_text.index("Verify trusted prior full run metadata before any resume download")
+        download_pos = full_text.index("Download prior incomplete batch artifact for same-commit resume")
+        self.assertLess(verify_pos, download_pos)
+        verify_step = full_text[verify_pos:download_pos]
+        for token in (
+            "-trial) ISOLATION=trial ;;",
+            "-daily) ISOLATION=production ;;",
+            "'') ISOLATION=standalone ;;",
+            "--artifact-role full",
+            "--expected-artifact \"$RESUME_ARTIFACT\"",
+            "--isolation \"$ISOLATION\"",
+            "pilot-output/full-resume-metadata.json",
+        ):
+            self.assertIn(token, verify_step)
+        self.assertIn("name: ${{ steps.resume-metadata.outputs.full_artifact }}", full_text[download_pos:])
+        self.assertIn("pilot-output/full-resume-metadata.json", full_text.split("Upload sanitized full validation evidence", 1)[1])
+
     def test_trial_workflow_uses_repo_real_candidates_through_real_engine_and_artifacts(self):
         text = TRIAL_WORKFLOW.read_text("utf-8")
         self.assertIn("ci/md3-automation-trial", text)
@@ -852,8 +962,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("verify-default-artifacts", dry)
         self.assertNotIn("contents: write", text)
         self.assertNotIn("git push", text)
-        self.assertNotIn("github.token", text)
+        # The read-only cross-run resume path may use the implicit token only
+        # for metadata API reads and the guarded artifact download.
+        prepare = text.split("  prepare-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
+        self.assertEqual(text.count("github.token"), 2)
+        self.assertEqual(prepare.count("github.token"), 2)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", prepare)
+        self.assertIn("github-token: ${{ github.token }}", prepare)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''", prepare)
         self.assertNotIn("secrets.", text)
+        self.assertNotIn("persist-credentials: true", text)
         self.assertNotIn("publish-apply", text)
         self.assertIn("contents: read", text)
         for line in text.splitlines():

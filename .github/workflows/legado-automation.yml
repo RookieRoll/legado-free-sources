@@ -13,6 +13,16 @@ on:
         required: false
         default: ''
         type: string
+      resume_run_id:
+        description: '可选：只读续跑时前一次未完成运行的数字 run id（仅手动续跑；定时留空）'
+        required: false
+        default: ''
+        type: string
+      resume_artifact:
+        description: '可选：前一次未完成运行的 legado-full 制品名（仅手动续跑；定时留空）'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -233,6 +243,7 @@ jobs:
       (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
       (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
     permissions:
+      actions: read
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -257,6 +268,7 @@ jobs:
           name: legado-history-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/history-source
       - name: Merge same-day sources with origin records and same-site best gate
+        if: github.event_name == 'schedule' || github.event.inputs.resume_artifact == ''
         env:
           HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
           WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
@@ -296,6 +308,62 @@ jobs:
             --kind daily \
             --out-snapshot automation-output/daily-candidate-snapshot.json \
             --manifest automation-output/daily-candidate-manifest.json
+      - name: Verify trusted prior run metadata before any resume download
+        id: resume-metadata
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
+          RESUME_ARTIFACT: ${{ github.event.inputs.resume_artifact }}
+        run: |
+          set -euo pipefail
+          test -n "$RESUME_RUN_ID"
+          test -n "$RESUME_ARTIFACT"
+          mkdir -p "$RUNNER_TEMP/resume-meta"
+          curl -fsSL --retry 2 --max-time 30 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}" \
+            -o "$RUNNER_TEMP/resume-meta/run.json"
+          curl -fsSL --retry 2 --max-time 30 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}/artifacts?per_page=100" \
+            -o "$RUNNER_TEMP/resume-meta/artifacts.json"
+          python -B tools/legado_resume.py verify-metadata \
+            --run-json "$RUNNER_TEMP/resume-meta/run.json" \
+            --artifacts-json "$RUNNER_TEMP/resume-meta/artifacts.json" \
+            --expected-repo "$GITHUB_REPOSITORY" \
+            --expected-sha "$GITHUB_SHA" \
+            --run-id "$RESUME_RUN_ID" \
+            --isolation production \
+            --artifact-role both \
+            --expected-artifact "$RESUME_ARTIFACT" \
+            --expected-branch "$GITHUB_REF_NAME" \
+            --output "$RUNNER_TEMP/resume-meta/verified.json" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Download trusted prior daily candidate source for resume
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ steps.resume-metadata.outputs.candidate_artifact }}
+          path: ${{ runner.temp }}/resume-candidate
+          run-id: ${{ github.event.inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Rebuild extended snapshot from trusted prior candidate source without recollection
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
+        run: |
+          set -euo pipefail
+          python -B tools/legado_resume.py reuse-candidate \
+            --prior-dir "$RUNNER_TEMP/resume-candidate" \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --kind daily \
+            --out-dir automation-output \
+            --output automation-output/candidate-resume.json
       - name: Upload one combined daily candidate source
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -325,6 +393,8 @@ jobs:
       candidate_artifact: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
       candidate_kind: daily
       artifact_suffix: -daily
+      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
+      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
 
   publish:
     name: Publish verified files to default branch (minimal write permission)
