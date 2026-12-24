@@ -14,6 +14,7 @@ import json
 import re
 import sys
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -56,6 +57,27 @@ FORBIDDEN_SUMMARY_KEYS = {
 }
 _FORBIDDEN_VALUE = re.compile(r"https?://|@js:|<js>|<html|<!doctype", re.IGNORECASE)
 _CLASSIFICATION_RE = re.compile(r"^[A-Z][A-Za-z0-9_]{1,79}$")
+_ENGINE_CLASSIFICATION_RE = re.compile(r"^ENGINE_ERROR_[A-Za-z_$][A-Za-z0-9_$]{0,63}$")
+_SAMPLE_CLASSIFICATIONS = {
+    "OK", "PATH_UNVERIFIED", "CONTENT_QUALITY_LOW",
+    "TIMEOUT", "DNS_ERROR", "TLS_ERROR", "CONNECT_ERROR",
+    "CONTENT_EMPTY", "TOC_EMPTY", "CANCELLED", "RULE_ERROR",
+    "ASSERTION_MISMATCH", "EXPECTED_REJECTION_NOT_OBSERVED",
+    "UNSUPPORTED_ENTRY", "SEARCH_EMPTY", "EXPLORE_EMPTY",
+    "BOOK_NAME_MISMATCH", "DETAIL_NAME_MISMATCH", "TOC_TOO_SHORT",
+    "TOC_COUNT_MISMATCH", "CONTENT_MARKERS_INVALID",
+    "CONTENT_MARKER_MISSING_EARLY", "CONTENT_MARKER_MISSING_MID",
+    "CONTENT_MARKER_MISSING_LATE", "CONTENT_UNEXPECTEDLY_EMPTY",
+    "REQUEST_PATH_MISMATCH", "SAMPLE_COUNT_INVALID",
+    "SAMPLE_PLAN_COUNT_MISMATCH", "ISOLATION_MODE_MISMATCH",
+    "SYSTEM_PROXY_ACTIVE", "ISOLATION_HOST_REACHABLE",
+    "NETWORK_POLICY_UNVERIFIED", "ISOLATION_CANARY_CONFIG_INVALID",
+    "ISOLATION_CANARY_PROBE_TIMEOUT", "ISOLATION_CANARY_PROBE_ERROR",
+}
+_ACTUAL_MODES = set(MODES) | {"unverified"}
+_OBSERVED_MODE_SEQUENCES = {
+    (), ("static",), ("js",), ("webview",), ("webview", "js"),
+}
 _GENERATED_AT_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$"
 )
@@ -75,8 +97,9 @@ _TOP_KEYS = {
     "schema_version", "generated_at", "phase", "upstream_commit", "device",
     "isolation", "summary", "only_summary_no_content", "cases",
 }
-_SELF_TOP_KEYS = _TOP_KEYS - {"isolation"}
+_SELF_TOP_KEYS = (_TOP_KEYS - {"isolation"}) | {"observation_guard"}
 _EXTERNAL_TOP_KEYS = _TOP_KEYS
+_OBSERVATION_GUARD_KEYS = {"executed", "passed"}
 _DEVICE_KEYS = {"sdk_int", "webview_package", "webview_version"}
 _ISOLATION_KEYS = {
     "external_mode", "system_proxy_direct", "host_canary_blocked",
@@ -509,8 +532,13 @@ def _check_device(summary: dict[str, Any], errors: list[str]) -> None:
     device = summary.get("device")
     _check_keys(device, _DEVICE_KEYS, "$.device", errors)
     if isinstance(device, dict):
-        if not isinstance(device.get("sdk_int"), int) or isinstance(device.get("sdk_int"), bool):
-            errors.append("$.device.sdk_int must be an integer")
+        sdk_int = device.get("sdk_int")
+        if (
+            not isinstance(sdk_int, int)
+            or isinstance(sdk_int, bool)
+            or not 1 <= sdk_int <= 1000
+        ):
+            errors.append("$.device.sdk_int must be a plausible integer SDK level")
         package = device.get("webview_package")
         if not isinstance(package, str) or not _WEBVIEW_PACKAGE_RE.fullmatch(package):
             errors.append("$.device.webview_package has an invalid value")
@@ -533,6 +561,11 @@ def _base_summary_errors(
     generated_at = summary.get("generated_at")
     if not isinstance(generated_at, str) or not _GENERATED_AT_RE.fullmatch(generated_at):
         errors.append("generated_at must be an ISO-8601 UTC/offset timestamp")
+    else:
+        try:
+            datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+        except ValueError:
+            errors.append("generated_at must be an ISO-8601 UTC/offset timestamp")
     if summary.get("upstream_commit") != upstream_commit:
         errors.append("upstream_commit mismatch")
     if summary.get("only_summary_no_content") is not True:
@@ -543,12 +576,40 @@ def _base_summary_errors(
     return errors
 
 
+def _check_summary_block(
+    summary: dict[str, Any], expected: dict[str, int], errors: list[str]
+) -> None:
+    block = summary.get("summary")
+    if not isinstance(block, dict):
+        return
+    if set(block) != set(expected):
+        errors.append("$.summary fields do not match phase")
+    for key, expected_value in expected.items():
+        value = block.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            errors.append(f"$.summary.{key} must be a non-negative integer")
+        elif value != expected_value:
+            errors.append(f"$.summary.{key} does not match case results")
+
+
+def _valid_sample_classification(value: Any) -> bool:
+    if not isinstance(value, str) or not _CLASSIFICATION_RE.fullmatch(value):
+        return False
+    return value in _SAMPLE_CLASSIFICATIONS or bool(
+        _ENGINE_CLASSIFICATION_RE.fullmatch(value)
+    )
+
+
 def verify_self(summary: dict[str, Any], upstream_commit: str) -> dict[str, Any]:
     errors = _base_summary_errors(
         summary, upstream_commit, phase="self", allowed_top=_SELF_TOP_KEYS
     )
     if not isinstance(summary, dict):
         return {"ok": False, "errors": errors}
+    guard = summary.get("observation_guard")
+    _check_keys(guard, _OBSERVATION_GUARD_KEYS, "$.observation_guard", errors)
+    if not isinstance(guard, dict) or guard.get("executed") is not True or guard.get("passed") is not True:
+        errors.append("observation_guard requires executed=true and passed=true")
     cases = summary.get("cases")
     if not isinstance(cases, list):
         return {"ok": False, "errors": errors + ["cases must be a list"], "phase": "self"}
@@ -578,6 +639,11 @@ def verify_self(summary: dict[str, Any], upstream_commit: str) -> dict[str, Any]
             errors.append(f"{case_id}: kind mismatch")
         if case.get("engine") != spec["engine"] or case.get("entry") != spec["entry"]:
             errors.append(f"{case_id}: engine or entry mismatch")
+        duration = case.get("duration_ms")
+        if duration is not None and (
+            not isinstance(duration, int) or isinstance(duration, bool) or duration < 0
+        ):
+            errors.append(f"{case_id}: duration_ms must be a non-negative integer")
         if spec["kind"] == "negative":
             negative_total += 1
         if case.get("status") != "PASS":
@@ -612,6 +678,15 @@ def verify_self(summary: dict[str, Any], upstream_commit: str) -> dict[str, Any]
         self_passed += 1
 
     self_total = len(SELF_CASES)
+    positive_passed = sum(
+        1 for case_id, spec in SELF_CASES.items()
+        if spec["kind"] == "positive" and by_id.get(case_id, {}).get("status") == "PASS"
+    )
+    _check_summary_block(summary, {
+        "self_total": self_total,
+        "positive_passed": positive_passed,
+        "negative_passed": negative_passed,
+    }, errors)
     return {
         "ok": not errors,
         "errors": errors,
@@ -747,20 +822,27 @@ def verify_samples(
         else:
             errors.append(f"{case_id}: inconsistent verification/path_verified fields")
             verification_consistent = False
-        binding_ok = (
-            entry == item["entry"]
-            and mode == item["mode"]
-            and planned_entry == item["entry"]
-            and planned_mode == item["mode"]
+        planned_binding = (
+            planned_entry == item["entry"] and planned_mode == item["mode"]
         )
+        if not planned_binding:
+            errors.append(f"{case_id}: planned entry/mode does not match trusted plan")
+        entry_valid = isinstance(entry, str) and entry in {
+            item["entry"], "unverified",
+        }
+        if not entry_valid:
+            errors.append(f"{case_id}: entry must equal the planned entry or unverified")
+        mode_valid = isinstance(mode, str) and mode in _ACTUAL_MODES
+        if not mode_valid:
+            errors.append(f"{case_id}: mode must be a known mode or unverified")
         observed_modes = case.get("observed_modes")
         observed_valid = (
             isinstance(observed_modes, list)
             and all(isinstance(m, str) and m in MODES for m in observed_modes)
-            and len(set(observed_modes)) == len(observed_modes)
+            and tuple(observed_modes) in _OBSERVED_MODE_SEQUENCES
         )
         if not observed_valid:
-            errors.append(f"{case_id}: observed_modes must be a unique list of known modes")
+            errors.append(f"{case_id}: observed_modes must be a canonical unique list of known modes")
         mode_consistent = False
         if observed_valid:
             expected_mode = (
@@ -773,9 +855,16 @@ def verify_samples(
                 errors.append(f"{case_id}: mode does not match observed_modes")
             else:
                 mode_consistent = True
+        actual_matches_plan = (
+            entry_valid
+            and mode_valid
+            and entry == item["entry"]
+            and mode == item["mode"]
+        )
         effective_verified = (
             verification_consistent
-            and binding_ok
+            and planned_binding
+            and actual_matches_plan
             and mode_consistent
             and observed_valid
             and bool(observed_modes)
@@ -783,15 +872,30 @@ def verify_samples(
         if not effective_verified:
             unverified_ids.append(case_id)
         stage = case.get("stage")
-        if stage is not None and stage not in _STAGES:
-            errors.append(f"{case_id}: invalid stage")
+        if not isinstance(stage, str) or stage not in _STAGES:
+            errors.append(f"{case_id}: stage must be a known stage")
         quality = case.get("content_quality")
         quality_valid = True
         if quality is not None:
             quality_valid = _check_quality(quality, case_id, errors)
+        chapter_count = case.get("chapter_count")
+        if chapter_count is not None and (
+            not isinstance(chapter_count, int)
+            or isinstance(chapter_count, bool)
+            or chapter_count < 0
+        ):
+            errors.append(f"{case_id}: chapter_count must be a non-negative integer")
+        positions = case.get("chapter_positions")
+        if positions is not None and positions != ["early", "mid", "late"]:
+            errors.append(f"{case_id}: chapter_positions must be early/mid/late")
+        duration = case.get("duration_ms")
+        if duration is not None and (
+            not isinstance(duration, int) or isinstance(duration, bool) or duration < 0
+        ):
+            errors.append(f"{case_id}: duration_ms must be a non-negative integer")
         status = case.get("status")
         classification = case.get("classification")
-        if not isinstance(classification, str) or not _CLASSIFICATION_RE.fullmatch(classification):
+        if not _valid_sample_classification(classification):
             errors.append(f"{case_id}: invalid classification")
         elif status == "PASS":
             if classification != "OK":
@@ -809,16 +913,17 @@ def verify_samples(
             sample_passed += 1
             if not effective_verified:
                 errors.append(f"{case_id}: PASS without verified plan binding")
+            if stage != "content":
+                errors.append(f"{case_id}: PASS requires content stage")
             if not quality_valid or quality is None:
                 errors.append(f"{case_id}: PASS requires full content_quality")
             elif any(quality.get(pos) != "GOOD" for pos in ("early", "mid", "late")):
                 errors.append(f"{case_id}: PASS requires GOOD content at early/mid/late")
-            if case.get("chapter_positions") != ["early", "mid", "late"]:
+            if positions != ["early", "mid", "late"]:
                 errors.append(f"{case_id}: early/mid/late positions incomplete")
-            chapter_count = case.get("chapter_count")
-            if not isinstance(chapter_count, int) or chapter_count < 3:
+            if not isinstance(chapter_count, int) or isinstance(chapter_count, bool) or chapter_count < 3:
                 errors.append(f"{case_id}: PASS requires at least three chapters")
-            if not observed_modes or item["mode"] not in observed_modes:
+            if not observed_valid or item["mode"] not in observed_modes:
                 errors.append(f"{case_id}: PASS requires observed mode proof")
         elif status == "FAIL":
             sample_failed += 1
@@ -828,6 +933,14 @@ def verify_samples(
             if effective_verified:
                 errors.append(f"{case_id}: UNVERIFIED result has a verified plan binding")
 
+    sample_verified = len(plan_items) - len(unverified_ids)
+    _check_summary_block(summary, {
+        "sample_total": len(plan_items),
+        "sample_passed": sample_passed,
+        "sample_failed": sample_failed,
+        "sample_verified": sample_verified,
+        "sample_unverified": len(unverified_ids),
+    }, errors)
     return {
         "ok": not errors,
         "errors": errors,
@@ -837,7 +950,7 @@ def verify_samples(
         "sample_total": len(by_id),
         "sample_passed": sample_passed,
         "sample_failed": sample_failed,
-        "sample_verified": len(plan_items) - len(unverified_ids),
+        "sample_verified": sample_verified,
         "sample_unverified": len(unverified_ids),
         "unverified_ids": sorted(unverified_ids),
         "classifications": dict(sorted(Counter(
@@ -913,6 +1026,7 @@ def sanitize_self(summary: dict[str, Any], upstream_commit: str) -> dict[str, An
             "positive_passed": len(positive),
             "negative_passed": len(negative),
         },
+        "observation_guard": {"executed": True, "passed": True},
         "only_summary_no_content": True,
         "cases": cases,
     }
@@ -936,8 +1050,8 @@ def sanitize_samples(
         item: dict[str, Any] = {
             "id": planned["id"],
             "kind": "sample",
-            "planned_entry": case["planned_entry"],
-            "planned_mode": case["planned_mode"],
+            "planned_entry": planned["entry"],
+            "planned_mode": planned["mode"],
             "entry": case["entry"],
             "mode": case["mode"],
             "observed_modes": list(case["observed_modes"]),
@@ -945,23 +1059,19 @@ def sanitize_samples(
             "path_verified": case["path_verified"],
             "status": case["status"],
             "classification": case["classification"],
+            "stage": case["stage"],
         }
-        stage = case.get("stage")
-        if isinstance(stage, str):
-            item["stage"] = stage
         chapter_count = case.get("chapter_count")
-        if isinstance(chapter_count, int) and not isinstance(chapter_count, bool) and chapter_count >= 0:
+        if chapter_count is not None:
             item["chapter_count"] = chapter_count
         positions = case.get("chapter_positions")
-        if isinstance(positions, list) and all(
-            isinstance(p, str) and p in {"early", "mid", "late"} for p in positions
-        ):
+        if positions is not None:
             item["chapter_positions"] = list(positions)
         quality = case.get("content_quality")
-        if isinstance(quality, dict):
+        if quality is not None:
             item["content_quality"] = {p: quality[p] for p in ("early", "mid", "late")}
         duration = case.get("duration_ms")
-        if isinstance(duration, int) and not isinstance(duration, bool) and duration >= 0:
+        if duration is not None:
             item["duration_ms"] = duration
         clean_cases.append(item)
     return {

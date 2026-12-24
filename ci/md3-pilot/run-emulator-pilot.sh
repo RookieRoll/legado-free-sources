@@ -74,10 +74,22 @@ clear_proxy_and_logs() {
     global_http_proxy_username global_http_proxy_password; do
     adb shell settings delete global "$key" >/dev/null 2>&1 || true
   done
-  adb shell setprop log.tag.sourceDebug ERROR >/dev/null 2>&1 || true
-  adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true
-  adb shell logcat -G 256K >/dev/null 2>&1 || true
-  adb shell logcat -c >/dev/null 2>&1 || true
+  adb shell setprop log.tag.sourceDebug ERROR >/dev/null
+  adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null
+  adb shell logcat -G 256K >/dev/null
+  adb shell logcat -c >/dev/null
+  require_debug_logging_disabled
+}
+
+require_debug_logging_disabled() {
+  local prop value
+  for prop in log.tag.sourceDebug persist.log.tag.sourceDebug; do
+    value=$(adb shell getprop "$prop" | tr -d '\r')
+    if [ "$value" != "ERROR" ]; then
+      echo "Source debug log suppression is not active for $prop; refusing sampling." >&2
+      exit 1
+    fi
+  done
 }
 
 require_proxy_disabled() {
@@ -205,6 +217,34 @@ require_external_policy() {
 
 CANARY_DIR="$RAW_DIR/md3-canary"
 
+canary_alive() {
+  [ -n "${CANARY_PID:-}" ] || return 1
+  kill -0 "$CANARY_PID" 2>/dev/null || return 1
+  jobs -pr 2>/dev/null | grep -qx "$CANARY_PID"
+}
+
+read_canary_hits() {
+  [ -f "$CANARY_DIR/hits" ] || return 1
+  local value
+  value=$(tr -d '[:space:]' < "$CANARY_DIR/hits" 2>/dev/null || true)
+  [[ "$value" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$value"
+}
+
+wait_canary_hits() {
+  local expected="$1"
+  local value
+  for _ in $(seq 1 50); do
+    value=$(read_canary_hits 2>/dev/null || true)
+    if [ "$value" = "$expected" ]; then
+      printf '%s\n' "$value"
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
 clear_proxy_and_logs
 require_proxy_disabled
 apply_self_policy
@@ -212,6 +252,10 @@ require_self_policy
 
 DEVICE_FILES=/sdcard/Android/data/io.legato.kazusa.debug/files
 adb shell mkdir -p "$DEVICE_FILES"
+# Never rely on a stale device-side summary from an earlier run.
+adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json" \
+  "$DEVICE_FILES/md3-pilot-sample-summary.json" \
+  "$DEVICE_FILES/md3-pilot-samples.json" >/dev/null 2>&1 || true
 
 # Self-built cases run under the loopback-only policy and never load a sample
 # plan. Raw instrumentation and the unverified device summary stay in the
@@ -249,7 +293,7 @@ install -m 600 "$RAW_SELF_GATE" "$OUT/gate.json"
 
 if [ "$SAMPLE_COUNT" = "0" ]; then
   rm -f "$OUT/sample-summary.json" "$OUT/sample-gate.json"
-  adb shell logcat -c >/dev/null 2>&1 || true
+  adb shell logcat -c >/dev/null
   exit 0
 fi
 
@@ -278,10 +322,32 @@ python3 -B "$GITHUB_WORKSPACE/ci/md3-pilot/isolation-canary.py" \
 CANARY_PID=$!
 for _ in $(seq 1 50); do
   [ -s "$CANARY_DIR/port" ] && break
+  canary_alive || break
   sleep 0.1
 done
-CANARY_PORT=$(cat "$CANARY_DIR/port" 2>/dev/null || true)
-test -n "$CANARY_PORT"
+CANARY_PORT=$(tr -d '[:space:]' < "$CANARY_DIR/port" 2>/dev/null || true)
+if [[ ! "$CANARY_PORT" =~ ^[0-9]+$ ]] || [ "$CANARY_PORT" -lt 1 ] || [ "$CANARY_PORT" -gt 65535 ]; then
+  echo "Host canary did not publish a valid port; refusing sampling." >&2
+  exit 1
+fi
+if ! canary_alive; then
+  echo "Host canary listener is not alive before positive control; refusing sampling." >&2
+  exit 1
+fi
+# Positive control: the emulator shell UID is not blocked by the app-UID firewall
+# and must reach the exact host target; this hit is the baseline, not an illegal hit.
+if ! timeout --foreground 10 adb shell "toybox nc -w 2 10.0.2.2 $CANARY_PORT </dev/null >/dev/null 2>&1"; then
+  echo "Host canary positive control failed; refusing sampling." >&2
+  exit 1
+fi
+if ! CANARY_BASELINE=$(wait_canary_hits 1); then
+  echo "Host canary positive control was not observed; refusing sampling." >&2
+  exit 1
+fi
+if ! canary_alive; then
+  echo "Host canary listener stopped after positive control; refusing sampling." >&2
+  exit 1
+fi
 
 adb push "$OUT/pilot-samples.json" "$DEVICE_FILES/md3-pilot-samples.json" >/dev/null
 rm -f "$OUT/pilot-samples.json"
@@ -308,12 +374,22 @@ rm -f "$RAW_LOG"
 adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$RAW_SAMPLE_SUMMARY" >/dev/null 2>&1 || true
 adb shell rm -f "$DEVICE_FILES/md3-pilot-samples.json" \
   "$DEVICE_FILES/md3-pilot-sample-summary.json" >/dev/null 2>&1 || true
-adb shell logcat -c >/dev/null 2>&1 || true
-CANARY_HITS=$(cat "$CANARY_DIR/hits" 2>/dev/null || echo "missing")
+adb shell logcat -c >/dev/null
+if ! canary_alive; then
+  echo "Host canary listener stopped unexpectedly; external sampling evidence rejected." >&2
+  exit 1
+fi
+if ! CANARY_HITS=$(read_canary_hits); then
+  echo "Host canary hit count missing or invalid; external sampling evidence rejected." >&2
+  exit 1
+fi
 stop_canary
-
-if [ "$CANARY_HITS" != "0" ]; then
+if [ "$CANARY_HITS" -gt "$CANARY_BASELINE" ]; then
   echo "Host canary was reached; external sampling evidence rejected." >&2
+  exit 1
+fi
+if [ "$CANARY_HITS" -ne "$CANARY_BASELINE" ]; then
+  echo "Host canary hit count regressed; external sampling evidence rejected." >&2
   exit 1
 fi
 if [ "$SAMPLE_STATUS" -ne 0 ]; then

@@ -55,6 +55,8 @@ if [ "$cmd" = "shell" ]; then
   case "$text" in
     *"getprop sys.boot_completed"*) echo 1; exit 0 ;;
     *"id -u"*) echo 0; exit 0 ;;
+    *"getprop log.tag.sourceDebug"*|*"getprop persist.log.tag.sourceDebug"*)
+      printf '%s\\n' "${FAKE_ADB_LOG_PROP:-ERROR}"; exit 0 ;;
     *"pm list packages -U io.legato.kazusa.debug"*)
       echo "package:io.legato.kazusa.debug uid:10123"; exit 0 ;;
     *"pm list instrumentation"*)
@@ -62,9 +64,30 @@ if [ "$cmd" = "shell" ]; then
       exit 0 ;;
     *"settings get global http_proxy"*) echo ":0"; exit 0 ;;
     *"settings get global "*) echo "null"; exit 0 ;;
+    *"setprop log.tag.sourceDebug"*|*"setprop persist.log.tag.sourceDebug"*)
+      if [ "${FAKE_ADB_SETPROP_FAIL:-0}" = "1" ]; then exit 1; fi
+      exit 0 ;;
+    *"logcat -G 256K"*|*"logcat -c"*)
+      if [ "${FAKE_ADB_LOGCAT_FAIL:-0}" = "1" ]; then exit 1; fi
+      exit 0 ;;
+    *"toybox nc"*)
+      if [ "${FAKE_ADB_CONTROL:-ok}" != "ok" ]; then exit 1; fi
+      rest="${text#*toybox nc}"
+      case "$rest" in *"10.0.2.2 "*) ;; *) exit 1 ;; esac
+      rest="${rest#*10.0.2.2 }"
+      port="${rest%% *}"
+      [[ "$port" =~ ^[0-9]+$ ]]
+      python3 -c 'import socket,sys; s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),2); s.close()' "$port"
+      exit 0 ;;
     *"am instrument"*)
       if [[ "$text" == *"Md3PilotSampleInstrumentedTest"* ]]; then
         cp "$FAKE_SAMPLE_SUMMARY" "$FAKE_DEVICE_DIR/md3-pilot-sample-summary.json"
+        if [ "${FAKE_ADB_SAMPLE_HIT:-0}" = "1" ]; then
+          rest="${text#*md3CanaryPort }"
+          port="${rest%% *}"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          python3 -c 'import socket,sys; s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),2); s.close()' "$port"
+        fi
       else
         cp "$FAKE_SELF_SUMMARY" "$FAKE_DEVICE_DIR/md3-pilot-summary.json"
       fi
@@ -109,6 +132,7 @@ def self_summary():
         "upstream_commit": COMMIT,
         "device": {"sdk_int": 35, "webview_package": "com.google.android.webview", "webview_version": "1"},
         "summary": {"self_total": 5, "positive_passed": 3, "negative_passed": 2},
+        "observation_guard": {"executed": True, "passed": True},
         "only_summary_no_content": True,
         "cases": [
             self_case("static_search_chain", "positive", "STATIC", "search",
@@ -372,6 +396,74 @@ class SelfGateTests(unittest.TestCase):
         self.assertEqual((result["self_total"], result["self_passed"], result["self_failed"]), (5, 5, 0))
         self.assertEqual((result["negative_total"], result["negative_passed"]), (2, 2))
         self.assertEqual(result["phase"], "self")
+        self.assertEqual(len(self_summary()["cases"]), 5)
+
+    def test_observation_guard_must_execute_and_pass(self):
+        for mutate in (
+            lambda raw: raw.pop("observation_guard", None),
+            lambda raw: raw.update(observation_guard=None),
+            lambda raw: raw.update(observation_guard="SYNTHETIC_PRIVATE_TEXT"),
+            lambda raw: raw["observation_guard"].update(executed=False),
+            lambda raw: raw["observation_guard"].update(passed=False),
+            lambda raw: raw["observation_guard"].update(executed="true"),
+            lambda raw: raw["observation_guard"].update(passed=1),
+            lambda raw: raw["observation_guard"].pop("executed", None),
+            lambda raw: raw["observation_guard"].pop("passed", None),
+            lambda raw: raw["observation_guard"].update(extra="SYNTHETIC_PRIVATE_TEXT"),
+        ):
+            broken = self_summary()
+            mutate(broken)
+            result = md3_pilot.verify_self(broken, COMMIT)
+            self.assertFalse(result["ok"])
+            self.assertTrue(
+                any("observation_guard" in error for error in result["errors"]),
+                result["errors"],
+            )
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_self(broken, COMMIT)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            summary_path = tmp_path / "self.raw.json"
+            summary_path.write_text(json.dumps(self_summary()), encoding="utf-8")
+            out_path = tmp_path / "upload" / "pilot-summary.json"
+            out_path.parent.mkdir()
+            out_path.write_text("stale", encoding="utf-8")
+            broken = self_summary()
+            broken["observation_guard"]["passed"] = False
+            summary_path.write_text(json.dumps(broken), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-self", "--summary", str(summary_path),
+                    "--upstream-commit", COMMIT,
+                    "--output", str(tmp_path / "gate.json"),
+                    "--sanitized-summary", str(out_path),
+                ])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(out_path.exists())
+            self.assertFalse(json.loads((tmp_path / "gate.json").read_text("utf-8"))["ok"])
+
+    def test_self_summary_counts_and_duration_are_whitelisted(self):
+        for mutate in (
+            lambda raw: raw["summary"].update(self_total=4),
+            lambda raw: raw["summary"].update(positive_passed=2),
+            lambda raw: raw["summary"].update(negative_passed=False),
+            lambda raw: raw["summary"].update(sample_total=3),
+            lambda raw: raw["summary"].update(positive_passed="SYNTHETIC_PRIVATE_TEXT"),
+            lambda raw: raw["cases"][0].update(duration_ms=-1),
+            lambda raw: raw["cases"][0].update(duration_ms=True),
+            lambda raw: raw["cases"][0].update(duration_ms="SYNTHETIC_PRIVATE_TEXT"),
+            lambda raw: raw["device"].update(sdk_int=-1),
+            lambda raw: raw["device"].update(sdk_int=0),
+            lambda raw: raw["device"].update(sdk_int=True),
+            lambda raw: raw["device"].update(sdk_int="35"),
+            lambda raw: raw.update(generated_at="2026-99-99T99:99:99Z"),
+        ):
+            broken = self_summary()
+            mutate(broken)
+            self.assertFalse(md3_pilot.verify_self(broken, COMMIT)["ok"])
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_self(broken, COMMIT)
 
     def test_missing_or_failed_positive_breaks_gate(self):
         broken = self_summary()
@@ -469,6 +561,8 @@ class SampleGateTests(unittest.TestCase):
         summary["cases"][0]["observed_modes"] = ["js"]
         summary["cases"][0]["verification"] = "UNVERIFIED"
         summary["cases"][0]["path_verified"] = False
+        summary["summary"]["sample_verified"] = 2
+        summary["summary"]["sample_unverified"] = 1
         result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
         self.assertTrue(result["ok"], result["errors"])
         self.assertIn("sample_1", result["unverified_ids"])
@@ -577,6 +671,105 @@ class SampleGateTests(unittest.TestCase):
         summary = sample_summary(("PASS", "PASS", "PASS"), plan)
         summary["cases"][2]["observed_modes"] = ["webview", "js"]
         self.assertTrue(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        for observed, mode, index in (
+            (["static", "js"], "js", 1),
+            (["js", "static"], "js", 1),
+            (["js", "webview"], "webview", 2),
+            (["static", "webview"], "webview", 2),
+        ):
+            summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+            summary["cases"][index].update(observed_modes=observed, mode=mode)
+            self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+
+    def test_all_statuses_reject_plan_and_path_field_spoofing(self):
+        plan = plan_fixture()
+        for statuses in (
+            ("PASS", "UNVERIFIED", "PASS"),
+            ("PASS", "FAIL", "PASS"),
+            ("UNVERIFIED", "UNVERIFIED", "UNVERIFIED"),
+            ("FAIL", "FAIL", "FAIL"),
+        ):
+            for index in range(3):
+                for mutate in (
+                    lambda item: item.update(entry="SYNTHETIC_PRIVATE_TEXT"),
+                    lambda item: item.update(
+                        entry="explore" if item["planned_entry"] == "search" else "search"
+                    ),
+                    lambda item: item.update(planned_entry="SYNTHETIC_PRIVATE_TEXT"),
+                    lambda item: item.update(mode="SYNTHETIC_PRIVATE_TEXT"),
+                    lambda item: item.update(planned_mode="SYNTHETIC_PRIVATE_TEXT"),
+                    lambda item: item.update(stage="SYNTHETIC_PRIVATE_TEXT"),
+                    lambda item: item.pop("stage", None),
+                    lambda item: item.update(classification="SYNTHETIC_PRIVATE_TEXT"),
+                ):
+                    summary = sample_summary(statuses, plan)
+                    mutate(summary["cases"][index])
+                    result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+                    self.assertFalse(
+                        result["ok"], (statuses, index, result["errors"])
+                    )
+                    with self.assertRaises(ValueError):
+                        md3_pilot.sanitize_samples(summary, plan, COMMIT, 3)
+
+    def test_pass_requires_content_stage_and_all_copied_fields_are_validated(self):
+        plan = plan_fixture()
+        for mutate in (
+            lambda item: item.update(stage="search"),
+            lambda item: item.update(stage="explore"),
+            lambda item: item.update(stage="not_started"),
+            lambda item: item.update(chapter_count=-1),
+            lambda item: item.update(chapter_count=True),
+            lambda item: item.update(chapter_count="SYNTHETIC_PRIVATE_TEXT"),
+            lambda item: item.update(chapter_positions=["early", "mid"]),
+            lambda item: item.update(chapter_positions=["early", "early", "late"]),
+            lambda item: item.update(duration_ms=-1),
+            lambda item: item.update(duration_ms=True),
+            lambda item: item.update(duration_ms="SYNTHETIC_PRIVATE_TEXT"),
+            lambda item: item.update(classification="SYNTHETIC_PRIVATE_TEXT"),
+            lambda item: item.update(content_quality="SYNTHETIC_PRIVATE_TEXT"),
+        ):
+            summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+            mutate(summary["cases"][0])
+            result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+            self.assertFalse(result["ok"], result["errors"])
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_samples(summary, plan, COMMIT, 3)
+
+        # Non-PASS statuses must also reject malformed copied fields rather than
+        # dropping them silently in the sanitized output.
+        for statuses, index in ((("PASS", "UNVERIFIED", "PASS"), 1), (("PASS", "FAIL", "PASS"), 1)):
+            for mutate in (
+                lambda item: item.update(chapter_count=-1),
+                lambda item: item.update(chapter_count=False),
+                lambda item: item.update(chapter_positions=["early", "late"]),
+                lambda item: item.update(chapter_positions=["early", "early", "late"]),
+                lambda item: item.update(duration_ms=-5),
+                lambda item: item.update(duration_ms="SYNTHETIC_PRIVATE_TEXT"),
+            ):
+                summary = sample_summary(statuses, plan)
+                mutate(summary["cases"][index])
+                result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+                self.assertFalse(result["ok"], (statuses, result["errors"]))
+                with self.assertRaises(ValueError):
+                    md3_pilot.sanitize_samples(summary, plan, COMMIT, 3)
+
+    def test_external_summary_counts_are_checked(self):
+        plan = plan_fixture()
+        for mutate in (
+            lambda raw: raw["summary"].update(sample_total=2),
+            lambda raw: raw["summary"].update(sample_passed=1),
+            lambda raw: raw["summary"].update(sample_failed=0),
+            lambda raw: raw["summary"].update(sample_verified=2),
+            lambda raw: raw["summary"].update(sample_unverified=1),
+            lambda raw: raw["summary"].update(self_total=5),
+            lambda raw: raw["summary"].update(sample_total="SYNTHETIC_PRIVATE_TEXT"),
+        ):
+            summary = sample_summary(("PASS", "FAIL", "PASS"), plan)
+            mutate(summary)
+            result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
+            self.assertFalse(result["ok"], result["errors"])
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_samples(summary, plan, COMMIT, 3)
 
 
 class ArtifactSanitizationTests(unittest.TestCase):
@@ -595,6 +788,9 @@ class ArtifactSanitizationTests(unittest.TestCase):
             lambda raw: raw.update(generated_at="raw chapter body in timestamp"),
             lambda raw: raw["device"].update(webview_version="private chapter body"),
             lambda raw: raw["device"].update(webview_package="not a package"),
+            lambda raw: raw["observation_guard"].update(executed=False),
+            lambda raw: raw["observation_guard"].update(passed=False),
+            lambda raw: raw.pop("observation_guard", None),
         ):
             raw = self_summary()
             mutate(raw)
@@ -622,11 +818,25 @@ class ArtifactSanitizationTests(unittest.TestCase):
             lambda item: item.update(rules="secret rule"),
             lambda item: item.update(stage="https://example.org/private"),
             lambda item: item.update(verification="VERIFIED", path_verified=False),
+            lambda item: item.update(stage="search"),
+            lambda item: item.update(classification="SYNTHETIC_PRIVATE_TEXT"),
         ):
             broken = sample_summary(("PASS", "PASS", "PASS"), plan)
             mutate(broken["cases"][0])
             with self.assertRaises(ValueError):
                 md3_pilot.sanitize_samples(broken, plan, COMMIT, 3)
+
+        # Reported spoofing case: a non-PASS case cannot carry synthetic plan or
+        # actual fields into the rebuilt upload summary.
+        broken = sample_summary(("PASS", "UNVERIFIED", "PASS"), plan)
+        broken["cases"][1]["entry"] = "SYNTHETIC_PRIVATE_TEXT"
+        broken["cases"][1]["planned_mode"] = "SYNTHETIC_PRIVATE_TEXT"
+        broken["cases"][0]["stage"] = "search"
+        result = md3_pilot.verify_samples(broken, plan, COMMIT, 3)
+        self.assertFalse(result["ok"])
+        with self.assertRaises(ValueError):
+            md3_pilot.sanitize_samples(broken, plan, COMMIT, 3)
+        self.assertNotIn("SYNTHETIC_PRIVATE_TEXT", json.dumps(result))
 
     def test_cli_sanitized_summary_exists_only_after_full_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -700,11 +910,33 @@ class ArtifactSanitizationTests(unittest.TestCase):
             self.assertFalse(sample_clean.exists())
             self.assertFalse(json.loads(sample_gate.read_text("utf-8"))["ok"])
 
+            # The exact manager repro (synthetic fields in UNVERIFIED case,
+            # PASS stage changed) must also be intercepted before upload.
+            spoofed = sample_summary(("PASS", "UNVERIFIED", "PASS"), plan_fixture())
+            spoofed["cases"][1]["entry"] = "SYNTHETIC_PRIVATE_TEXT"
+            spoofed["cases"][1]["planned_mode"] = "SYNTHETIC_PRIVATE_TEXT"
+            spoofed["cases"][0]["stage"] = "search"
+            sample_path.write_text(json.dumps(spoofed), encoding="utf-8")
+            sample_clean.write_text("stale", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-samples", "--summary", str(sample_path),
+                    "--plan", str(plan_path), "--upstream-commit", COMMIT,
+                    "--expected-samples", "3", "--output", str(sample_gate),
+                    "--sanitized-summary", str(sample_clean),
+                ])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(sample_clean.exists())
+            gate_text = sample_gate.read_text("utf-8")
+            self.assertFalse(json.loads(gate_text)["ok"])
+            self.assertNotIn("SYNTHETIC_PRIVATE_TEXT", gate_text)
+
 
 class ArtifactShellInterceptionTests(unittest.TestCase):
     @unittest.skipUnless(BASH, "bash is required for shell artifact interception test")
     def test_shell_keeps_raw_device_summaries_out_of_upload_directory(self):
-        def execute(self_fixture, sample_fixture=None, sample_count="0"):
+        def execute(self_fixture, sample_fixture=None, sample_count="0",
+                    env_overrides=None, canary_source=None):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 workspace = root / "workspace"
@@ -716,6 +948,10 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                 canary_dir = workspace / "ci" / "md3-pilot"
                 canary_dir.mkdir(parents=True)
                 shutil.copyfile(CANARY, canary_dir / "isolation-canary.py")
+                if canary_source is not None:
+                    (canary_dir / "isolation-canary.py").write_text(
+                        canary_source, encoding="utf-8", newline="\n"
+                    )
                 app_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "appCore" / "debug"
                 app_apk.mkdir(parents=True)
                 (app_apk / "app.apk").write_bytes(b"apk")
@@ -757,6 +993,8 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                     "FAKE_SELF_SUMMARY": _bash_path(self_file),
                     "FAKE_SAMPLE_SUMMARY": _bash_path(sample_file),
                 })
+                if env_overrides:
+                    env.update(env_overrides)
                 command = (
                     f'export PATH="{_bash_path(fake_bin)}:$PATH"; '
                     f'bash "{_bash_path(EMU_SCRIPT)}"'
@@ -815,6 +1053,121 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assertNotIn("sample-gate.json", files)
         self.assertNotIn("raw external body must not escape", "\n".join(files.values()))
         self.assertIn("raw device summary was not copied", proc.stderr)
+
+        # Debug log suppression must be verified by device property readback;
+        # a failed/unapplied setting must stop before instrumentation.
+        proc, files, raw_left = execute(
+            self_summary(), env_overrides={"FAKE_ADB_LOG_PROP": "WARN"}
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertNotIn("pilot-summary.json", files)
+        self.assertNotIn("gate.json", files)
+        self.assertIn("Source debug log suppression is not active", proc.stderr)
+
+        # If suppression cannot be applied or the log buffer cannot be cleared,
+        # fail closed instead of continuing with noisy logs.
+        for env_override in (
+            {"FAKE_ADB_SETPROP_FAIL": "1"},
+            {"FAKE_ADB_LOGCAT_FAIL": "1"},
+        ):
+            proc, files, raw_left = execute(
+                self_summary(), env_overrides=env_override
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(raw_left)
+            self.assertNotIn("pilot-summary.json", files)
+            self.assertNotIn("gate.json", files)
+
+        # The canary positive control must succeed before any sample runs.
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("PASS", "FAIL", "PASS")), sample_count="3",
+            env_overrides={"FAKE_ADB_CONTROL": "fail"},
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertNotIn("pilot-samples.json", files)
+        self.assertIn("Host canary positive control failed", proc.stderr)
+
+        # The expected positive-control hit is the baseline; any extra hit from
+        # the app firewall is illegal and must reject the external evidence.
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("PASS", "FAIL", "PASS")), sample_count="3",
+            env_overrides={"FAKE_ADB_SAMPLE_HIT": "1"},
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertIn("Host canary was reached", proc.stderr)
+
+        # A spoofed non-PASS sample summary must not leak synthetic fields into
+        # any uploaded artifact.
+        spoofed = sample_summary(("PASS", "UNVERIFIED", "PASS"))
+        spoofed["cases"][1]["entry"] = "SYNTHETIC_PRIVATE_TEXT"
+        spoofed["cases"][1]["planned_mode"] = "SYNTHETIC_PRIVATE_TEXT"
+        spoofed["cases"][0]["stage"] = "search"
+        proc, files, raw_left = execute(self_summary(), spoofed, sample_count="3")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertNotIn("SYNTHETIC_PRIVATE_TEXT", "\n".join(files.values()))
+        self.assertIn("raw device summary was not copied", proc.stderr)
+
+        # A listener that dies after the positive control cannot provide a
+        # post-run liveness proof and must stop sampling evidence.
+        canary_once = """#!/usr/bin/env python3
+import argparse, pathlib, socket
+p = argparse.ArgumentParser()
+p.add_argument("--port-file", type=pathlib.Path, required=True)
+p.add_argument("--hit-file", type=pathlib.Path, required=True)
+a = p.parse_args()
+a.port_file.parent.mkdir(parents=True, exist_ok=True)
+a.hit_file.parent.mkdir(parents=True, exist_ok=True)
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0))
+s.listen(4)
+a.port_file.write_text(str(s.getsockname()[1]) + "\\n", encoding="utf-8")
+a.hit_file.write_text("0\\n", encoding="utf-8")
+conn, _ = s.accept()
+a.hit_file.write_text("1\\n", encoding="utf-8")
+conn.close()
+s.close()
+"""
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("PASS", "FAIL", "PASS")), sample_count="3",
+            canary_source=canary_once,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertIn("Host canary listener stopped", proc.stderr)
+
+        # A listener that dies at startup must also fail closed.
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("PASS", "FAIL", "PASS")), sample_count="3",
+            canary_source="#!/usr/bin/env python3\nraise SystemExit(1)\n",
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertIn("Host canary did not publish a valid port", proc.stderr)
 
 
 class CanaryTests(unittest.TestCase):
@@ -972,9 +1325,29 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("require_external_policy", script)
         self.assertIn("settings put global http_proxy :0", script)
         self.assertIn("setprop log.tag.sourceDebug ERROR", script)
+        self.assertIn("setprop persist.log.tag.sourceDebug ERROR", script)
+        self.assertIn("require_debug_logging_disabled", script)
+        self.assertIn("for prop in log.tag.sourceDebug persist.log.tag.sourceDebug; do", script)
+        self.assertIn("Source debug log suppression is not active", script)
+        self.assertNotIn("setprop log.tag.sourceDebug ERROR >/dev/null 2>&1 || true", script)
+        self.assertNotIn("setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true", script)
         self.assertIn("logcat -c", script)
+        self.assertIn("logcat -G 256K", script)
         self.assertNotIn("logcat -d", script)
         self.assertNotIn("adb logcat", script)
+        self.assertIn("toybox nc -w 2 10.0.2.2 $CANARY_PORT", script)
+        self.assertIn("canary_alive", script)
+        self.assertIn("wait_canary_hits 1", script)
+        self.assertIn("CANARY_BASELINE", script)
+        self.assertIn("Host canary positive control failed", script)
+        self.assertIn("Host canary positive control was not observed", script)
+        self.assertIn("Host canary listener stopped", script)
+        self.assertIn("Host canary hit count missing or invalid", script)
+        self.assertIn("Host canary was reached", script)
+        self.assertIn("Host canary hit count regressed", script)
+        self.assertIn('adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json"', script)
+        self.assertLess(script.index("wait_canary_hits 1"), script.index('adb push "$OUT/pilot-samples.json"'))
+        self.assertLess(script.index("wait_canary_hits 1"), script.index("io.legado.app.Md3PilotSampleInstrumentedTest"))
         self.assertIn('rm -f "$OUT/pilot-samples.json"', script)
         self.assertIn("md3-pilot-samples.json", script)
         self.assertIn("Host canary was reached", script)
@@ -1025,6 +1398,23 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertIn("PilotProbe.recordWebView(", text)
         self.assertIn("PilotProbe.finishSample(", text)
         self.assertIn("fun path_observation_guard_counterexamples()", text)
+        self.assertIn('.put("observation_guard", JSONObject()', text)
+        self.assertIn('.put("executed", observationGuardExecuted)', text)
+        self.assertIn('.put("passed", observationGuardPassed)', text)
+        self.assertIn("fun recordObservationGuard(passed: Boolean)", text)
+        self.assertIn("PilotRuntime.recordObservationGuard(passed = true)", text)
+        self.assertIn("PilotRuntime.recordObservationGuard(passed = false)", text)
+        self.assertIn("requireHostCanaryBlocked(args)", text)
+        self.assertIn("private fun requireHostCanaryBlocked(args: android.os.Bundle)", text)
+        self.assertIn("catch (_: ConnectException)", text)
+        self.assertIn("ISOLATION_CANARY_CONFIG_INVALID", text)
+        self.assertIn("ISOLATION_CANARY_PROBE_TIMEOUT", text)
+        self.assertIn("ISOLATION_CANARY_PROBE_ERROR", text)
+        self.assertIn("SampleRuntime.setHostCanaryBlocked(true)", text)
+        self.assertNotIn("isHostCanaryBlocked", text)
+        self.assertNotIn("catch (_: Throwable) {\n        true", text)
+        self.assertIn("import java.net.ConnectException", text)
+        self.assertIn("import java.net.SocketTimeoutException", text)
         for marker in (
             "GUARD_UNTAKEN_JS_ACCEPTED", "GUARD_UNTAKEN_JS_MODE",
             "GUARD_EARLY_FAILURE_ACCEPTED", "GUARD_EARLY_FAILURE_MODE",
@@ -1085,6 +1475,12 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         def block_after(marker):
             return text.split(marker, 1)[1].split("@Test", 1)[0]
 
+        guard_block = block_after("fun path_observation_guard_counterexamples()")
+        self.assertIn("try {", guard_block)
+        self.assertIn("catch (error: Throwable)", guard_block)
+        self.assertIn("PilotRuntime.recordObservationGuard(passed = true)", guard_block)
+        self.assertIn("PilotRuntime.recordObservationGuard(passed = false)", guard_block)
+        self.assertIn("throw error", guard_block)
         content_negative = block_after("fun negative_empty_content_classified()")
         self.assertIn('expectedCategory = "CONTENT_EMPTY"', content_negative)
         self.assertIn('expectedStage = "content"', content_negative)

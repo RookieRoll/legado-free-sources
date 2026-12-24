@@ -6,7 +6,9 @@
 ## 触发与启用方式
 
 - 推送到 `ci/md3-pilot`：临时分支自测触发，固定 `SAMPLE_COUNT=0`，运行 5 个原版自建用例
-  和 1 个路径观测回归用例，**默认不访问任何外部书源**。
+  和 1 个路径观测回归用例，**默认不访问任何外部书源**。观测回归必须在设备上实际执行且通过，
+  其结果写入自建摘要的 `observation_guard` 门禁；缺失、未执行或失败时 `verify-self` 直接拒绝，
+  后续外部抽样也不会启动。
 - 独立审查通过后：由维护者把**已审查的同一完整提交 SHA** 推到专用临时分支
   `ci/md3-pilot-external`，push 事件触发同工作流，固定 `SAMPLE_COUNT=3`，先跑完自建用例，
   再切换隔离策略运行真实抽样。不需要、也不依赖尚未合入默认分支的 `workflow_dispatch` 手动入口。
@@ -61,9 +63,11 @@ python -B tools/md3_pilot.py select \
 测试源码在 `ci/md3-pilot/Md3PilotInstrumentedTest.kt`，包含两个独立类：
 
 - `Md3PilotInstrumentedTest`：5 个原版自建用例（静态/JS/WebView 正例 + 空正文/空搜索负例）
-  加 1 个不写入摘要的路径观测回归用例（配置有 JS 但分支未执行、提前失败、上一示例事件串入、
-  有效 token 观察与无活动样本时的惰性）。只使用进程内 `127.0.0.1` 假服务，不加载抽样计划；
-  `verify-self` 仍严格要求原版 5 个自建用例摘要与门禁。
+  加 1 个路径观测回归用例（配置有 JS 但分支未执行、提前失败、上一示例事件串入、
+  有效 token 观察与无活动样本时的惰性）。回归用例用 `try/catch` 记录自身是否实际执行、是否通过，
+  在摘要顶层写入 `observation_guard: {executed, passed}`；它不增加、也不替代原版 5 例，
+  `verify-self` 仍严格校验 5 个自建用例并要求该 guard 两个值都为 true，缺失/失败/非布尔伪造
+  均阻断抽样。只使用进程内 `127.0.0.1` 假服务，不加载抽样计划。
 - `Md3PilotSampleInstrumentedTest`：仅外部受控抽样，必须收到 `md3Mode=external`、
   `md3NetworkPolicyVerified=true`、预期抽样数和宿主 canary 参数才启动，不启动本地假服务。
 
@@ -131,20 +135,31 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   不记录、不导出重定向 URL 或响应正文。
 - 外部阶段前：清空 Android 全局代理及 PAC/排除列表等设置并校验为空或 `:0`；设备端再检查
   `ProxySelector` 对 `https://example.org` 只返回 `DIRECT`，否则拒绝抽样。runner 启动只监听
-  `127.0.0.1` 的计数 canary（不读 payload），设备端先尝试连接宿主网关 `10.0.2.2:<canary>`
-  并必须失败，运行后宿主 canary 命中数必须仍为 0。脚本用 `iptables -C`/`ip6tables -C` 逐条
-  校验规则、校验代理与 canary，任一未生效立即退出，**在推送计划和启动抽样前失败关闭**。
+  `127.0.0.1` 的计数 canary（不读 payload）。先由模拟器 shell 侧（不受目标应用 UID 防火墙
+  限制）对同一宿主目标 `10.0.2.2:<canary>` 做可达正对照，要求命中恰好达到基线 1；正对照前后
+  都校验监听器存活，之后才推送计划并运行外部抽样。设备端探针只把预期的
+  `ConnectException` 当作防火墙拒绝；连接成功、超时、非法参数、其他 `Throwable` 或探针异常
+  全部抛出拒绝分类并停止抽样。运行后再次校验监听器存活与命中计数：命中数必须等于正对照基线，
+  多出的命中才判为应用非法命中并拒绝，监听器退出、计数缺失/非法或回退同样拒绝。脚本用
+  `iptables -C`/`ip6tables -C` 逐条校验规则、校验代理、调试日志抑制和 canary，任一未生效立即
+  退出，**在推送计划和启动抽样前失败关闭**。
 - 关闭正文/敏感调试输出：测试自身不 `print`/`Log.d`；脚本设置 `log.tag.sourceDebug=ERROR`、
-  缩小并清空 logcat，且从不读取/导出 logcat；`am instrument` 原始输出重定向到
-  `$RUNNER_TEMP` 私有文件，取退出码后立即删除，不打印、不上传。
+  `persist.log.tag.sourceDebug=ERROR`，随后逐项 `getprop` 读回确认值为 `ERROR`，并限制并清空
+  logcat；任何 `setprop`/`logcat` 命令失败或读回值不是 `ERROR` 都立即阻断，不再用 `|| true`
+  放行。脚本从不读取/导出 logcat；`am instrument` 原始输出重定向到 `$RUNNER_TEMP` 私有文件，
+  取退出码后立即删除，不打印、不上传。
 
 ## 制品隔离与可信脱敏摘要
 
 - 自建与真实的**设备未验摘要**都先 `adb pull` 到 `$RUNNER_TEMP/md3-pilot-raw/private` 私有
   临时目录，绝不直接拉入 `pilot-output`。`verify-self`/`verify-samples` 先完整校验原始摘要、
-  计划绑定、隔离标志、模式一致性和字段白名单；仅在门禁通过后，由 Python
-  `sanitize_self`/`sanitize_samples` 按白名单**重新生成**一份摘要（只复制已校验字段并重算汇总），
-  再 `install` 到 `pilot-output`。校验失败、隔离失败、canary 命中、原始 instrumentation 失败
+  计划绑定、隔离标志、模式一致性和字段白名单；`verify-samples` 对 PASS/FAIL/UNVERIFIED 所有状态
+  都要求 `planned_entry`/`planned_mode` 与可信计划逐字一致，实际 `entry` 只能等于计划入口或
+  `unverified`，实际 `mode`/`observed_modes`、阶段、分类、章节计数/位置、质量、耗时等复制字段
+  都必须落在与设备代码一致的等值白名单内；PASS 还必须处于 `content` 阶段。仅在门禁通过后，由
+  Python `sanitize_self`/`sanitize_samples` 按白名单**重新生成**一份摘要：计划字段直接取自可信
+  计划，其余字段只复制已验证值并重算汇总，再 `install` 到 `pilot-output`。非法值在门禁即拒绝，
+  不会被静默丢弃或带入上传摘要。校验失败、隔离失败、canary 命中、原始 instrumentation 失败
   或 JSON/白名单异常时，不生成/不覆盖上传目录摘要；临时目录由 trap 清理，工作流回退步骤只写
   通用脱敏 `gate.json`/`sample-gate.json`。门禁验证的详细输出也被丢弃在日志之外，失败只打印
   不含原始摘要内容的通用错误。
@@ -159,8 +174,8 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 
 工作流上传到 `md3-pilot-<run_id>-<attempt>` 的仅为摘要类文件：
 
-- `pilot-summary.json`：自建 5 例摘要（schema 2、phase `self`、状态、分类、阶段、命中证明与
-  标记/目录计数）；`gate.json`：`verify-self` 硬门禁。
+- `pilot-summary.json`：自建 5 例摘要（schema 2、phase `self`、状态、分类、阶段、命中证明、
+  标记/目录计数）以及独立 `observation_guard` 执行/通过门禁；`gate.json`：`verify-self` 硬门禁。
 - `sample-summary.json`：外部抽样摘要（schema 2、phase `external`、隔离四个布尔证明、每例
   计划/实际入口与模式、`observed_modes`、`verification`、失败分类、前/中/后质量、耗时）。
 - `sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验计划数量/绑定、隔离标志、

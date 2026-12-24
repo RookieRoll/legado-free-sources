@@ -132,6 +132,8 @@ private object PilotRuntime {
     @Volatile
     private var serverRef: PilotServer? = null
     private val cases = ArrayList<PilotCase>()
+    private var observationGuardExecuted = false
+    private var observationGuardPassed = false
 
     @Synchronized
     fun ensureServer(): PilotServer {
@@ -142,6 +144,12 @@ private object PilotRuntime {
     @Synchronized
     fun record(case: PilotCase) {
         cases.add(case)
+    }
+
+    @Synchronized
+    fun recordObservationGuard(passed: Boolean) {
+        observationGuardExecuted = true
+        observationGuardPassed = passed
     }
 
     @Synchronized
@@ -179,6 +187,9 @@ private object PilotRuntime {
                 .put("self_total", positive.size + negative.size)
                 .put("positive_passed", positive.count { it.status == "PASS" })
                 .put("negative_passed", negative.count { it.status == "PASS" }))
+            .put("observation_guard", JSONObject()
+                .put("executed", observationGuardExecuted)
+                .put("passed", observationGuardPassed))
             .put("only_summary_no_content", true)
         val array = JSONArray()
         cases.forEach { item ->
@@ -670,59 +681,65 @@ class Md3PilotInstrumentedTest {
 
     @Test
     fun path_observation_guard_counterexamples() {
-        val sourceKey = Any()
-        // Configured JS/WebView must not be counted before an actual hook runs.
-        val untakenToken = PilotProbe.beginSample(sourceKey)
-        val untakenTracker = PathTracker("search", "js")
-        untakenTracker.beginEntry("search")
-        untakenTracker.observe("search")
-        untakenTracker.observe("toc")
-        val untakenPath = untakenTracker.snapshot(PilotProbe.finishSample(untakenToken))
-        requirePilot(!untakenPath.verified, "GUARD_UNTAKEN_JS_ACCEPTED")
-        requirePilot(untakenPath.observedModes == listOf("static"), "GUARD_UNTAKEN_JS_MODE")
+        try {
+            val sourceKey = Any()
+            // Configured JS/WebView must not be counted before an actual hook runs.
+            val untakenToken = PilotProbe.beginSample(sourceKey)
+            val untakenTracker = PathTracker("search", "js")
+            untakenTracker.beginEntry("search")
+            untakenTracker.observe("search")
+            untakenTracker.observe("toc")
+            val untakenPath = untakenTracker.snapshot(PilotProbe.finishSample(untakenToken))
+            requirePilot(!untakenPath.verified, "GUARD_UNTAKEN_JS_ACCEPTED")
+            requirePilot(untakenPath.observedModes == listOf("static"), "GUARD_UNTAKEN_JS_MODE")
 
-        // Failure before WebView execution must leave the path unverified.
-        val failedToken = PilotProbe.beginSample(sourceKey)
-        val failedTracker = PathTracker("search", "webview")
-        failedTracker.beginEntry("search")
-        val failedPath = failedTracker.snapshot(PilotProbe.finishSample(failedToken))
-        requirePilot(!failedPath.verified, "GUARD_EARLY_FAILURE_ACCEPTED")
-        requirePilot(failedPath.observedModes == listOf("static"), "GUARD_EARLY_FAILURE_MODE")
-        requirePilot(
-            sampleOutcome(failedPath.verified, qualityGood = true) == ("UNVERIFIED" to "PATH_UNVERIFIED"),
-            "GUARD_EARLY_FAILURE_OUTCOME",
-        )
+            // Failure before WebView execution must leave the path unverified.
+            val failedToken = PilotProbe.beginSample(sourceKey)
+            val failedTracker = PathTracker("search", "webview")
+            failedTracker.beginEntry("search")
+            val failedPath = failedTracker.snapshot(PilotProbe.finishSample(failedToken))
+            requirePilot(!failedPath.verified, "GUARD_EARLY_FAILURE_ACCEPTED")
+            requirePilot(failedPath.observedModes == listOf("static"), "GUARD_EARLY_FAILURE_MODE")
+            requirePilot(
+                sampleOutcome(failedPath.verified, qualityGood = true) == ("UNVERIFIED" to "PATH_UNVERIFIED"),
+                "GUARD_EARLY_FAILURE_OUTCOME",
+            )
 
-        // An event carrying the active sample token is accepted and keeps precedence.
-        val liveToken = PilotProbe.beginSample(sourceKey)
-        requirePilot(PilotProbe.capture(sourceKey) == liveToken, "GUARD_CAPTURE_MISMATCH")
-        val liveTracker = PathTracker("search", "js")
-        liveTracker.beginEntry("search")
-        PilotProbe.recordJs(liveToken)
-        val livePath = liveTracker.snapshot(PilotProbe.finishSample(liveToken))
-        requirePilot(livePath.verified && livePath.mode == "js", "GUARD_LIVE_JS_REJECTED")
+            // An event carrying the active sample token is accepted and keeps precedence.
+            val liveToken = PilotProbe.beginSample(sourceKey)
+            requirePilot(PilotProbe.capture(sourceKey) == liveToken, "GUARD_CAPTURE_MISMATCH")
+            val liveTracker = PathTracker("search", "js")
+            liveTracker.beginEntry("search")
+            PilotProbe.recordJs(liveToken)
+            val livePath = liveTracker.snapshot(PilotProbe.finishSample(liveToken))
+            requirePilot(livePath.verified && livePath.mode == "js", "GUARD_LIVE_JS_REJECTED")
 
-        // A late event from the previous sample must not contaminate the next one,
-        // even when both samples reuse the same source object.
-        val previousToken = PilotProbe.beginSample(sourceKey)
-        PilotProbe.recordWebView(previousToken)
-        requirePilot(
-            PilotProbe.finishSample(previousToken) == listOf("webview"),
-            "GUARD_PREVIOUS_EVENT_LOST",
-        )
-        val nextToken = PilotProbe.beginSample(sourceKey)
-        val nextTracker = PathTracker("search", "webview")
-        nextTracker.beginEntry("search")
-        requirePilot(PilotProbe.capture(Any()) == null, "GUARD_CAPTURE_OTHER_SOURCE")
-        PilotProbe.recordWebView(previousToken)
-        val nextPath = nextTracker.snapshot(PilotProbe.finishSample(nextToken))
-        requirePilot(!nextPath.verified, "GUARD_STALE_EVENT_ACCEPTED")
-        requirePilot(nextPath.observedModes == listOf("static"), "GUARD_STALE_EVENT_MODE")
+            // A late event from the previous sample must not contaminate the next one,
+            // even when both samples reuse the same source object.
+            val previousToken = PilotProbe.beginSample(sourceKey)
+            PilotProbe.recordWebView(previousToken)
+            requirePilot(
+                PilotProbe.finishSample(previousToken) == listOf("webview"),
+                "GUARD_PREVIOUS_EVENT_LOST",
+            )
+            val nextToken = PilotProbe.beginSample(sourceKey)
+            val nextTracker = PathTracker("search", "webview")
+            nextTracker.beginEntry("search")
+            requirePilot(PilotProbe.capture(Any()) == null, "GUARD_CAPTURE_OTHER_SOURCE")
+            PilotProbe.recordWebView(previousToken)
+            val nextPath = nextTracker.snapshot(PilotProbe.finishSample(nextToken))
+            requirePilot(!nextPath.verified, "GUARD_STALE_EVENT_ACCEPTED")
+            requirePilot(nextPath.observedModes == listOf("static"), "GUARD_STALE_EVENT_MODE")
 
-        // Outside an active sample, captures and late/duplicate records are inert.
-        requirePilot(PilotProbe.capture(sourceKey) == null, "GUARD_CAPTURE_OUTSIDE_SAMPLE")
-        PilotProbe.recordJs(nextToken)
-        requirePilot(PilotProbe.finishSample(nextToken).isEmpty(), "GUARD_FINISH_REPLAYED_EVENT")
+            // Outside an active sample, captures and late/duplicate records are inert.
+            requirePilot(PilotProbe.capture(sourceKey) == null, "GUARD_CAPTURE_OUTSIDE_SAMPLE")
+            PilotProbe.recordJs(nextToken)
+            requirePilot(PilotProbe.finishSample(nextToken).isEmpty(), "GUARD_FINISH_REPLAYED_EVENT")
+            PilotRuntime.recordObservationGuard(passed = true)
+        } catch (error: Throwable) {
+            PilotRuntime.recordObservationGuard(passed = false)
+            throw error
+        }
     }
 
     private fun base(): String = "http://127.0.0.1:${server.port}"
@@ -1108,18 +1125,25 @@ private fun isSystemProxyDirect(): Boolean {
     }
 }
 
-private fun isHostCanaryBlocked(args: android.os.Bundle): Boolean {
+private fun requireHostCanaryBlocked(args: android.os.Bundle) {
     val host = args.getString("md3CanaryHost").orEmpty()
-    val port = args.getString("md3CanaryPort")?.toIntOrNull() ?: return false
-    if (host.isBlank() || port !in 1..65535) return false
-    return try {
+    val port = args.getString("md3CanaryPort")?.toIntOrNull()
+    if (host.isBlank() || port == null || port !in 1..65535) {
+        throw PilotRejection("ISOLATION_CANARY_CONFIG_INVALID")
+    }
+    try {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(host, port), 1500)
         }
-        false
+    } catch (_: ConnectException) {
+        // Only the firewall's expected REFUSED result proves isolation.
+        return
+    } catch (_: SocketTimeoutException) {
+        throw PilotRejection("ISOLATION_CANARY_PROBE_TIMEOUT")
     } catch (_: Throwable) {
-        true
+        throw PilotRejection("ISOLATION_CANARY_PROBE_ERROR")
     }
+    throw PilotRejection("ISOLATION_HOST_REACHABLE")
 }
 
 private suspend fun executeSampleChain(
@@ -1254,9 +1278,8 @@ class Md3PilotSampleInstrumentedTest {
         val proxyDirect = isSystemProxyDirect()
         SampleRuntime.setSystemProxyDirect(proxyDirect)
         requirePilot(proxyDirect, "SYSTEM_PROXY_ACTIVE")
-        val canaryBlocked = isHostCanaryBlocked(args)
-        SampleRuntime.setHostCanaryBlocked(canaryBlocked)
-        requirePilot(canaryBlocked, "ISOLATION_HOST_REACHABLE")
+        requireHostCanaryBlocked(args)
+        SampleRuntime.setHostCanaryBlocked(true)
         requirePilot(policyVerified, "NETWORK_POLICY_UNVERIFIED")
         val expected = args.getString("md3ExpectedSamples")?.toIntOrNull() ?: -1
         requirePilot(expected in 1..3, "SAMPLE_COUNT_INVALID")
