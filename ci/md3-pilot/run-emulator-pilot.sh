@@ -148,8 +148,11 @@ clear_proxy_and_logs() {
   set_stage "DEBUG_LOG_SET_RUNTIME"
   adb shell setprop log.tag.sourceDebug ERROR >/dev/null
   set_stage "DEBUG_LOG_SET_PERSIST"
-  # The runtime log.tag property is the effective filter for this run; the
-  # persisted property only survives reboot and is unsupported on some images.
+  # The runtime property is the effective filter for this run; the persisted
+  # property only affects reboot persistence and may be unsupported on some
+  # images. Its write is best-effort, but it is read back separately and must
+  # be empty or ERROR (readback failure blocks) so a residual DEBUG cannot
+  # survive a reboot.
   adb shell setprop persist.log.tag.sourceDebug ERROR >/dev/null 2>&1 || true
   set_stage "LOGCAT_LIMIT"
   adb shell logcat -b default -G 256K >/dev/null
@@ -160,12 +163,26 @@ clear_proxy_and_logs() {
 }
 
 require_debug_logging_disabled() {
-  local value
-  value=$(adb shell getprop log.tag.sourceDebug | tr -d '\r')
-  if [ "$value" != "ERROR" ]; then
+  local runtime_value persist_value
+  if ! runtime_value=$(adb shell getprop log.tag.sourceDebug | tr -d '\r'); then
+    echo "Runtime source debug log property readback failed; refusing sampling." >&2
+    exit 1
+  fi
+  if [ "$runtime_value" != "ERROR" ]; then
     echo "Source debug log suppression is not active; refusing sampling." >&2
     exit 1
   fi
+  if ! persist_value=$(adb shell getprop persist.log.tag.sourceDebug | tr -d '\r'); then
+    echo "Persisted source debug log property readback failed; refusing sampling." >&2
+    exit 1
+  fi
+  case "$persist_value" in
+    ''|ERROR) ;;
+    *)
+      echo "Persisted source debug log suppression is unsafe; refusing sampling." >&2
+      exit 1
+      ;;
+  esac
 }
 
 require_proxy_disabled() {

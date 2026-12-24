@@ -144,15 +144,17 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   `iptables -C`/`ip6tables -C` 逐条校验规则、校验代理、调试日志抑制和 canary，任一未生效立即
   退出，**在推送计划和启动抽样前失败关闭**。
 - 关闭正文/敏感调试输出：测试自身不 `print`/`Log.d`；脚本严格设置并读回当前运行的
-  `log.tag.sourceDebug=ERROR`（liblog 对此标签实际生效的运行时过滤）。`persist.log.tag.sourceDebug`
-  仅用于重启持久化，在部分 Android 15 镜像上可能被属性策略拒绝或不可读，因此尽力设置但不作为
-  本次运行的阻断条件；运行时 `setprop`/`getprop` 读回不是 `ERROR` 仍立即阻断。清空/限制 logcat
-  显式使用 `-b default` 覆盖 main/system/crash 用户态缓冲区，以规避 Android 15 默认 buffer 集合
-  可能包含 kernel 等无关缓冲导致 `-G`/`-c` 不兼容的风险；`logcat -b default -G 256K` 与
-  `logcat -b default -c` 均为严格失败，不再用 `|| true` 放行。由于公开 job 日志不可读，以上为
-  基于成功基线对照的兼容性修正，不宣称已确认 run `51509000047` 的根因。脚本从不读取/导出
-  logcat；`am instrument` 原始输出重定向到 `$RUNNER_TEMP` 私有文件，取退出码后立即删除，
-  不打印、不上传。
+  `log.tag.sourceDebug=ERROR`（liblog 对此标签实际生效的运行时过滤），运行时 `setprop` 失败或
+  `getprop` 读回不是 `ERROR` 仍立即阻断。`persist.log.tag.sourceDebug` 仅用于重启持久化，在部分
+  Android 15 镜像上可能被属性策略拒绝或不可读，因此其 `setprop` 仍尽力尝试；随后**独立读回**
+  `persist.log.tag.sourceDebug`，只有读取命令成功且值为空或 `ERROR` 才可继续：读取失败、或读回
+  其他值（例如持久写入失败后残留 `DEBUG`）均立即阻断，避免重启后恢复不安全的调试日志级别。
+  两类读回错误只输出通用提示，不记录实际属性值。清空/限制 logcat 显式使用 `-b default` 覆盖
+  main/system/crash 用户态缓冲区，以规避 Android 15 默认 buffer 集合可能包含 kernel 等无关缓冲
+  导致 `-G`/`-c` 不兼容的风险；`logcat -b default -G 256K` 与 `logcat -b default -c` 均为严格
+  失败，不再用 `|| true` 放行。由于公开 job 日志不可读，以上为基于成功基线对照的兼容性修正，
+  不宣称已确认 run `51509000047` 的根因。脚本从不读取/导出 logcat；`am instrument` 原始输出
+  重定向到 `$RUNNER_TEMP` 私有文件，取退出码后立即删除，不打印、不上传。
 - 包名/测试 runner 解析使用单趟 `awk` 收集唯一匹配，避免 `set -o pipefail` 下 `grep | head`
   提前关闭管道产生兼容性失败；解析为空或命令失败仍阻断并记录阶段。
 

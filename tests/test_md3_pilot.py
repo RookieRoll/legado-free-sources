@@ -93,7 +93,11 @@ if cmd == "shell":
         emit("1"); raise SystemExit(0)
     if "id -u" in text:
         emit("0"); raise SystemExit(0)
-    if "getprop log.tag.sourceDebug" in text or "getprop persist.log.tag.sourceDebug" in text:
+    if "getprop persist.log.tag.sourceDebug" in text:
+        if env("FAKE_ADB_PERSIST_GET_FAIL", "0") == "1":
+            raise SystemExit(1)
+        emit(env("FAKE_ADB_PERSIST_PROP", "ERROR")); raise SystemExit(0)
+    if "getprop log.tag.sourceDebug" in text:
         emit(env("FAKE_ADB_LOG_PROP", "ERROR")); raise SystemExit(0)
     if "pm list packages -U io.legato.kazusa.debug" in text:
         emit("package:io.legato.kazusa.debug uid:10123"); raise SystemExit(0)
@@ -1103,12 +1107,13 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
                 raw_root_left = (runner_temp / "md3-pilot-raw").exists()
                 return proc, files, raw_root_left
 
-        # Valid self summary is rebuilt into the upload directory; raw temp dir is gone.
-        # Persisted log-tag refusal is tolerated because the strict runtime tag is
-        # the effective filter (Android 15 compatibility), while diagnostics still
-        # prove the entire script reached COMPLETE.
+        # Valid self summary is rebuilt into the upload directory; raw temp dir
+        # is gone. A refused persisted write is tolerated only when the separate
+        # persist readback succeeds and is empty (or ERROR) while the runtime tag
+        # still reads back strictly as ERROR.
         proc, files, raw_left = execute(
-            self_summary(), env_overrides={"FAKE_ADB_PERSIST_FAIL": "1"}
+            self_summary(),
+            env_overrides={"FAKE_ADB_PERSIST_FAIL": "1", "FAKE_ADB_PERSIST_PROP": ""},
         )
         self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
         self.assertFalse(raw_left)
@@ -1148,6 +1153,7 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
         self.assert_diagnostic(files, "SELF_VERIFY", "failed", 1)
 
         # Valid external summary is also rebuilt only after its gate passes.
+        # Default fake persist readback is ERROR, covering the allowed ERROR case.
         proc, files, raw_left = execute(
             self_summary(), sample_summary(("PASS", "FAIL", "PASS")), sample_count="3"
         )
@@ -1200,6 +1206,37 @@ class ArtifactShellInterceptionTests(unittest.TestCase):
             self.assertNotIn("pilot-summary.json", files)
             self.assertNotIn("gate.json", files)
             self.assert_diagnostic(files, stage, "failed", 1)
+
+        # Persisted-property safety: a failed persisted write that leaves a
+        # residual DEBUG, or a failed separate persist readback, must block even
+        # though the runtime tag is ERROR. No actual property value is printed.
+        proc, files, raw_left = execute(
+            self_summary(),
+            env_overrides={
+                "FAKE_ADB_PERSIST_FAIL": "1",
+                "FAKE_ADB_PERSIST_PROP": "DEBUG",
+            },
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertNotIn("pilot-summary.json", files)
+        self.assertNotIn("gate.json", files)
+        self.assertIn("Persisted source debug log suppression is unsafe", proc.stderr)
+        self.assertNotIn("DEBUG", proc.stdout + proc.stderr)
+        self.assert_diagnostic(files, "DEBUG_LOG_VERIFY", "failed", 1)
+
+        proc, files, raw_left = execute(
+            self_summary(),
+            env_overrides={"FAKE_ADB_PERSIST_GET_FAIL": "1"},
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertNotIn("pilot-summary.json", files)
+        self.assertNotIn("gate.json", files)
+        self.assertIn(
+            "Persisted source debug log property readback failed", proc.stderr
+        )
+        self.assert_diagnostic(files, "DEBUG_LOG_VERIFY", "failed", 1)
 
         # The canary positive control must succeed before any sample runs.
         proc, files, raw_left = execute(
@@ -1494,7 +1531,12 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         )
         self.assertIn("require_debug_logging_disabled", script)
         self.assertIn("adb shell getprop log.tag.sourceDebug", script)
+        self.assertIn("adb shell getprop persist.log.tag.sourceDebug", script)
         self.assertIn("Source debug log suppression is not active", script)
+        self.assertIn("Persisted source debug log property readback failed", script)
+        self.assertIn("Persisted source debug log suppression is unsafe", script)
+        self.assertIn("Runtime source debug log property readback failed", script)
+        self.assertIn("''|ERROR)", script)
         self.assertNotIn("setprop log.tag.sourceDebug ERROR >/dev/null 2>&1 || true", script)
         self.assertNotIn("for prop in log.tag.sourceDebug persist.log.tag.sourceDebug; do", script)
         self.assertIn("logcat -b default -G 256K", script)
