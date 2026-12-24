@@ -1,58 +1,56 @@
 # Legado #303 自动更新候选（本地实现，禁止直接上线）
 
-本候选延续已确认的自动更新方案，在现有全量验证、默认 86 条清单、发现和复查工具之上补齐调度、发布隔离与试跑入口。所有改动仅在原审批目录本地提交，未推送、未合并、未发布、未触发远端、未访问真实书源、未运行本机 Android。
+本候选在已确认自动更新方案之上补齐：周六新增候选经同版官方引擎实测后才可增入完整版、月度真实可复现历史复查、动态增长清单兼容、发布前默认产物完整性与写权限隔离。所有改动仅在原审批目录本地提交，未推送、未合并、未发布、未触发远端、未访问真实书源、未运行本机 Android。
 
 ## 调度（单一 03:17 北京时间入口）
 
-`legado-automation.yml` 只保留一个 UTC cron `17 19 * * *`。该时刻对应北京时间**次日** 03:17，因此由 `tools/legado_automation.py plan` 先换算到 `Asia/Shanghai`（UTC+8，无夏令时），再按北京日历日生成任务并合并去重：
+`legado-automation.yml` 只保留一个 UTC cron `17 19 * * *`（北京时间次日 03:17）；`tools/legado_automation.py plan` 按 `Asia/Shanghai`（UTC+8）日历日生成并去重任务：
 
-| 任务 | 触发条件（北京日历日） | 工作 | 权限 |
+| 任务 | 触发条件 | 工作 | 权限 |
 | --- | --- | --- | --- |
-| `full` | 每天 | 调用可复用 `legado-full.yml`，对在用完整版 `dist/refresh-20261220/legado-free-text-sources.json` 执行官方引擎全量验证（10 批，双 APK 精确缓存，分批隔离/脱敏/严格门禁） | `contents: read` |
-| `weekly_incremental` | 北京周六 | 多渠道增量搜索：GitHub 发现（`discover.py --refresh`）、公开合集与喵公子（`web_sources.py`，严格筛选与实测后仅合入合格候选） | `contents: read` |
-| `monthly_history` | 北京每月 1 日 | 历史候选与失效源复查：`retry_sources.py` + `review_retry.py` 预检与执行入口；**当前历史冻结数据缺失时明确标记 blocked** | `contents: read` |
+| `full` | 每天 | 复用 `legado-full.yml` 对在用完整版执行官方引擎全量验证（动态批次/清单长度，不硬编码 211/195） | `contents: read` |
+| `weekly_incremental` | 北京周六 | GitHub 发现 + 公开合集/喵公子采集验证；默认 86 条清单独立更新；同时产出 `candidate-source/export.json,meta.json` | `contents: read` |
+| `monthly_history` | 北京每月 1 日 | 以仓库可复现规则（完整版 + 默认清单）与保留异常建立实际复查队列，产出候选来源与部分覆盖报告 | `contents: read` |
 
-- 同一天（例如周六且为 1 日）只执行一个 plan，三个任务在同一 run 中各执行一次；`merge_due_tasks` 负责去重和稳定排序。
-- 现有 `sources.yml` 移除独立 cron，仅保留 push/PR 校验和手动 `workflow_dispatch`，保留默认 86 条清单入口及独立刷新行为；周六只有 `legado-automation.yml` 做增量发现，避免重复发现与并发覆盖。
-- `legado-pilot.yml` 的普通 0 外部 / 外部 3 例入口保持原样。
+同一天（如周六且为 1 日）只生成一份 plan、各任务同一 run 各执行一次。`sources.yml` 保持手动 `workflow_dispatch`、push/PR 校验及默认清单独立刷新/发布，不再保留独立 cron；`legado-pilot.yml` 未改。
 
-## 验证与发布隔离
+## 周六新增候选 → 官方引擎隔离实测 → 完整版增入
 
-- 所有验证 job（plan、full-validation、weekly-incremental、monthly-history）顶层和 job 级均为 `contents: read`，`persist-credentials: false`，不使用 secrets。
-- 全量验证 job 复用 `legado-full.yml`（新增 `workflow_call`，原 `ci/md3-pilot-full` 推送和 `workflow_dispatch` 行为保留），只上传脱敏的 `full-results.json`/`full-gate.json` 等制品，不上传本地导入 JSON、规则或原始摘要。
-- 独立 `publish` job 仅在北京时间定时、`refs/heads/main`、且 full-validation 成功、weekly 成功或跳过时运行；`permissions: contents: write` 只授予该 job，并绑定 `environment: legado-automation-publish` 供经理配置保护规则。
-- 发布前在独立步骤重新从固定快照 + 脱敏 `full-results.json` 计算合并结果（`publish-prepare`），校验 `full-gate.json` 必须 `ok=true`、结果完整覆盖全部索引、base SHA 与校验和一致、无重复自动网络标签、非分组字段不变、报告脱敏。
-- 发布白名单固定为：
-  - `dist/refresh-20261220/legado-free-text-sources.json`
-  - `dist/refresh-20261220/SHA256SUMS.txt`
-  - `dist/refresh-20261220/README.md`
-  - `reports/legado-full-report.json`
-  - `reports/legado-full-report.md`
-  - 周六默认清单只允许既有发布文件：`dist/legado-free-text-sources.json`、`dist/legado-free-text-sources.meta.json`、`SITES.md`、`reports/verified_sources.json`、`reports/verification_report.md`、`reports/export_validation.json`、`reports/public_feeds.json`
-- `publish-guard` 强制：仅默认分支；`origin/main` 的远端 SHA 必须等于触发验证时的 base SHA，版本冲突立即失败并**保留上次有效订阅**；改动必须完整属于固定白名单；全量发布必须完整包含 5 个全量文件；不允许 force push。缺失批次/门禁失败/测试失败时 publish job 被跳过或失败，不产生提交。
-- 完整版路径不变，发布时同步更新 `SHA256SUMS.txt`、`README.md` 自动状态段（幂等替换标记段）和脱敏报告 `reports/legado-full-report.{json,md}`；默认 86 条入口文件与全量完整版互不改写。
+- `weekly-incremental` 成功后，`weekly-candidate-validation` 复用 `legado-full.yml`（`workflow_call` 输入 `candidate_artifact / candidate_kind / artifact_suffix`）。
+- `tools/legado_candidates.py prepare-snapshot` 从完整版快照与默认清单候选来源生成候选扩展快照：复用 `publication.select` 女频/非文字过滤、旧排除规则、同站择优，再加 `md3_pilot._eligible` 公共地址/文字入口/无凭据检查、已有完整站去重、双样本阅读证据门槛。清单不含凭据。
+- 候选扩展快照经与日常完整版完全相同的官方引擎、双 APK 精确缓存、分批隔离/脱敏、canary 和严格门禁验证；制品名以 `-weekly` 后缀区分，仅上传脱敏结果/门禁/候选 manifest（不额外上传候选完整规则）。
+- 发布时 `publish-prepare` 重算并绑定 manifest/候选快照哈希/results/gate；只有状态 `RAN`、`status=PASS`、`classification=OK`、`path_verified=true` 的新候选才被追加到完整版；未通过阅读候选明确记入 `READING_NOT_PASS` 等 dropout，不写入完整版；原完整版源全部保留（含 16 条规则拒绝与旧异常），非分组字段不变。
 
-## 多渠道增量与新增门槛
+## 月度历史复查（实际入口 + 部分覆盖说明）
 
-- 周六复用现有工具：`discover.py --refresh`（GitHub 搜索、起始仓库 seeds、仓库树/tarball 提取）→ `build.py --refresh` → `prepare_release.py`（原有女频/非文字筛选、同站择优、阅读实测证据）→ `web_sources.py`（公开合集 + 喵公子采集与验证）。
-- `tools/legado_automation.py web-candidates` 对 `cache/web/review.json` 重新套用 `publication.select`、`excluded`、`apply_filter`、单站 endpoint、早期+靠后章节双样本、不同正文摘要和不同正文 URL 等严格门槛，仅把合格候选 ID 交给现有 `web_sources.py --merge`；任何不满足条件的候选保留在拒绝列表。
-- 全量完整版中的新增书源如要进入自动发布，仍应先补一轮真实 Android 阅读实测后的候选用例；本轮候选只自动更新现有完整版的网络分组和默认 86 条独立增量，不擅自把未经 Android 全量实测的新源写入完整版；该缺口在交付中标明为未验项。
+- 原 `D:\Study\legado-free-sources\reports\verification_results.json` 仅只读确认 110,624 条元数据（状态计数写入 `reports/history_metadata_baseline.json` 聚合基线），不复制/上传原始历史，不在工具中引用该本机路径。
+- `monthly-history` 实际运行 `legado_candidates.py prepare-snapshot --kind history`：以仓库快照 + 默认 86 条中可复现规则为队列，保留异常计数，经与周候选相同的过滤/同站/无凭据/阅读证据门槛后，产出候选来源、脱敏 manifest 和 `monthly-history-status.json`。
+- `monthly-history-validation` 复用同版官方引擎隔离验证扩展候选；只有阅读 PASS 才可增入完整版，失败/缺失项不伪造。
+- 覆盖报告明确 `status=partial`、`partial_coverage=true`、`reference_history_metadata_total=110624`、`repo_reproducible_unique_rules`、`repo_recoverable_candidates`、`preserved_anomalies` 及缺失原因 `FROZEN_HISTORY_RULES_AND_CACHE_NOT_IN_REPOSITORY`（仓库外冻结逐候选规则与原始缓存未入库）；`history-status` 仍保留作为本机冻结数据诊断，但月度不再只输出该状态。
 
-## 每月历史复查与数据缺口
+## 动态清单增长兼容
 
-- `history-status` 检查 `retry_sources.py --prepare` / `review_retry.py` 所需的冻结数据：`reports/verification_results.json`、`cache/probe/*.bin`、`cache/discovery/extracted_sources.json`、`cache/retry-jobs-v3.json`、`cache/retry-results-v3.jsonl`、`cache/retry-home-v3.json`。
-- 当前公开仓库只有聚合统计 `reports/retry_summary.json`、`reports/retry_expanded.json`、默认 86 条精简 `reports/verified_sources.json` 和 211 条快照，缺少上述逐候选冻结数据；`history-status` 因此输出 `status=blocked`、`blocked_reason=HISTORY_FROZEN_DATA_UNAVAILABLE`、`safe_to_mutate_subscription=false`，不伪造月度复查结果，也不改动订阅。
-- 失效/在用源每天的全量验证已覆盖（网络异常标签与阅读状态分开，原 211 条异常全部保留供复核）；待经理提供冻结历史数据后，`monthly-history` job 才会执行现有复查工具，合并前仍需复核/发布门禁。
+- `legado-full.yml` 的 plan 不再硬编码 `--expect-total 211 / --expect-eligible 195 / --expect-rejected 16`，按当前快照动态计算批次与拒绝。
+- 测试固定回归使用 `tests/fixtures/legado-211-baseline.json`（原交付 211 快照副本）与 `tests/fixtures/legado-86-*`（默认清单副本）；当前仓库清单测试改为动态派生计数。`tests/test_legado_candidates.py` 覆盖“round1 211→248/249 增入 + round2 增长后 plan/发布/check_output 仍通过”的两轮增长回归及默认清单不变。
+- 发布 `_report_markdown` 的拒绝数改为动态值；`check_output.py` 快照校验动态计数。
+
+## 发布隔离、白名单与失败保护
+
+- 所有验证 job 只读（`contents: read`、`persist-credentials: false`、无 secrets）；只有 `publish` job 拥有 `contents: write` 且仅 `main` + `schedule` + 全部验证成功/正常跳过时运行，绑定 `environment: legado-automation-publish`。
+- 发布前重新从固定快照 + 脱敏 results 计算合并结果；校验 gate/results 绑定、候选 manifest 重算绑定、base SHA/校验和、无重复自动网络标签、非分组字段不变、报告脱敏。
+- 默认 86 条产物齐全性：`legado_candidates.py verify-default-artifacts` 要求固定 7 个文件全部存在且 export/meta/sha/validation 一致，缺任何文件立即 `DEFAULT_ARTIFACT_SET_INCOMPLETE` 拒绝部分覆盖。
+- `publish-guard` 强制默认分支、远端 main SHA == base SHA（版本冲突/缺批/验证失败保留上次有效订阅）、固定文件白名单、全量 5 文件完整；无变化返回 `NO_CHANGES` 正常跳过。工作流仅在非空 `CHANGED` 数组时写 `changed-files.txt`，避免空数组 `printf` 产生空行误触发；提交前再检查空数组/空首行。
+- 写权限阶段只运行白名单拷贝、`publish-prepare/apply`、默认产物校验、`check_output.py` 和离线单测；不调用 `discover/build/web_sources/run-emulator/retry/legado_full merge`，不执行任何外来书源规则。
 
 ## 试验分支一次性只验证不发布
 
-- 专用分支 `ci/md3-automation-trial` 推送或手动触发 `.github/workflows/legado-automation-trial.yml`：计划 → 复用只读 `legado-full.yml` 端到端全量验证 → 在私有临时目录执行 `publish-prepare` 和 `publish-guard --trial`（`publish_allowed=false`、`DRY_RUN_TRIAL_ONLY`）→ 仅上传脱敏计划和发布演练报告。
-- 试验工作流无 `contents: write`、无 `git push`、无 `github.token`、无 `secrets.`、无 `publish-apply`，不会写入仓库或发布订阅；正式上线由经理另行核验保护规则、远端真实试跑与合并/推送。
+- `ci/md3-automation-trial` 推送/手动触发 `.github/workflows/legado-automation-trial.yml`：只读权限，无 write/push/token/secrets/publish-apply。
+- 覆盖：① `plan` 合并调度 + `trial-simulate`（真实周六且 1 日同日去重、候选过滤→模拟官方引擎结果→仅 PASS 增入/失败丢弃→原异常保留→模拟发布准备→`publish-guard --trial` 只读不发布）；② 复用 `legado-full.yml` 端到端全量验证；③ `dry-run-publish` 私有临时目录实际 `publish-prepare` + `publish-guard --trial`。仅上传脱敏演练报告。
 
 ## 本地离线验证
 
 ```sh
-python -B -X utf8 -m unittest tests.test_legado_automation tests.test_legado_full -v
+python -B -X utf8 -m unittest tests.test_legado_automation tests.test_legado_candidates tests.test_legado_full -v
 python -B -X utf8 tools/check_output.py
-python -B -X utf8 tools/legado_automation.py plan --now-utc 2026-12-25T19:17:00Z --output /tmp/plan.json
+python -B -X utf8 tools/legado_automation.py trial-simulate --base-dir . --output /tmp/trial-simulation.json
 ```

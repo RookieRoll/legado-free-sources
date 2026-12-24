@@ -5,6 +5,22 @@ on:
     branches:
       - ci/md3-pilot-full
   workflow_call:
+    inputs:
+      candidate_artifact:
+        description: '可选：包含默认清单 export.json/meta.json 的候选来源制品名；留空执行日常完整版'
+        required: false
+        default: ''
+        type: string
+      candidate_kind:
+        description: '候选来源类型 weekly 或 history'
+        required: false
+        default: 'weekly'
+        type: string
+      artifact_suffix:
+        description: '制品名后缀，用于同一 run 区分日常/周候选/月候选验证'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
     inputs:
       batch_ids:
@@ -70,6 +86,34 @@ jobs:
           python -B -m unittest discover -s tests -v
           python -B tools/check_output.py
 
+      - name: Download candidate source artifact
+        if: inputs.candidate_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/candidate-source
+
+      - name: Prepare filtered candidate-extended snapshot
+        if: inputs.candidate_artifact != ''
+        env:
+          CANDIDATE_KIND: ${{ inputs.candidate_kind }}
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          EXPORT=$(find "$RUNNER_TEMP/candidate-source" -type f -name export.json -print -quit)
+          META=$(find "$RUNNER_TEMP/candidate-source" -type f -name meta.json -print -quit)
+          test -n "$EXPORT"
+          test -n "$META"
+          python -B tools/legado_candidates.py prepare-snapshot \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --source-export "$EXPORT" \
+            --source-meta "$META" \
+            --kind "$CANDIDATE_KIND" \
+            --out-snapshot pilot-output/candidate-snapshot.json \
+            --manifest pilot-output/candidate-manifest.json
+          echo "FULL_SNAPSHOT=pilot-output/candidate-snapshot.json" >> "$GITHUB_ENV"
+
       - name: Prepare full validation plan
         run: |
           set -euo pipefail
@@ -78,9 +122,6 @@ jobs:
             --snapshot "$FULL_SNAPSHOT" \
             --seed 20261224 \
             --batch-size 20 \
-            --expect-total 211 \
-            --expect-eligible 195 \
-            --expect-rejected 16 \
             --output pilot-output/full-plan.json
           python -B tools/legado_full.py verify-plan \
             --plan pilot-output/full-plan.json \
@@ -243,7 +284,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
           path: |
             pilot-output/pilot-diagnostic.json
             pilot-output/pilot-summary.json
@@ -255,6 +296,7 @@ jobs:
             pilot-output/full-gate.json
             pilot-output/full-report.json
             pilot-output/full-report.md
+            pilot-output/candidate-manifest.json
             pilot-output/emulator-network-policy.txt
           if-no-files-found: warn
           retention-days: 7

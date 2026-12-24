@@ -17,8 +17,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 import md3_pilot  # noqa: E402
 import legado_full  # noqa: E402
 
-SNAPSHOT = ROOT / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
-CHECKSUM = ROOT / "dist" / "refresh-20261220" / "SHA256SUMS.txt"
+CURRENT_SNAPSHOT = ROOT / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
+CURRENT_CHECKSUM = ROOT / "dist" / "refresh-20261220" / "SHA256SUMS.txt"
+# Fixed regression uses an immutable copy of the originally delivered 211-entry
+# catalogue.  The in-repo snapshot may grow after future verified additions;
+# dynamic tests below use CURRENT_SNAPSHOT and derive counts from the file.
+SNAPSHOT = ROOT / "tests" / "fixtures" / "legado-211-baseline.json"
+CHECKSUM = ROOT / "tests" / "fixtures" / "legado-211-baseline.SHA256SUMS.txt"
 FULL_WORKFLOW = ROOT / ".github" / "workflows" / "legado-full.yml"
 WORKFLOW = ROOT / ".github" / "workflows" / "legado-pilot.yml"
 EMU_SCRIPT = ROOT / "ci" / "md3-pilot" / "run-emulator-pilot.sh"
@@ -323,6 +328,33 @@ def synthetic_plan_and_summaries(batch_size=2, kinds_by_batch=None):
 
 
 class FullPlanTests(unittest.TestCase):
+    def test_dynamic_current_snapshot_plan_uses_file_length_and_invariants(self):
+        # This test intentionally has no 211/195/16 constants: it must remain
+        # valid after the real complete snapshot grows in a publish round.
+        raw = CURRENT_SNAPSHOT.read_bytes()
+        expected_sha = hashlib.sha256(raw).hexdigest()
+        self.assertEqual(expected_sha, CURRENT_CHECKSUM.read_text("utf-8").split()[0])
+        snapshot = json.loads(raw.decode("utf-8"))
+        plan = legado_full.build_full_plan(snapshot, expected_sha)
+        self.assertGreaterEqual(plan["total_sources"], 211)
+        self.assertEqual(plan["total_sources"], len(snapshot))
+        self.assertEqual(plan["eligible_sources"] + plan["rejected_sources"], len(snapshot))
+        self.assertEqual(len(plan["batches"]), plan["batch_count"])
+        self.assertEqual(len(plan["batches"]), (plan["eligible_sources"] + 19) // 20)
+        counts = [batch["sample_count"] for batch in plan["batches"]]
+        if counts:
+            self.assertTrue(all(count == 20 for count in counts[:-1]))
+            self.assertTrue(1 <= counts[-1] <= 20)
+        indices = []
+        for batch in plan["batches"]:
+            self.assertEqual(batch["timeout_seconds"], batch["sample_count"] * 90 + 120)
+            for sample in batch["samples"]:
+                indices.append(sample["snapshot_index"])
+        rejected = [item["snapshot_index"] for item in plan["rejected"]]
+        self.assertEqual(sorted(indices + rejected), list(range(len(snapshot))))
+        self.assertEqual(len(set(indices + rejected)), len(snapshot))
+        self.assertEqual(plan["rejected_sources"], len(rejected))
+
     def test_real_snapshot_plan_counts_batches_eligibility_and_rejections(self):
         expected_sha = CHECKSUM.read_text("utf-8").split()[0]
         raw = SNAPSHOT.read_bytes()
@@ -1369,9 +1401,12 @@ class FullWorkflowAndKotlinContractTests(unittest.TestCase):
         self.assertIn(":app:assembleAppDebug", text)
         self.assertIn(":app:assembleAppDebugAndroidTest", text)
         self.assertIn("LegadoPilotInstrumentedTest.kt", text)
-        self.assertIn("--expect-total 211", text)
-        self.assertIn("--expect-eligible 195", text)
-        self.assertIn("--expect-rejected 16", text)
+        self.assertNotIn("--expect-total 211", text)
+        self.assertNotIn("--expect-eligible 195", text)
+        self.assertNotIn("--expect-rejected 16", text)
+        self.assertIn("legado_candidates.py prepare-snapshot", text)
+        self.assertIn("inputs.candidate_artifact", text)
+        self.assertIn("inputs.artifact_suffix", text)
         self.assertIn("--batch-size 20", text)
         self.assertIn("verify-plan", text)
         self.assertIn("script: bash ci/md3-pilot/run-emulator-pilot.sh", text)

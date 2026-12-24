@@ -320,19 +320,18 @@ class PublishPreparationTests(unittest.TestCase):
             self.assertEqual(legado_full._json_bytes(snapshot), (base / auto.FULL_SNAPSHOT).read_bytes())
             self.assertEqual((base / auto.FULL_CHECKSUM).read_text("utf-8").split()[0], base_sha)
 
-    def test_prepare_preserves_delivered_211_shape_when_remerging_real_snapshot(self):
-        # Real snapshot + a documented all-rejected/untested-free merge check:
-        # ensure prepare works on the real fixed path and keeps 211 entries and
-        # original fields if a full result document is supplied from elsewhere.
+    def test_prepare_preserves_current_snapshot_shape_dynamically_when_growing(self):
+        # Dynamic check: uses the in-repo snapshot and derives all counts from
+        # its current length; must keep working after verified additions.
         snapshot_path = ROOT / auto.FULL_SNAPSHOT
         sha = hashlib.sha256(snapshot_path.read_bytes()).hexdigest()
         self.assertEqual(sha, (ROOT / auto.FULL_CHECKSUM).read_text("utf-8").split()[0])
         snapshot = json.loads(snapshot_path.read_text("utf-8"))
         plan = legado_full.build_full_plan(snapshot, sha)
-        self.assertEqual(len(snapshot), 211)
-        self.assertEqual(plan["eligible_sources"], 195)
-        self.assertEqual(plan["rejected_sources"], 16)
-        self.assertEqual(len(plan["batches"]), 10)
+        self.assertGreaterEqual(len(snapshot), 211)
+        self.assertEqual(plan["total_sources"], len(snapshot))
+        self.assertEqual(plan["eligible_sources"] + plan["rejected_sources"], len(snapshot))
+        self.assertEqual(len(plan["batches"]), (plan["eligible_sources"] + 19) // 20)
 
 
 class PublishGuardTests(unittest.TestCase):
@@ -453,8 +452,32 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("tools/legado_automation.py publish-guard", publish)
         self.assertIn("tools/legado_automation.py publish-prepare", publish)
         self.assertIn("tools/legado_automation.py publish-apply", publish)
+        self.assertIn("weekly-candidate-validation", automation)
+        self.assertIn("monthly-history-validation", automation)
+        self.assertIn("legado_candidates.py prepare-snapshot", automation)
+        monthly = automation.split("  monthly-history:\n", 1)[1].split("  monthly-history-validation:", 1)[0]
+        self.assertIn("--kind history", monthly)
+        self.assertIn("--history-coverage", monthly)
+        self.assertIn("history-candidate-manifest.json", monthly)
+        self.assertNotIn("if: steps.history.outputs.available", monthly)
+        self.assertIn("monthly-history-validation", automation.split("  publish:", 1)[1])
+        self.assertIn("legado_candidates.py verify-default-artifacts", publish)
+        self.assertIn("DEFAULT_ARTIFACT_SET_INCOMPLETE", publish)
+        self.assertIn("publish_allowed", publish)
+        self.assertIn("GUARD_PASSED", publish)
+        self.assertIn("NO_CHANGES", publish)
+        self.assertIn('if [ ${#CHANGED[@]} -gt 0 ]; then', publish)
+        self.assertIn(': > "$RUNNER_TEMP/changed-files.txt"', publish)
+        self.assertIn('[ -z "${CHANGED[0]}" ]', publish)
         self.assertIn("git push origin HEAD:refs/heads/main", publish)
         self.assertNotIn("git push --force", automation)
+        # Write-permission stage never executes external rules or source tools.
+        for forbidden in (
+            "tools/discover.py", "tools/build.py", "tools/web_sources.py",
+            "run-emulator-pilot.sh", "adb ", "retry_sources.py", "review_retry.py",
+            "legado_full.py merge", "upstream-observation.patch",
+        ):
+            self.assertNotIn(forbidden, publish)
         for line in automation.splitlines():
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
@@ -467,6 +490,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("contents: write", text)
         self.assertIn("refs/heads/main", text)
         self.assertIn("refs/heads/ci/md3-automation-trial", text)
+        self.assertIn("candidate_artifact", text)
+        self.assertIn("candidate_kind", text)
+        self.assertIn("artifact_suffix", text)
+        self.assertIn("legado_candidates.py prepare-snapshot", text)
+        self.assertNotIn("--expect-total 211", text)
+        self.assertNotIn("--expect-eligible 195", text)
+        self.assertNotIn("--expect-rejected 16", text)
 
     def test_trial_workflow_is_validation_only_no_write_no_push(self):
         text = TRIAL_WORKFLOW.read_text("utf-8")
@@ -474,6 +504,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/legado-full.yml", text)
         self.assertIn("--trial", text)
         self.assertIn("publish_allowed", text)
+        self.assertIn("trial-simulate", text)
+        self.assertIn("trial-simulation.json", text)
+        self.assertIn("verify-default-artifacts", text)
         self.assertNotIn("contents: write", text)
         self.assertNotIn("git push", text)
         self.assertNotIn("github.token", text)

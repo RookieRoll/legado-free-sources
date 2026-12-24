@@ -1,0 +1,253 @@
+{
+  "feeds": [
+    {
+      "url": "https://shuyuan.nyasama.cc/cdn/5f626361539d546e6fa3a02b24598284.json",
+      "title": "源仓库书源",
+      "status": 200,
+      "count": 463,
+      "retrieved_at": "2026-12-17T06:57:42.861771+00:00",
+      "truncated": false,
+      "size": 619473
+    },
+    {
+      "url": "https://gh.ns114.cc/github.com/XIU2/Yuedu/raw/refs/heads/master/shuyuan",
+      "title": "XIU2精品书源",
+      "status": 200,
+      "count": 22,
+      "retrieved_at": "2026-12-17T06:57:48.069190+00:00",
+      "truncated": false,
+      "size": 163824
+    },
+    {
+      "url": "https://cdn.mgz.la/shuyuan/250701%E6%9C%80%E5%90%8E%E4%B8%80%E7%89%88%E4%B8%80%E7%A8%8B.json",
+      "title": "一程的书源合集",
+      "status": 200,
+      "count": 65,
+      "retrieved_at": "2026-12-17T06:57:52.036295+00:00",
+      "truncated": false,
+      "size": 403042
+    },
+    {
+      "url": "https://shuyuan.nyasama.cc/shuyuan/c5dccfb4fea13577819b10e0a3a810ea.json",
+      "title": "漫画源·小寒",
+      "status": "excluded",
+      "count": 0
+    },
+    {
+      "url": "https://sy.nyasama.cc/shuyuan/469b68b8c8e7344eb38664d2fb1bdd17.json",
+      "title": "明月照大江书源合集",
+      "status": 200,
+      "count": 424,
+      "retrieved_at": "2026-12-17T06:57:54.877525+00:00",
+      "truncated": false,
+      "size": 381600
+    },
+    {
+      "url": "https://shuyuan-api.yiove.com/import/book-source-collection/eaedccd4-1252-4962-a565-c7a342f95f90",
+      "title": "稳定书源合集",
+      "status": 200,
+      "count": 13,
+      "retrieved_at": "2026-12-17T06:57:56.531473+00:00",
+      "truncated": false,
+      "size": 12818
+    },
+    {
+      "url": "https://shuyuan.nyasama.cc/shuyuan/f5b15e9641d164937061974cfefb675c.json",
+      "title": "楠枫书源合集",
+      "status": 200,
+      "count": 10,
+      "retrieved_at": "2026-12-17T06:57:58.117385+00:00",
+      "truncated": false,
+      "size": 20859
+    },
+    {
+      "url": "https://cdn.mgz.la/shuyuan/guaner25.02.03.txt",
+      "title": "关耳女频",
+      "status": 200,
+      "count": 86,
+      "retrieved_at": "2026-12-17T06:58:02.569890+00:00",
+      "truncated": false,
+      "size": 729479
+    },
+    {
+      "url": "https://legado.miaogongzi.org/%E9%98%85%E8%AF%BB%E4%B9%A6%E6%BA%90/sy.json",
+      "title": "破冰书源",
+      "status": 200,
+      "count": 91,
+      "retrieved_at": "2026-12-17T06:58:05.523999+00:00",
+      "truncated": false,
+      "size": 508616
+    },
+    {
+      "url": "https://legado.miaogongzi.org/%E9%98%85%E8%AF%BB%E4%B9%A6%E6%BA%90/hff.json",
+      "title": "黄凡凡书源（酷安：梧桐半死清霜后）",
+      "status": 200,
+      "count": 68,
+      "retrieved_at": "2026-12-17T06:58:08.533189+00:00",
+      "truncated": false,
+      "size": 1248984
+    },
+    {
+      "url": "https://cdn.miaogongzi.cc/shuyuan/%E6%90%9C%E7%B4%A2%E5%BC%95%E6%93%8E%E9%80%9A%E7%94%A8.json",
+      "title": "不世玄奇搜索引擎书源",
+      "status": 200,
+      "count": 6,
+      "retrieved_at": "2026-12-17T06:58:09.035078+00:00",
+      "truncated": false,
+      "size": 295892
+    },
+    {
+      "url": "https://bitbucket.org/xiu2/yuedu/raw/master/shuyuan",
+      "status": 200,
+      "count": 22,
+      "retrieved_at": "2026-12-17T06:55:55.334385+00:00",
+      "truncated": false,
+      "size": 163824
+    },
+    {
+      "url": "https://shuyuan.nyasama.cc/shuyuan/665afdacc506a084c87c207f9d9ad4ec.json",
+      "status": 200,
+      "count": 18,
+      "retrieved_at": "2026-12-17T06:55:58.475218+00:00",
+      "truncated": false,
+      "size": 80483
+    },
+    {
+      "url": "https://yuedu.xiu2.xyz/shuyuan",
+      "status": 200,
+      "count": 22,
+      "retrieved_at": "2026-12-17T06:56:01.231997+00:00",
+      "truncated": false,
+      "size": 163824
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1320.json",
+      "status": 200,
+      "count": 3,
+      "retrieved_at": "2026-12-17T06:56:06.047774+00:00",
+      "truncated": false,
+      "size": 10520
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1308.json",
+      "status": 200,
+      "count": 21,
+      "retrieved_at": "2026-12-17T06:56:10.383198+00:00",
+      "truncated": false,
+      "size": 82678
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1353.json",
+      "status": 200,
+      "count": 5,
+      "retrieved_at": "2026-12-17T06:56:14.698468+00:00",
+      "truncated": false,
+      "size": 10303
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1340.json",
+      "status": 200,
+      "count": 601,
+      "retrieved_at": "2026-12-17T06:56:24.142931+00:00",
+      "truncated": false,
+      "size": 6161970
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1368.json",
+      "status": 200,
+      "count": 264,
+      "retrieved_at": "2026-12-17T06:56:34.981992+00:00",
+      "truncated": false,
+      "size": 6956038
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1358.json",
+      "status": 200,
+      "count": 280,
+      "retrieved_at": "2026-12-17T06:56:41.072197+00:00",
+      "truncated": false,
+      "size": 1485531
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1343.json",
+      "status": 200,
+      "count": 12,
+      "retrieved_at": "2026-12-17T06:56:46.453988+00:00",
+      "truncated": false,
+      "size": 34755
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1298.json",
+      "status": 200,
+      "count": 15,
+      "retrieved_at": "2026-12-17T06:56:52.126936+00:00",
+      "truncated": false,
+      "size": 2038746
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1335.json",
+      "status": 200,
+      "count": 164,
+      "retrieved_at": "2026-12-17T06:56:59.007236+00:00",
+      "truncated": false,
+      "size": 2709698
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1367.json",
+      "status": 200,
+      "count": 369,
+      "retrieved_at": "2026-12-17T06:57:07.532680+00:00",
+      "truncated": false,
+      "size": 4754572
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/790.json",
+      "status": 200,
+      "count": 423,
+      "retrieved_at": "2026-12-17T06:57:14.184852+00:00",
+      "truncated": false,
+      "size": 2724395
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/755.json",
+      "status": 200,
+      "count": 16,
+      "retrieved_at": "2026-12-17T06:57:20.787783+00:00",
+      "truncated": false,
+      "size": 300028
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1325.json",
+      "status": 200,
+      "count": 1466,
+      "retrieved_at": "2026-12-17T06:57:36.305815+00:00",
+      "truncated": false,
+      "size": 11248248
+    },
+    {
+      "url": "https://www.yck2026.fun/yuedu/shuyuans/json/id/1366.json",
+      "status": 200,
+      "count": 854,
+      "retrieved_at": "2026-12-17T06:57:45.711372+00:00",
+      "truncated": false,
+      "size": 8547214
+    }
+  ],
+  "statistics": {
+    "raw": 5803,
+    "filtered": 1265,
+    "sites": 462,
+    "status": {
+      "failed": 911,
+      "unsupported": 87,
+      "passed": 6,
+      "unverified": 16
+    },
+    "retained": 1
+  },
+  "added": [
+    "web_6917a7c2278873c2"
+  ],
+  "published_count": 56,
+  "generated_at": "2026-12-17T07:12:23.323202+00:00"
+}

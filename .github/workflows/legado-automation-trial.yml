@@ -58,11 +58,24 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
           python -B -m unittest discover -s tests -v
           python -B tools/check_output.py
+      - name: Simulate merged Saturday/month-start schedule and candidate-to-publish dry run
+        run: |
+          set -euo pipefail
+          python -B tools/legado_automation.py trial-simulate \
+            --base-dir . \
+            --output trial-output/trial-simulation.json
+          python -B tools/legado_candidates.py verify-default-artifacts \
+            --source-dir . \
+            --base-dir . \
+            --output trial-output/default-artifacts.json
       - name: Upload sanitized trial plan
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legado-trial-plan-${{ github.run_id }}-${{ github.run_attempt }}
-          path: trial-output/automation-plan.json
+          path: |
+            trial-output/automation-plan.json
+            trial-output/trial-simulation.json
+            trial-output/default-artifacts.json
           retention-days: 7
 
   full-validation:

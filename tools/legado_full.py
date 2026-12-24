@@ -1027,7 +1027,7 @@ def _report_markdown(report: dict[str, Any]) -> str:
         lines.append(f"| {key} | {report['network_groups'].get(key, 0)} |")
     lines.extend([
         f"\n网络可达中阅读失败/质量不足：{report['reading_failed_reachable']}（仍只追加“{GROUP_REACHABLE}”，"
-        "不覆盖或改写阅读状态字段）。规则拒绝的 16 条不参与网络分组，也不追加任何网络标签。",
+        f"不覆盖或改写阅读状态字段）。规则拒绝的 {report['rejected_verified']} 条不参与网络分组，也不追加任何网络标签。",
         "",
         "## 阅读状态与分类（仅已运行源）",
         "",
