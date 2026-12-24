@@ -30,7 +30,7 @@
 - 原 `D:\Study\legado-free-sources\reports\verification_results.json` 仅只读确认 110,624 条元数据（状态计数写入 `reports/history_metadata_baseline.json` 聚合基线），不复制/上传原始历史，不在工具中引用该本机路径。
 - `monthly-history` 新增 `legado_candidates.py recover-history`：使用本地 `git rev-list/show` 检查仓库已跟踪默认 `dist/legado-free-text-sources.json` + `.meta.json` 的历史版本，仅提取不在当前完整版/当前默认清单中的非当前规则（带 commit/path 来源），与当前默认规则合并后写入候选来源；不联网 fetch、不读取任何仓库外私有历史。
 - 随后实际运行 `prepare-snapshot --kind history --history-recovery ...`：以完整版快照 + 当前默认 86 条 + 仓库可恢复历史规则为队列，保留异常计数，经与周候选相同的过滤/同站/无凭据/阅读证据门槛，产出候选来源、脱敏 manifest、恢复报告与 `monthly-history-status.json`；月度候选与周候选在当日同一 `prepare-daily-candidates` 合并去重，仅一次官方引擎实测。
-- 当前本地仓库为 shallow checkout（仅 `7546437...` 一个基础提交，且当前快照/默认清单与该提交一致），因此实际扫描到的非当前历史规则为 **0**；工具在完整历史仓库或后续提交中可恢复旧版非当前规则，并有临时 git 仓库回归证明 1 条旧规则可经同一过滤进入候选。覆盖报告仍明确 `status=partial`、`partial_coverage=true`、`reference_history_metadata_total=110624`、`repo_reproducible_unique_rules`、`repo_recoverable_candidates`、`preserved_anomalies`、`actual_scope`、`tracked_history_recovery` 及缺失原因 `FROZEN_HISTORY_RULES_AND_CACHE_NOT_IN_REPOSITORY`（仓库外 110,624 条元数据对应的冻结逐候选规则与原始缓存未入库）；缺失项不伪造，`history-status` 保留为冻结数据诊断。
+- 当前本地仓库为 shallow checkout（仅 `7546437...` 一个基础提交，且当前快照/默认清单与该提交一致），因此实际扫描到的非当前历史规则为 **0**；工具在完整历史仓库或后续提交中可恢复旧版非当前规则，并有完整历史临时 git 仓库与独立 `git clone --depth 1` 浅克隆夹具分别证明：完整历史可恢复 1 条旧规则并经同一过滤进入候选，浅克隆明确报告 `LOCAL_SHALLOW_HISTORY_NO_EARLIER_TRACKED_RULE_VERSIONS` 且不伪造历史。实际仓库断言只校验与本地历史的自身一致性，不假定本机一定浅克隆或恢复一定为 0。覆盖报告仍明确 `status=partial`、`partial_coverage=true`、`reference_history_metadata_total=110624`、`repo_reproducible_unique_rules`、`repo_recoverable_candidates`、`preserved_anomalies`、`actual_scope`、`tracked_history_recovery` 及缺失原因 `FROZEN_HISTORY_RULES_AND_CACHE_NOT_IN_REPOSITORY`（仓库外 110,624 条元数据对应的冻结逐候选规则与原始缓存未入库）；缺失项不伪造，`history-status` 保留为冻结数据诊断。
 
 ## 动态清单增长兼容
 
@@ -41,17 +41,24 @@
 ## 发布隔离、白名单与失败保护
 
 - 所有验证 job 只读（`contents: read`、`persist-credentials: false`、无 secrets）；只有 `publish` job 拥有 `contents: write` 且仅 `main` + `schedule` + 全部准备/验证成功/正常跳过时运行，绑定 `environment: legado-automation-publish`。
-- 发布前重新从固定快照 + 脱敏单次 results 计算合并结果；校验 gate/results 绑定、候选 manifest 重算绑定、base SHA/校验和、无重复自动网络标签、非分组字段不变、报告脱敏；下载或校验缺失任一 `full-results.json / full-gate.json / candidate-manifest.json / export.json / meta.json` 立即 `PUBLISH_EXPECTED_ARTIFACT_MISSING` 拒绝更新。
-- 默认 86 条产物齐全性：`legado_candidates.py verify-default-artifacts` 要求固定 7 个文件全部存在且 export/meta/sha/validation 一致，缺任何文件立即 `DEFAULT_ARTIFACT_SET_INCOMPLETE` 拒绝部分覆盖。
-- `publish-guard` 强制默认分支、远端 main SHA == base SHA（版本冲突/缺批/验证失败保留上次有效订阅）、固定文件白名单、全量 5 文件完整；无变化返回 `NO_CHANGES` 正常跳过。工作流仅在非空 `CHANGED` 数组时写 `changed-files.txt`，避免空数组 `printf` 产生空行误触发；提交前再检查空数组/空首行。
-- 写权限阶段只运行白名单拷贝、`publish-prepare/apply`、默认产物校验、`check_output.py` 和离线单测；不调用 `discover/build/web_sources/run-emulator/retry/legado_full merge`，不执行任何外来书源规则。
+- 发布前重新从固定快照 + 脱敏单次 results 计算合并结果；校验 gate/results 绑定、候选 manifest 重算绑定、无重复自动网络标签、非分组字段不变、报告脱敏；下载或校验缺失任一 `full-results.json / full-gate.json / candidate-manifest.json / export.json / meta.json` 立即 `PUBLISH_EXPECTED_ARTIFACT_MISSING` 拒绝更新，缺批导致 `full-results.json/full-gate.json` 缺失或失败时不会发布。
+- base 绑定与 Git 版本冲突分离：主发布与 trial dry-run 均通过 `legado_automation.py snapshot-sha --base-dir .` 从受信任基线提交的原完整版快照计算文件 SHA256 并核对 `SHA256SUMS.txt`，将该文件摘要传给 `publish-prepare --expected-base-sha`；错误摘要（含误传 40 位 Git SHA）与篡改校验单均拒绝。Git commit SHA 单独作为 `publish-guard --base-sha` / `--remote-sha` 检查并发版本冲突。
+- 默认 86 条产物齐全性：`legado_candidates.py verify-default-artifacts` 要求固定 7 个文件全部存在且 export/meta/sha/validation 一致，缺任何文件立即 `DEFAULT_ARTIFACT_SET_INCOMPLETE` 拒绝部分覆盖。完整发布产物集由 `legado_automation.py verify-full-artifacts` 独立校验 5 个文件齐全、快照校验和、报告非空脱敏与 README 标记，缺文件仍拒绝。
+- `.gitignore` 仅放行 `reports/legado-full-report.json` 与 `reports/legado-full-report.md`（其余 `/reports/*` 继续忽略）。`publish-guard` 只校验 `git status --porcelain=v1 -uall` 得到的实际变更白名单：允许仅部分发布文件内容变化、首次未跟踪报告、零变化 `NO_CHANGES`；任何非白名单路径、重复项、错误分支或版本冲突仍拒绝。临时 git 仓库测试实际 `git status` 与提交选择（首次提交、仅报告部分变化提交、零变化跳过）。
+- `publish-guard` 强制默认分支、远端 main SHA == base SHA（版本冲突/验证失败保留上次有效订阅）、固定文件白名单；工作流仅在非空 `CHANGED` 数组时写 `changed-files.txt`，避免空数组 `printf` 产生空行误触发；提交前再检查空数组/空首行。
+- 写权限阶段只运行白名单拷贝、`publish-prepare/apply`、默认/完整产物校验、`check_output.py` 和离线单测；不调用 `discover/build/web_sources/run-emulator/retry/legado_full merge`，不执行任何外来书源规则。
 
 ## 试验分支只读真实候选路径（不发布、不使用合成结果）
 
 - `ci/md3-automation-trial` 推送/手动触发 `.github/workflows/legado-automation-trial.yml`：只读权限，无 write/push/token/secrets/publish-apply。不再调用 `trial-simulate`，不使用合成结果替代真实路径。
-- `plan` 默认以真实北京周六且 1 日（2027-05-01 03:17 Asia/Shanghai）生成含 `full/weekly_incremental/monthly_history` 的去重计划。
+- `plan` 默认以真实北京周六且 1 日（2027-05-01 03:17 Asia/Shanghai）生成含 `full/weekly_incremental/monthly_history` 的去重计划；该 5 分钟级 job 只执行 plan 与 `ScheduleTests` 调度检查，不再重复运行全套 `unittest discover`/`check_output.py`，全套离线测试与导出检查只在 `legado-full.yml` 执行一次。
 - `prepare-candidates` 用仓库真实默认清单与 `recover-history` 产出周/月真实来源，经同一个 `merge-sources` + `prepare-snapshot --kind daily` 得到含来源记录的候选源制品 `legado-trial-candidates-...`；`full-validation` 仅一次调用同一个 `legado-full.yml` 官方引擎工作流（`-trial` 制品）实测存量 + 真实候选。
-- `dry-run-publish` 下载真实引擎产物 `/trial` 与候选来源制品，执行同一 `publish-prepare`（单次实测分离存量/新增、仅 PASS 新增保留老异常）、`verify-default-artifacts` 默认 86 条齐全性校验及 `publish-guard --trial`，确认 `publish_allowed=false / DRY_RUN_TRIAL_ONLY`；仅在临时目录生成并上传脱敏演练报告。
+- `dry-run-publish` 下载真实引擎产物 `/trial` 与候选来源制品，执行同一 `publish-prepare`（单次实测分离存量/新增、仅 PASS 新增保留老异常）、`verify-default-artifacts` 默认 86 条齐全性校验、`verify-full-artifacts` 完整产物校验及 `publish-guard --trial`，确认 `publish_allowed=false / DRY_RUN_TRIAL_ONLY`；仅在临时目录生成并上传脱敏演练报告。
+
+## 360 分钟预算与同提交同快照缺批补跑
+
+- `legado-full.yml` 保持 `timeout-minutes: 360`（21,600 秒），在 job 起始记录 `FULL_JOB_STARTED_EPOCH`，由 `run-emulator-pilot.sh` 每批启动前按 `已耗时 + 该批最大超时 + 收尾预留` 计算剩余预算（预留默认 900 秒用于 canary 校验、聚合、报告与上传）；不足时不再启动新批，已通过的脱敏批次与 `full-progress.json`（含 `completed_batches` 与 `missing_batches`）仍通过 `if: always()` 上传，缺批不会生成完整的 `full-results.json/full-gate.json`，发布步骤据此拒绝。
+- 同一工作流 `workflow_dispatch` / `workflow_call` 支持 `resume_run_id` + `resume_artifact`：下载前一次中断运行的 `legado-full` 脱敏制品，`legado_full.py resume-batches --expected-git-commit "$GITHUB_SHA"` 校验同一完整计划、同一快照 SHA256、同一 Git commit、同一 upstream commit 及每个批次的 `batch_id`/gate 归属；仅复用已验脱敏批次，缺失批次在新运行中继续执行，不重复整轮已验批次。伪造/错提交/错快照/错批次摘要均拒绝。`full-validation-context.json` 与 `full-resume.json` 随制品保存。
 
 ## 本地离线验证
 

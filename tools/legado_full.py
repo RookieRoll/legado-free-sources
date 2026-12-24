@@ -1106,6 +1106,110 @@ def _load_batch_summaries(plan: dict[str, Any], batch_dir: Path) -> dict[str, An
     return summaries
 
 
+def resume_verified_batches(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    resume_dir: Path,
+    target_batch_dir: Path,
+    expected_git_commit: str = "",
+) -> dict[str, Any]:
+    """Import prior verified sanitized batches only when plan/snapshot/commit match.
+
+    A resume artifact is accepted only after:
+    * its full-plan is identical to the current verified plan for this snapshot;
+    * its context (when present) binds the same Git commit/snapshot/upstream;
+    * every imported summary passes the normal verify+sanitize batch gate for
+      its own batch id, sample bindings and upstream commit.
+    Missing batches remain missing; a partial import never fabricates data.
+    """
+    resume_dir = Path(resume_dir)
+    target_batch_dir = Path(target_batch_dir)
+    resume_plan_path = resume_dir / "full-plan.json"
+    if not resume_plan_path.is_file():
+        raise ValueError("RESUME_PLAN_MISSING")
+    try:
+        resume_plan = json.loads(resume_plan_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("RESUME_PLAN_INVALID") from exc
+    verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    verify_plan_against_snapshot(resume_plan, snapshot, snapshot_sha256)
+    if resume_plan != plan:
+        raise ValueError("RESUME_PLAN_MISMATCH")
+    context_path = resume_dir / "full-validation-context.json"
+    if not context_path.is_file():
+        raise ValueError("RESUME_CONTEXT_MISSING")
+    try:
+        context = json.loads(context_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("RESUME_CONTEXT_INVALID") from exc
+    if not isinstance(context, dict):
+        raise ValueError("RESUME_CONTEXT_INVALID")
+    if context.get("snapshot_sha256") != snapshot_sha256:
+        raise ValueError("RESUME_SNAPSHOT_MISMATCH")
+    if context.get("upstream_commit") != upstream_commit:
+        raise ValueError("RESUME_UPSTREAM_MISMATCH")
+    if expected_git_commit and context.get("git_commit") != expected_git_commit:
+        raise ValueError("RESUME_GIT_COMMIT_MISMATCH")
+    if not isinstance(context.get("git_commit"), str) or not context.get("git_commit"):
+        raise ValueError("RESUME_CONTEXT_COMMIT_MISSING")
+    if context.get("batch_ids") is not None and context.get("batch_ids") != [
+        batch["batch_id"] for batch in plan["batches"]
+    ]:
+        raise ValueError("RESUME_CONTEXT_BATCH_IDS_MISMATCH")
+
+    target_batch_dir.mkdir(parents=True, exist_ok=True)
+    resumed: list[str] = []
+    missing: list[str] = []
+    source_batches = resume_dir / "full-batches"
+    for batch in plan["batches"]:
+        batch_id = batch["batch_id"]
+        summary_path = source_batches / f"full-batch-{batch_id}.json"
+        gate_path = source_batches / f"full-batch-{batch_id}.gate.json"
+        if not summary_path.is_file():
+            missing.append(batch_id)
+            continue
+        if not gate_path.is_file():
+            raise ValueError(f"RESUME_BATCH_GATE_MISSING: {batch_id}")
+        try:
+            summary = json.loads(summary_path.read_text("utf-8"))
+            gate = json.loads(gate_path.read_text("utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"RESUME_BATCH_INVALID: {batch_id}") from exc
+        clean, _errors = _verify_and_sanitize_batch(
+            plan, batch, summary, upstream_commit
+        )
+        if clean is None or clean.get("batch_id") != batch_id:
+            raise ValueError(f"RESUME_BATCH_INVALID: {batch_id}")
+        if (
+            not isinstance(gate, dict)
+            or gate.get("ok") is not True
+            or gate.get("errors")
+            or gate.get("upstream_commit") != upstream_commit
+        ):
+            raise ValueError(f"RESUME_BATCH_GATE_INVALID: {batch_id}")
+        _write_json_atomic(
+            target_batch_dir / f"full-batch-{batch_id}.json", clean, private=True
+        )
+        _write_json_atomic(
+            target_batch_dir / f"full-batch-{batch_id}.gate.json", gate, private=True
+        )
+        resumed.append(batch_id)
+    return {
+        "schema_version": 1,
+        "kind": "legado-full-resume",
+        "plan_snapshot_sha256": snapshot_sha256,
+        "git_commit": expected_git_commit or None,
+        "upstream_commit": upstream_commit,
+        "resumed_batches": resumed,
+        "resumed_count": len(resumed),
+        "missing_batches": missing,
+        "complete": not missing,
+        "source_batch_dir": "verified sanitized prior artifact",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1172,6 +1276,18 @@ def main(argv: list[str] | None = None) -> int:
     status_parser.add_argument("--current-batch", default="")
     status_parser.add_argument("--failed-batch", default="")
     status_parser.add_argument("--strict", action="store_true")
+
+    resume_parser = sub.add_parser(
+        "resume-batches",
+        help="verify and import prior sanitized batches for the same plan/snapshot/commit",
+    )
+    resume_parser.add_argument("--plan", type=Path, required=True)
+    resume_parser.add_argument("--snapshot", type=Path, required=True)
+    resume_parser.add_argument("--upstream-commit", required=True)
+    resume_parser.add_argument("--resume-dir", type=Path, required=True)
+    resume_parser.add_argument("--target-batch-dir", type=Path, required=True)
+    resume_parser.add_argument("--expected-git-commit", default="")
+    resume_parser.add_argument("--output", type=Path)
 
     merge_parser = sub.add_parser("merge", help="merge verified results into local import JSON and report")
     merge_parser.add_argument("--snapshot", type=Path, required=True)
@@ -1300,6 +1416,21 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(progress, ensure_ascii=False))
             if args.strict and not progress["complete"]:
                 return 1
+            return 0
+        if args.command == "resume-batches":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            report = resume_verified_batches(
+                plan,
+                snapshot,
+                sha,
+                args.upstream_commit,
+                args.resume_dir,
+                args.target_batch_dir,
+                expected_git_commit=args.expected_git_commit,
+            )
+            if args.output:
+                _write_json_atomic(args.output, report)
+            print(json.dumps(report, ensure_ascii=False))
             return 0
         if args.command == "merge":
             snapshot, sha = _read_snapshot(args.snapshot)

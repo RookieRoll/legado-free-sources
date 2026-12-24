@@ -383,7 +383,10 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin main
           REMOTE_SHA=$(git rev-parse origin/main)
-          BASE_SHA="${{ github.sha }}"
+          GIT_SHA="${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "$GIT_SHA"
+          BASE_FILE_SHA=$(python -B tools/legado_automation.py snapshot-sha --base-dir .)
+          test -n "$BASE_FILE_SHA"
           RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
           GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
           MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
@@ -396,7 +399,7 @@ jobs:
           python -B tools/legado_automation.py publish-prepare \
             --base-dir . \
             --out-dir "$RUNNER_TEMP/publish-prepared" \
-            --expected-base-sha "$BASE_SHA" \
+            --expected-base-sha "$BASE_FILE_SHA" \
             --candidate-results "$RESULTS" \
             --candidate-gate "$GATE" \
             --candidate-manifest "$MANIFEST" \
@@ -433,12 +436,15 @@ jobs:
               cp "$RUNNER_TEMP/weekly-normalized/$rel" "$rel"
             done
           fi
+          python -B tools/legado_automation.py verify-full-artifacts \
+            --base-dir . \
+            --output "$RUNNER_TEMP/full-artifacts.json"
           python -B tools/check_output.py
           python -B -m unittest tests.test_legado_automation tests.test_legado_full tests.test_legado_candidates -v
           : > "$RUNNER_TEMP/changed-files.txt"
-          mapfile -t CHANGED < <(git status --porcelain=v1 | cut -c4- | sed '/^$/d')
+          mapfile -t CHANGED < <(git status --porcelain=v1 -uall | cut -c4- | sed '/^$/d')
           ARGS=(
-            --base-sha "$BASE_SHA"
+            --base-sha "$GIT_SHA"
             --remote-sha "$REMOTE_SHA"
             --branch "$GITHUB_REF"
             --expected-group full
@@ -490,6 +496,7 @@ jobs:
           name: legado-publish-guard-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/publish-guard.json
+            ${{ runner.temp }}/full-artifacts.json
             ${{ runner.temp }}/default-artifacts.json
             ${{ runner.temp }}/publish-prepared/publish-manifest.json
           if-no-files-found: warn

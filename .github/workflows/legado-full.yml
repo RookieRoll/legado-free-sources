@@ -21,10 +21,30 @@ on:
         required: false
         default: ''
         type: string
+      resume_run_id:
+        description: '可选：补跑时前一次未完成运行的数字 run id'
+        required: false
+        default: ''
+        type: string
+      resume_artifact:
+        description: '可选：前一次未完成运行的 legado-full 制品名（需同提交同快照）'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
     inputs:
       batch_ids:
         description: '可选：仅补跑指定批次（逗号分隔 batch_001,batch_002；留空执行全部分批）'
+        required: false
+        default: ''
+        type: string
+      resume_run_id:
+        description: '可选：中断补跑时前一次未完成运行的数字 run id'
+        required: false
+        default: ''
+        type: string
+      resume_artifact:
+        description: '可选：前一次未完成运行的 legado-full 制品名；校验同提交同快照及批次归属后只补缺批'
         required: false
         default: ''
         type: string
@@ -42,6 +62,8 @@ env:
   FULL_VALIDATION: "1"
   FULL_SNAPSHOT: dist/refresh-20261220/legado-free-text-sources.json
   FULL_BATCHES: "${{ github.event.inputs.batch_ids || '' }}"
+  FULL_JOB_TIMEOUT_SECONDS: "21600"
+  FULL_JOB_WRAPUP_RESERVE_SECONDS: "900"
 
 jobs:
   android-full:
@@ -49,8 +71,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
+      actions: read
       contents: read
     steps:
+      - name: Record job elapsed budget origin
+        run: |
+          set -euo pipefail
+          echo "FULL_JOB_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Verify dedicated full validation ref
         run: |
           set -euo pipefail
@@ -126,6 +154,49 @@ jobs:
           python -B tools/legado_full.py verify-plan \
             --plan pilot-output/full-plan.json \
             --snapshot "$FULL_SNAPSHOT"
+
+      - name: Validate resume artifact inputs
+        if: inputs.resume_artifact != ''
+        env:
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          RESUME_ARTIFACT: ${{ inputs.resume_artifact }}
+        run: |
+          set -euo pipefail
+          test -n "$RESUME_ARTIFACT"
+          case "$RESUME_RUN_ID" in
+            ''|*[!0-9]*) echo "resume_run_id must be numeric when resume_artifact is set" >&2; exit 1 ;;
+          esac
+
+      - name: Download prior incomplete batch artifact for same-commit resume
+        if: inputs.resume_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.resume_artifact }}
+          path: ${{ runner.temp }}/resume-full
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Normalize prior batch artifact for ownership verification
+        if: inputs.resume_artifact != ''
+        run: |
+          set -euo pipefail
+          RESUME="$RUNNER_TEMP/resume-full"
+          NORM="$RUNNER_TEMP/resume-normalized"
+          rm -rf "$NORM"
+          mkdir -p "$NORM/full-batches"
+          PLAN=$(find "$RESUME" -type f -name full-plan.json -print -quit)
+          CONTEXT=$(find "$RESUME" -type f -name full-validation-context.json -print -quit)
+          test -n "$PLAN"
+          test -n "$CONTEXT"
+          cp "$PLAN" "$NORM/full-plan.json"
+          cp "$CONTEXT" "$NORM/full-validation-context.json"
+          while IFS= read -r src; do
+            [ -n "$src" ] || continue
+            cp "$src" "$NORM/full-batches/"
+          done < <(find "$RESUME" -type f -name 'full-batch-batch_*.json' -print)
+          test -n "$(find "$NORM/full-batches" -type f -name 'full-batch-batch_*.json' -print -quit)"
+          echo "FULL_RESUME_DIR=$NORM" >> "$GITHUB_ENV"
 
       - name: Check out pinned LegadoTeam/legado upstream
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -291,6 +362,8 @@ jobs:
             pilot-output/gate.json
             pilot-output/full-plan.json
             pilot-output/full-progress.json
+            pilot-output/full-validation-context.json
+            pilot-output/full-resume.json
             pilot-output/full-batches/
             pilot-output/full-results.json
             pilot-output/full-gate.json

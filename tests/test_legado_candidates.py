@@ -238,18 +238,38 @@ class CandidateExtensionTests(unittest.TestCase):
         self.assertNotIn("legado-free-sources", json.dumps(report, ensure_ascii=False))
         self.assertNotIn("D:\\\\Study", json.dumps(report, ensure_ascii=False))
         self.assertNotIn("bookSourceUrl", json.dumps(report, ensure_ascii=False))
-        # Actual local repo history scope: shallow clone has only the current
-        # tracked default version, so zero earlier non-current tracked rules.
+        # Actual local repo history scope is not assumed: a shallow checkout
+        # with only the current tracked default version has zero earlier rules,
+        # while a full-history checkout may recover non-current rules.  This
+        # repository-level assertion only checks self-consistency so adding
+        # history (or running in a shallow clone) never breaks it.
         recovery = candidates.recover_tracked_history(
             ROOT,
             ROOT / auto.FULL_SNAPSHOT,
             ROOT / candidates.DEFAULT_EXPORT,
             ROOT / candidates.DEFAULT_META,
         )[3]
+        shallow_raw = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
         self.assertTrue(recovery["repo_git_available"])
-        self.assertTrue(recovery["local_history_is_shallow"])
-        self.assertEqual(recovery["historical_recovered_source_rows"], 0)
-        self.assertEqual(recovery["missing_reason"], "LOCAL_SHALLOW_HISTORY_NO_EARLIER_TRACKED_RULE_VERSIONS")
+        self.assertEqual(recovery["local_history_is_shallow"], shallow_raw == "true")
+        self.assertEqual(
+            recovery["historical_recovered_source_rows"],
+            recovery["historical_non_current_unique_rules"],
+        )
+        if recovery["historical_recovered_source_rows"] > 0:
+            self.assertEqual(recovery["status"], "recovered")
+            self.assertIsNone(recovery["missing_reason"])
+        else:
+            self.assertEqual(recovery["status"], "no_non_current_tracked_rules")
+            expected_reason = (
+                "LOCAL_SHALLOW_HISTORY_NO_EARLIER_TRACKED_RULE_VERSIONS"
+                if recovery["local_history_is_shallow"]
+                else "NO_NON_CURRENT_TRACKED_RULE_VERSIONS"
+            )
+            self.assertEqual(recovery["missing_reason"], expected_reason)
         self.assertNotIn("http", json.dumps(recovery, ensure_ascii=False))
 
     def test_tracked_git_history_recovers_non_current_rules_through_same_filter(self):
@@ -334,6 +354,73 @@ class CandidateExtensionTests(unittest.TestCase):
             self.assertEqual(coverage["actual_scope"]["default_and_recovered_source_rows"], 87)
             self.assertEqual(coverage["actual_scope"]["source_rows_after_filter"], 39)
             self.assertNotIn("https://", json.dumps(coverage, ensure_ascii=False))
+
+    def test_independent_shallow_clone_fixture_reports_shallow_without_earlier_versions(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            upstream = tmp / "upstream"
+            (upstream / "dist/refresh-20261220").mkdir(parents=True)
+            shutil.copyfile(SNAPSHOT, upstream / auto.FULL_SNAPSHOT)
+            shutil.copyfile(CHECKSUM, upstream / auto.FULL_CHECKSUM)
+            export = json.loads(DEFAULT_EXPORT.read_text("utf-8"))
+            meta = json.loads(DEFAULT_META.read_text("utf-8"))
+            old_source = copy.deepcopy(export[0])
+            old_meta = copy.deepcopy(meta["items"][0])
+            old_source["bookSourceUrl"] = "https://shallow-old.example.org"
+            old_meta["bookSourceUrl"] = old_source["bookSourceUrl"]
+            old_meta["candidate_id"] = "shallow_old"
+            (upstream / candidates.DEFAULT_EXPORT).write_bytes(
+                candidates._json_bytes(export + [old_source])
+            )
+            (upstream / candidates.DEFAULT_META).write_bytes(
+                candidates._json_bytes({"count": len(meta["items"]) + 1, "items": meta["items"] + [old_meta]})
+            )
+            git = ["git", "-C", str(upstream)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "config", "user.email", "test@example.org"], check=True)
+            subprocess.run([*git, "config", "user.name", "test"], check=True)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "old default"], check=True)
+            (upstream / candidates.DEFAULT_EXPORT).write_bytes(DEFAULT_EXPORT.read_bytes())
+            (upstream / candidates.DEFAULT_META).write_bytes(DEFAULT_META.read_bytes())
+            subprocess.run([*git, "add", str(candidates.DEFAULT_EXPORT), str(candidates.DEFAULT_META)], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "current default"], check=True)
+
+            shallow = tmp / "shallow"
+            subprocess.run(
+                ["git", "clone", "-q", "--depth", "1", upstream.as_uri(), str(shallow)],
+                check=True,
+            )
+            shallow_flag = subprocess.run(
+                ["git", "-C", str(shallow), "rev-parse", "--is-shallow-repository"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.assertEqual(shallow_flag, "true")
+
+            sources, items, _, recovery = candidates.recover_tracked_history(
+                shallow,
+                shallow / auto.FULL_SNAPSHOT,
+                shallow / candidates.DEFAULT_EXPORT,
+                shallow / candidates.DEFAULT_META,
+            )
+            self.assertTrue(recovery["repo_git_available"])
+            self.assertTrue(recovery["local_history_is_shallow"])
+            self.assertEqual(recovery["tracked_rule_versions_scanned"], 1)
+            self.assertEqual(recovery["historical_recovered_source_rows"], 0)
+            self.assertEqual(recovery["status"], "no_non_current_tracked_rules")
+            self.assertEqual(
+                recovery["missing_reason"],
+                "LOCAL_SHALLOW_HISTORY_NO_EARLIER_TRACKED_RULE_VERSIONS",
+            )
+            self.assertNotIn("http", json.dumps(recovery, ensure_ascii=False))
+            self.assertEqual(len(sources), 86)
+            source_dir = tmp / "shallow-source"
+            export_path, meta_path = write_source_dir(source_dir, sources, items)
+            _, manifest = candidates.prepare_candidate_extension(
+                shallow / auto.FULL_SNAPSHOT, export_path, meta_path, "history",
+                history_recovery=recovery,
+            )
+            self.assertEqual(manifest["candidate_count"], 38)
 
     def test_validation_binding_rejects_tampered_manifest_or_results(self):
         candidate_snapshot, manifest = candidates.prepare_candidate_extension(

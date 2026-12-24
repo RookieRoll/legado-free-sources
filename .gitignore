@@ -19,3 +19,5 @@ __pycache__/
 
 !/reports/retry_summary.json
 !/reports/history_metadata_baseline.json
+!/reports/legado-full-report.json
+!/reports/legado-full-report.md

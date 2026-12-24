@@ -347,7 +347,7 @@ class PublishGuardTests(unittest.TestCase):
         self.assertTrue(result["publish_allowed"])
         self.assertEqual(result["reason"], "GUARD_PASSED")
 
-    def test_guard_rejects_version_conflict_branch_whitelist_and_incomplete_group(self):
+    def test_guard_allows_partial_full_changes_and_rejects_branch_whitelist_or_other_groups(self):
         with self.assertRaisesRegex(ValueError, "PUBLISH_VERSION_CONFLICT_RETAIN_LAST"):
             auto.verify_publish_guard(
                 base_sha="a" * 40, remote_sha="b" * 40, branch="refs/heads/main",
@@ -369,17 +369,196 @@ class PublishGuardTests(unittest.TestCase):
                 changed_files=["tools/legado_full.py"],
                 expected_groups=[],
             )
-        with self.assertRaisesRegex(ValueError, "PUBLISH_FULL_GROUP_INCOMPLETE"):
-            auto.verify_publish_guard(
-                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
-                changed_files=list(auto.FULL_PUBLISH_FILES[:-1]),
-            )
+        # Actual git changes may legitimately be a subset of the complete
+        # artifact set (e.g. only a report content changed).
+        partial = auto.verify_publish_guard(
+            base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+            changed_files=[auto.FULL_REPORT_MD],
+            expected_groups=["full"],
+        )
+        self.assertTrue(partial["publish_allowed"])
+        self.assertEqual(partial["reason"], "GUARD_PASSED")
+        self.assertEqual(partial["changed_files"], [auto.FULL_REPORT_MD])
         with self.assertRaisesRegex(ValueError, "PUBLISH_FULL_GROUP_MISSING"):
             auto.verify_publish_guard(
                 base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
                 changed_files=["reports/public_feeds.json"],
                 expected_groups=["full"],
             )
+
+    def test_snapshot_sha_cli_reads_file_digest_and_verifies_checksum(self):
+        snapshot_sha = hashlib.sha256((ROOT / auto.FULL_SNAPSHOT).read_bytes()).hexdigest()
+        proc = subprocess.run(
+            [sys.executable, "-B", "tools/legado_automation.py", "snapshot-sha", "--base-dir", str(ROOT)],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), snapshot_sha)
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "dist/refresh-20261220").mkdir(parents=True)
+            shutil.copyfile(ROOT / auto.FULL_SNAPSHOT, base / auto.FULL_SNAPSHOT)
+            (base / auto.FULL_CHECKSUM).write_text("0" * 64 + "  legado-free-text-sources.json\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "FULL_SNAPSHOT_CHECKSUM_MISMATCH"):
+                auto.snapshot_file_sha256(base)
+            bad = subprocess.run(
+                [sys.executable, "-B", "tools/legado_automation.py", "snapshot-sha", "--base-dir", str(base)],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+    def test_publish_prepare_cli_uses_snapshot_file_digest_and_rejects_wrong_digest(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            helper = PublishPreparationTests()
+            base, snapshot, base_sha, results, gate, _ = helper._fixture(tmp)
+            snap_proc = subprocess.run(
+                [sys.executable, "-B", "tools/legado_automation.py", "snapshot-sha", "--base-dir", str(base)],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(snap_proc.returncode, 0, snap_proc.stderr)
+            self.assertEqual(snap_proc.stdout.strip(), base_sha)
+            common = [
+                sys.executable, "-B", "tools/legado_automation.py", "publish-prepare",
+                "--base-dir", str(base), "--results", str(results), "--gate", str(gate),
+            ]
+            out = tmp / "prepared-cli"
+            ok = subprocess.run(
+                [*common, "--out-dir", str(out), "--expected-base-sha", base_sha],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            manifest = json.loads((out / "publish-manifest.json").read_text("utf-8"))
+            self.assertEqual(manifest["snapshot_sha256_before"], base_sha)
+            # Git commit SHAs (40 hex) and a wrong snapshot digest must reject.
+            for index, bad_sha in enumerate(("a" * 40, "0" * 64)):
+                bad_out = tmp / f"prepared-bad-{index}"
+                bad = subprocess.run(
+                    [*common, "--out-dir", str(bad_out), "--expected-base-sha", bad_sha],
+                    cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertIn("FULL_SNAPSHOT_BASE_SHA_MISMATCH", bad.stderr)
+                self.assertFalse((bad_out / "publish-manifest.json").exists())
+            # A tampered checksum file is rejected by snapshot-sha itself.
+            (base / auto.FULL_CHECKSUM).write_text(
+                "0" * 64 + "  legado-free-text-sources.json\n", encoding="utf-8"
+            )
+            tampered = subprocess.run(
+                [sys.executable, "-B", "tools/legado_automation.py", "snapshot-sha", "--base-dir", str(base)],
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertNotEqual(tampered.returncode, 0)
+            self.assertIn("FULL_SNAPSHOT_CHECKSUM_MISMATCH", tampered.stderr)
+
+    def test_verify_full_artifacts_rejects_missing_file_and_sanitized_report(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            helper = PublishPreparationTests()
+            base, snapshot, base_sha, results, gate, _ = helper._fixture(tmp)
+            out = tmp / "prepared"
+            auto.prepare_publish_candidate(base, results, gate, out, expected_base_sha=base_sha)
+            result = auto.verify_full_artifacts(out)
+            self.assertTrue(result["complete"])
+            self.assertEqual(set(result["files"]), set(auto.FULL_PUBLISH_FILES))
+            self.assertEqual(result["snapshot_sha256"], hashlib.sha256((out / auto.FULL_SNAPSHOT).read_bytes()).hexdigest())
+            (out / auto.FULL_REPORT_JSON).unlink()
+            with self.assertRaisesRegex(ValueError, "FULL_ARTIFACT_SET_INCOMPLETE"):
+                auto.verify_full_artifacts(out)
+
+    def test_temp_git_actual_status_first_untracked_reports_partial_change_and_commit_selection(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            helper = PublishPreparationTests()
+            base, snapshot, base_sha, results, gate, _ = helper._fixture(tmp)
+            shutil.copyfile(ROOT / ".gitignore", base / ".gitignore")
+            subprocess.run(["git", "-C", str(base), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(base), "config", "user.email", "test@example.org"], check=True)
+            subprocess.run(["git", "-C", str(base), "config", "user.name", "test"], check=True)
+            initial = [
+                ".gitignore",
+                auto.FULL_SNAPSHOT,
+                auto.FULL_CHECKSUM,
+                auto.FULL_README,
+                "dist/legado-free-text-sources.json",
+            ]
+            subprocess.run(["git", "-C", str(base), "add", "--", *initial], check=True)
+            subprocess.run(["git", "-C", str(base), "commit", "-q", "-m", "baseline"], check=True)
+            out = tmp / "prepared"
+            auto.prepare_publish_candidate(base, results, gate, out, expected_base_sha=base_sha)
+            auto.apply_prepared_candidate(out, base)
+            self.assertTrue(auto.verify_full_artifacts(base)["complete"])
+            gitignore = (base / ".gitignore").read_text("utf-8")
+            self.assertIn("!/reports/legado-full-report.json", gitignore)
+            self.assertIn("!/reports/legado-full-report.md", gitignore)
+
+            def git_status():
+                proc = subprocess.run(
+                    ["git", "-C", str(base), "status", "--porcelain=v1", "-uall"],
+                    capture_output=True, text=True, encoding="utf-8", check=True,
+                )
+                return [line[3:] for line in proc.stdout.splitlines() if line.strip()]
+
+            changed = git_status()
+            ignored_candidate = base / "reports/should-stay-ignored.txt"
+            ignored_candidate.write_text("ignored\n", encoding="utf-8")
+            self.assertNotIn("reports/should-stay-ignored.txt", git_status())
+            for rel in (auto.FULL_REPORT_JSON, auto.FULL_REPORT_MD):
+                check = subprocess.run(
+                    ["git", "-C", str(base), "check-ignore", "-q", rel],
+                    capture_output=True,
+                )
+                self.assertNotEqual(check.returncode, 0, rel)
+            self.assertIn(auto.FULL_REPORT_JSON, changed)
+            self.assertIn(auto.FULL_REPORT_MD, changed)
+            self.assertIn(auto.FULL_SNAPSHOT, changed)
+            self.assertEqual(set(changed), set(changed) & set(auto.PUBLISH_WHITELIST))
+            guard = auto.verify_publish_guard(
+                base_sha="a" * 40, remote_sha="a" * 40, branch="refs/heads/main",
+                changed_files=changed, expected_groups=["full"],
+            )
+            self.assertTrue(guard["publish_allowed"])
+            subprocess.run(["git", "-C", str(base), "add", "--", *changed], check=True)
+            subprocess.run(["git", "-C", str(base), "commit", "-q", "-m", "first publish"], check=True)
+            committed = subprocess.run(
+                ["git", "-C", str(base), "show", "--name-only", "--format=", "HEAD"],
+                capture_output=True, text=True, encoding="utf-8", check=True,
+            ).stdout.splitlines()
+            self.assertEqual(set(committed), set(changed))
+
+            # Only one report content changes: guard allows the partial subset
+            # and commit selection stages/commits only that single path.
+            report_md = base / auto.FULL_REPORT_MD
+            report_md.write_text(report_md.read_text("utf-8") + "\npartial report change\n", encoding="utf-8")
+            self.assertTrue(auto.verify_full_artifacts(base)["complete"])
+            changed = git_status()
+            self.assertEqual(changed, [auto.FULL_REPORT_MD])
+            partial = auto.verify_publish_guard(
+                base_sha="b" * 40, remote_sha="b" * 40, branch="refs/heads/main",
+                changed_files=changed, expected_groups=["full"],
+            )
+            self.assertTrue(partial["publish_allowed"])
+            subprocess.run(["git", "-C", str(base), "add", "--", *changed], check=True)
+            subprocess.run(["git", "-C", str(base), "commit", "-q", "-m", "partial report"], check=True)
+            committed = subprocess.run(
+                ["git", "-C", str(base), "show", "--name-only", "--format=", "HEAD"],
+                capture_output=True, text=True, encoding="utf-8", check=True,
+            ).stdout.splitlines()
+            self.assertEqual(committed, [auto.FULL_REPORT_MD])
+
+            # Zero actual changes: guard returns NO_CHANGES and commit selection skips.
+            self.assertEqual(git_status(), [])
+            noop = auto.verify_publish_guard(
+                base_sha="c" * 40, remote_sha="c" * 40, branch="refs/heads/main",
+                changed_files=git_status(), expected_groups=["full"],
+            )
+            self.assertFalse(noop["publish_allowed"])
+            self.assertEqual(noop["reason"], "NO_CHANGES")
+
+            # Missing a required full artifact still fails completeness check.
+            (base / auto.FULL_REPORT_JSON).unlink()
+            with self.assertRaisesRegex(ValueError, "FULL_ARTIFACT_SET_INCOMPLETE"):
+                auto.verify_full_artifacts(base)
 
     def test_no_changes_is_safe_noop(self):
         result = auto.verify_publish_guard(
@@ -448,10 +627,22 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("contents: write", publish)
         self.assertIn("github.ref == 'refs/heads/main'", publish)
         self.assertIn("github.event_name == 'schedule'", publish)
+        self.assertIn("needs.full-validation.result == 'success'", publish)
         self.assertIn("environment: legado-automation-publish", publish)
         self.assertIn("tools/legado_automation.py publish-guard", publish)
         self.assertIn("tools/legado_automation.py publish-prepare", publish)
         self.assertIn("tools/legado_automation.py publish-apply", publish)
+        # The snapshot file digest (checked against SHA256SUMS) binds publish
+        # preparation; the Git commit SHA is used only for version-conflict
+        # detection in publish-guard.
+        self.assertIn("snapshot-sha --base-dir .", publish)
+        self.assertIn('--expected-base-sha "$BASE_FILE_SHA"', publish)
+        self.assertNotIn('--expected-base-sha "$BASE_SHA"', publish)
+        self.assertNotIn('--expected-base-sha "$GITHUB_SHA"', publish)
+        self.assertIn('--base-sha "$GIT_SHA"', publish)
+        self.assertIn('--remote-sha "$REMOTE_SHA"', publish)
+        self.assertIn("verify-full-artifacts", publish)
+        self.assertIn("git status --porcelain=v1 -uall", publish)
         # One daily engine call: weekly/monthly sources are merged before the
         # single reusable full-validation call, with no parallel duplicate runs.
         self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 1)
@@ -535,6 +726,18 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("candidate_kind: daily", full_call)
         self.assertIn("artifact_suffix: -trial", full_call)
         dry = text.split("  dry-run-publish:\n", 1)[1]
+        plan_job = text.split("  plan:\n", 1)[1].split("  prepare-candidates:", 1)[0]
+        # The 5-minute trial plan only plans and checks scheduling; the full
+        # offline test suite stays in the reusable full workflow exactly once.
+        self.assertIn("tools/legado_automation.py plan", plan_job)
+        self.assertIn("ScheduleTests", plan_job)
+        self.assertNotIn("unittest discover -s tests", plan_job)
+        self.assertNotIn("check_output.py", plan_job)
+        self.assertIn("snapshot-sha --base-dir .", dry)
+        self.assertIn('--expected-base-sha "$BASE_FILE_SHA"', dry)
+        self.assertNotIn('--expected-base-sha "$GITHUB_SHA"', dry)
+        self.assertIn('--base-sha "$GIT_SHA"', dry)
+        self.assertIn("verify-full-artifacts", dry)
         self.assertIn("legado-full-${{ github.run_id }}-${{ github.run_attempt }}-trial", dry)
         self.assertIn("--candidate-results", dry)
         self.assertIn("--candidate-gate", dry)

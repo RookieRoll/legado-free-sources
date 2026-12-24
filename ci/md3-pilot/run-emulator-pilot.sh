@@ -15,6 +15,12 @@ FULL_BATCHES="${FULL_BATCHES:-}"
 FULL_SNAPSHOT_REL="${FULL_SNAPSHOT:-dist/refresh-20261220/legado-free-text-sources.json}"
 SNAPSHOT_FILE="$GITHUB_WORKSPACE/$FULL_SNAPSHOT_REL"
 UPSTREAM_COMMIT="${UPSTREAM_COMMIT:-}"
+FULL_RESUME_DIR="${FULL_RESUME_DIR:-}"
+FULL_JOB_STARTED_EPOCH="${FULL_JOB_STARTED_EPOCH:-$(date +%s)}"
+FULL_JOB_TIMEOUT_SECONDS="${FULL_JOB_TIMEOUT_SECONDS:-21600}"
+FULL_JOB_WRAPUP_RESERVE_SECONDS="${FULL_JOB_WRAPUP_RESERVE_SECONDS:-900}"
+FULL_NOW_EPOCH="${FULL_NOW_EPOCH:-}"
+FULL_CLOCK_FILE="${FULL_CLOCK_FILE:-}"
 CURRENT_FULL_BATCH=""
 BLOCKED_V4_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4"
 DIAGNOSTIC_STAGE_ENUM="PRE_SCRIPT SCRIPT_BOOTSTRAP PREPARE_OUTPUT CONFIG_VALIDATE ADB_ROOT ADB_WAIT_DEVICE ADB_BOOT_CHECK ADB_ROOT_UID APK_FIND APK_INSTALL_APP APK_INSTALL_TEST APP_UID_RESOLVE RUNNER_RESOLVE PROXY_CLEAR DEBUG_LOG_SET_RUNTIME DEBUG_LOG_SET_PERSIST LOGCAT_LIMIT LOGCAT_CLEAR DEBUG_LOG_VERIFY PROXY_VERIFY SELF_POLICY_APPLY SELF_POLICY_VERIFY DEVICE_FILES_CLEAN SELF_RUN SELF_PULL SELF_VERIFY SELF_INSTALL EXTERNAL_PREPARE SELF_POLICY_REMOVE EXTERNAL_POLICY_APPLY EXTERNAL_POLICY_VERIFY CANARY_START CANARY_POSITIVE_CONTROL PLAN_PUSH EXTERNAL_RUN EXTERNAL_PULL CANARY_VERIFY EXTERNAL_RESULT_CHECK EXTERNAL_VERIFY EXTERNAL_INSTALL FULL_PREPARE FULL_BATCH_PREPARE FULL_BATCH_POLICY_VERIFY FULL_BATCH_PUSH FULL_BATCH_RUN FULL_BATCH_PULL FULL_BATCH_CANARY_VERIFY FULL_BATCH_RESULT_CHECK FULL_BATCH_VERIFY FULL_BATCH_INSTALL FULL_AGGREGATE FULL_MERGE FULL_INSTALL COMPLETE"
@@ -91,6 +97,21 @@ write_full_progress() {
     --output "$OUT/full-progress.json" \
     "$@" >/dev/null
 }
+full_now_epoch() {
+  local value
+  if [ -n "$FULL_CLOCK_FILE" ] && [ -f "$FULL_CLOCK_FILE" ]; then
+    value=$(tr -d '[:space:]' < "$FULL_CLOCK_FILE" 2>/dev/null || true)
+    case "$value" in
+      ''|*[!0-9]*) ;;
+      *) printf '%s\n' "$value"; return 0 ;;
+    esac
+  fi
+  if [ -n "$FULL_NOW_EPOCH" ]; then
+    printf '%s\n' "$FULL_NOW_EPOCH"
+    return 0
+  fi
+  date +%s
+}
 on_exit() {
   local rc=$?
   trap - EXIT INT TERM
@@ -128,6 +149,16 @@ case "$FULL_VALIDATION" in
 esac
 if [ "$FULL_VALIDATION" = "1" ] && [ "$SAMPLE_COUNT" != "0" ]; then
   echo "Full validation requires SAMPLE_COUNT=0." >&2
+  exit 1
+fi
+for number_name in FULL_JOB_STARTED_EPOCH FULL_JOB_TIMEOUT_SECONDS FULL_JOB_WRAPUP_RESERVE_SECONDS; do
+  number_value="${!number_name}"
+  case "$number_value" in
+    ''|*[!0-9]*) echo "Invalid $number_name; refusing to run." >&2; exit 1 ;;
+  esac
+done
+if [ "$FULL_JOB_TIMEOUT_SECONDS" -le "$FULL_JOB_WRAPUP_RESERVE_SECONDS" ]; then
+  echo "Full job wrap-up reserve exceeds job timeout; refusing to run." >&2
   exit 1
 fi
 if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
@@ -388,6 +419,45 @@ run_full_validation() {
     exit 1
   fi
   mkdir -p -m 700 "$OUT/full-batches"
+  python3 -B - "$OUT/full-plan.json" "$OUT/full-validation-context.json" "${GITHUB_SHA:-}" "$UPSTREAM_COMMIT" <<'PY'
+import json
+import pathlib
+import sys
+
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+context = {
+    "schema_version": 1,
+    "kind": "legado-full-context",
+    "git_commit": sys.argv[3],
+    "upstream_commit": sys.argv[4],
+    "snapshot_sha256": plan["snapshot_sha256"],
+    "seed": plan["seed"],
+    "batch_size": plan["batch_size"],
+    "batch_ids": [batch["batch_id"] for batch in plan["batches"]],
+}
+pathlib.Path(sys.argv[2]).write_text(
+    json.dumps(context, ensure_ascii=False, indent=2) + "\n",
+    encoding="utf-8",
+    newline="\n",
+)
+PY
+  if [ -n "$FULL_RESUME_DIR" ]; then
+    if [ -z "${GITHUB_SHA:-}" ]; then
+      echo "Resume requires GITHUB_SHA to bind the prior artifact to this commit." >&2
+      exit 1
+    fi
+    if ! python3 -B "$FULL_TOOLS" resume-batches \
+      --plan "$OUT/full-plan.json" \
+      --snapshot "$SNAPSHOT_FILE" \
+      --upstream-commit "$UPSTREAM_COMMIT" \
+      --resume-dir "$FULL_RESUME_DIR" \
+      --target-batch-dir "$OUT/full-batches" \
+      --expected-git-commit "${GITHUB_SHA:-}" \
+      --output "$OUT/full-resume.json" >/dev/null; then
+      echo "Resume artifact verification failed; refusing sampling." >&2
+      exit 1
+    fi
+  fi
   if [ -n "$FULL_BATCHES" ]; then
     if ! selected_batches=$(python3 -B "$FULL_TOOLS" batch-list \
       --plan "$OUT/full-plan.json" \
@@ -424,7 +494,10 @@ run_full_validation() {
   fi
 
   for batch_id in "${full_batch_ids[@]}"; do
-    CURRENT_FULL_BATCH="$batch_id"
+    if [ -f "$OUT/full-batches/full-batch-$batch_id.json" ]; then
+      echo "Full batch $batch_id already verified from resume artifact; skipping duplicate execution." >&2
+      continue
+    fi
     set_stage "FULL_BATCH_PREPARE"
     if ! read -r expected_count batch_timeout < <(python3 -B "$FULL_TOOLS" batch-meta \
       --plan "$OUT/full-plan.json" \
@@ -443,6 +516,15 @@ run_full_validation() {
       echo "Full batch metadata out of range; refusing sampling." >&2
       exit 1
     fi
+    full_now=$(full_now_epoch)
+    full_elapsed=$((full_now - FULL_JOB_STARTED_EPOCH))
+    if [ "$full_elapsed" -lt 0 ]; then full_elapsed=0; fi
+    full_remaining=$((FULL_JOB_TIMEOUT_SECONDS - full_elapsed - FULL_JOB_WRAPUP_RESERVE_SECONDS))
+    if [ "$full_remaining" -lt "$batch_timeout" ]; then
+      echo "Full validation job budget insufficient for next batch $batch_id (elapsed ${full_elapsed}s, remaining ${full_remaining}s, batch_timeout ${batch_timeout}s, reserve ${FULL_JOB_WRAPUP_RESERVE_SECONDS}s); preserving verified batches for same-commit resume." >&2
+      break
+    fi
+    CURRENT_FULL_BATCH="$batch_id"
     rm -f "$RAW_DIR/full-batch-plan.json" "$RAW_DIR/full-batch-samples.json" \
       "$RAW_FULL_SUMMARY" "$RAW_FULL_SANITIZED" "$RAW_FULL_GATE"
     if ! python3 -B "$FULL_TOOLS" batch-plan \

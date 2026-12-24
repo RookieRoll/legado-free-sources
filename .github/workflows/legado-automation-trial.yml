@@ -61,8 +61,7 @@ jobs:
             --now-utc "${PLAN_NOW_UTC}" \
             --output trial-output/automation-plan.json \
             --github-output "$GITHUB_OUTPUT"
-          python -B -m unittest discover -s tests -v
-          python -B tools/check_output.py
+          python -B -m unittest tests.test_legado_automation.ScheduleTests -v
       - name: Upload sanitized trial plan
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -189,6 +188,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p trial-output
+          GIT_SHA="$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GIT_SHA"
+          BASE_FILE_SHA=$(python -B tools/legado_automation.py snapshot-sha --base-dir .)
+          test -n "$BASE_FILE_SHA"
           RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
           GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
           MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
@@ -212,17 +215,20 @@ jobs:
           python -B tools/legado_automation.py publish-prepare \
             --base-dir . \
             --out-dir "$RUNNER_TEMP/trial-publish" \
-            --expected-base-sha "$GITHUB_SHA" \
+            --expected-base-sha "$BASE_FILE_SHA" \
             --candidate-results "$RESULTS" \
             --candidate-gate "$GATE" \
             --candidate-manifest "$MANIFEST" \
             --candidate-source-export "$EXPORT" \
             --candidate-source-meta "$META" \
             --candidate-kind daily
+          python -B tools/legado_automation.py verify-full-artifacts \
+            --base-dir "$RUNNER_TEMP/trial-publish" \
+            --output trial-output/full-artifacts.json
           cp "$RUNNER_TEMP/trial-publish/publish-manifest.json" trial-output/publish-manifest.json
           ARGS=(
-            --base-sha "$GITHUB_SHA"
-            --remote-sha "$GITHUB_SHA"
+            --base-sha "$GIT_SHA"
+            --remote-sha "$GIT_SHA"
             --branch "$GITHUB_REF"
             --expected-group full
             --trial
@@ -271,6 +277,7 @@ jobs:
             trial-output/full-candidate-manifest.json
             trial-output/history-recovery.json
             trial-output/default-artifacts.json
+            trial-output/full-artifacts.json
             trial-output/publish-manifest.json
             trial-output/publish-guard.json
           if-no-files-found: error

@@ -429,6 +429,56 @@ def prepare_publish_candidate(
     return manifest
 
 
+def snapshot_file_sha256(base_dir: Path) -> str:
+    """Return the trusted baseline full-snapshot file SHA256 after checksum check.
+
+    Git commit SHAs and snapshot content SHAs are different identifiers: the
+    publish-preparation binding uses this file digest, while publish-guard
+    compares Git commit SHAs for concurrent version conflicts.
+    """
+    base_dir = Path(base_dir)
+    snapshot_path = base_dir / FULL_SNAPSHOT
+    checksum_path = base_dir / FULL_CHECKSUM
+    if not snapshot_path.is_file():
+        raise ValueError("FULL_SNAPSHOT_MISSING")
+    if not checksum_path.is_file():
+        raise ValueError("FULL_CHECKSUM_MISSING")
+    raw = snapshot_path.read_bytes()
+    sha = _sha256_bytes(raw)
+    fields = checksum_path.read_text("utf-8").split()
+    if not fields or fields[0] != sha:
+        raise ValueError("FULL_SNAPSHOT_CHECKSUM_MISMATCH")
+    return sha
+
+
+def verify_full_artifacts(base_dir: Path) -> dict[str, Any]:
+    """Verify the complete generated full-artifact set independently of git status."""
+    base_dir = Path(base_dir)
+    missing = [rel for rel in FULL_PUBLISH_FILES if not (base_dir / rel).is_file()]
+    if missing:
+        raise ValueError("FULL_ARTIFACT_SET_INCOMPLETE: " + ",".join(missing))
+    snapshot_sha = snapshot_file_sha256(base_dir)
+    try:
+        report = json.loads((base_dir / FULL_REPORT_JSON).read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("FULL_REPORT_INVALID") from exc
+    if not isinstance(report, dict) or md3_pilot._scan_summary(report):
+        raise ValueError("FULL_REPORT_INVALID")
+    if not str((base_dir / FULL_REPORT_MD).read_text("utf-8")).strip():
+        raise ValueError("FULL_REPORT_MD_EMPTY")
+    readme = (base_dir / FULL_README).read_text("utf-8")
+    if README_BEGIN not in readme or README_END not in readme:
+        raise ValueError("FULL_README_INCOMPLETE")
+    return {
+        "schema_version": 1,
+        "kind": "legado-full-artifact-check",
+        "complete": True,
+        "files": list(FULL_PUBLISH_FILES),
+        "snapshot_sha256": snapshot_sha,
+        "report_kind": report.get("kind"),
+    }
+
+
 def apply_prepared_candidate(prepared_dir: Path, base_dir: Path) -> list[str]:
     """Copy only fixed-whitelist prepared files into a checkout; never other files."""
     prepared_dir = Path(prepared_dir).resolve()
@@ -489,8 +539,9 @@ def verify_publish_guard(
         raise ValueError("PUBLISH_WHITELIST_VIOLATION: " + ",".join(forbidden))
     full_group = [rel for rel in FULL_PUBLISH_FILES if rel in changed]
     default_group = [rel for rel in changed if rel in DEFAULT_PUBLISH_FILES]
-    if full_group and len(full_group) != len(FULL_PUBLISH_FILES):
-        raise ValueError("PUBLISH_FULL_GROUP_INCOMPLETE")
+    # Artifact completeness is checked separately by verify_full_artifacts();
+    # this guard validates only the actual git-changed whitelist, so partial
+    # content changes and first-time untracked reports are allowed.
     for group in expected_groups:
         if group == "full" and not full_group:
             raise ValueError("PUBLISH_FULL_GROUP_MISSING")
@@ -733,6 +784,17 @@ def main(argv: list[str] | None = None) -> int:
     ):
         prep_parser.add_argument(flag, action="append", default=[])
 
+    snapshot_sha_parser = sub.add_parser(
+        "snapshot-sha", help="print trusted baseline full-snapshot file SHA256 after checksum check"
+    )
+    snapshot_sha_parser.add_argument("--base-dir", type=Path, default=Path("."))
+
+    verify_full_parser = sub.add_parser(
+        "verify-full-artifacts", help="verify complete published full-artifact set on disk"
+    )
+    verify_full_parser.add_argument("--base-dir", type=Path, required=True)
+    verify_full_parser.add_argument("--output", type=Path)
+
     apply_parser = sub.add_parser("publish-apply", help="copy prepared fixed-whitelist files into checkout")
     apply_parser.add_argument("--prepared-dir", type=Path, required=True)
     apply_parser.add_argument("--base-dir", type=Path, required=True)
@@ -807,6 +869,15 @@ def main(argv: list[str] | None = None) -> int:
             candidate_packages=packages or None,
         )
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "snapshot-sha":
+        print(snapshot_file_sha256(args.base_dir))
+        return 0
+    if args.command == "verify-full-artifacts":
+        result = verify_full_artifacts(args.base_dir)
+        if args.output:
+            _write_json(args.output, result)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "publish-apply":
         written = apply_prepared_candidate(args.prepared_dir, args.base_dir)

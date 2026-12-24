@@ -973,6 +973,147 @@ class FullAggregateAndMappingTests(unittest.TestCase):
             self.assertTrue(json.loads(gate_path.read_text("utf-8"))["ok"])
             self.assertEqual(len(json.loads(results_path.read_text("utf-8"))["results"]), 9)
 
+    def test_resume_batches_requires_same_plan_snapshot_commit_and_verified_ownership(self):
+        snapshot, sha, plan, summaries = synthetic_plan_and_summaries(batch_size=2)
+        b1, b2, b3 = [b["batch_id"] for b in plan["batches"]]
+        git_commit = "c" * 40
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            resume = root / "resume"
+            batch_dir = resume / "full-batches"
+            batch_dir.mkdir(parents=True)
+            (resume / "full-plan.json").write_bytes(legado_full._json_bytes(plan))
+            (resume / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes({
+                    "schema_version": 1,
+                    "kind": "legado-full-context",
+                    "git_commit": git_commit,
+                    "upstream_commit": COMMIT,
+                    "snapshot_sha256": sha,
+                    "seed": plan["seed"],
+                    "batch_size": plan["batch_size"],
+                    "batch_ids": [b["batch_id"] for b in plan["batches"]],
+                })
+            )
+            clean = {}
+            for batch in plan["batches"]:
+                bid = batch["batch_id"]
+                clean[bid] = md3_pilot.sanitize_samples(
+                    summaries[bid], legado_full.batch_plan_for(plan, bid), COMMIT,
+                    expected_samples=len(batch["samples"]), max_samples=50, batch_id=bid,
+                )
+                verification = md3_pilot.verify_samples(
+                    summaries[bid], legado_full.batch_plan_for(plan, bid), COMMIT,
+                    expected_samples=len(batch["samples"]), max_samples=50, batch_id=bid,
+                )
+                (batch_dir / f"full-batch-{bid}.json").write_bytes(
+                    legado_full._json_bytes(clean[bid])
+                )
+                (batch_dir / f"full-batch-{bid}.gate.json").write_bytes(
+                    legado_full._json_bytes(verification)
+                )
+
+            target = root / "target"
+            report = legado_full.resume_verified_batches(
+                plan, snapshot, sha, COMMIT, resume, target,
+                expected_git_commit=git_commit,
+            )
+            self.assertEqual(report["resumed_batches"], [b1, b2, b3])
+            self.assertEqual(report["missing_batches"], [])
+            self.assertTrue(report["complete"])
+            self.assertEqual((target / f"full-batch-{b1}.json").read_bytes(),
+                             (batch_dir / f"full-batch-{b1}.json").read_bytes())
+            self.assertNotIn("http", json.dumps(report))
+
+            # Partial prior artifact: only verified batches are imported and
+            # missing batches remain explicitly missing.
+            partial = root / "partial"
+            (partial / "full-batches").mkdir(parents=True)
+            (partial / "full-plan.json").write_bytes((resume / "full-plan.json").read_bytes())
+            (partial / "full-validation-context.json").write_bytes(
+                (resume / "full-validation-context.json").read_bytes()
+            )
+            (partial / "full-batches" / f"full-batch-{b1}.json").write_bytes(
+                (batch_dir / f"full-batch-{b1}.json").read_bytes()
+            )
+            (partial / "full-batches" / f"full-batch-{b1}.gate.json").write_bytes(
+                (batch_dir / f"full-batch-{b1}.gate.json").read_bytes()
+            )
+            partial_report = legado_full.resume_verified_batches(
+                plan, snapshot, sha, COMMIT, partial, root / "partial-target",
+                expected_git_commit=git_commit,
+            )
+            self.assertEqual(partial_report["resumed_batches"], [b1])
+            self.assertEqual(partial_report["missing_batches"], [b2, b3])
+            self.assertFalse(partial_report["complete"])
+
+            # Another Git commit cannot consume these batches.
+            with self.assertRaisesRegex(ValueError, "RESUME_GIT_COMMIT_MISMATCH"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, resume, root / "wrong-commit",
+                    expected_git_commit="d" * 40,
+                )
+            # Another snapshot digest cannot consume them.
+            other_context = resume / "bad-context"
+            (other_context / "full-batches").mkdir(parents=True)
+            (other_context / "full-plan.json").write_bytes((resume / "full-plan.json").read_bytes())
+            context = json.loads((resume / "full-validation-context.json").read_text("utf-8"))
+            context["snapshot_sha256"] = "f" * 64
+            (other_context / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(context)
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_SNAPSHOT_MISMATCH"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, other_context, root / "wrong-snapshot",
+                    expected_git_commit=git_commit,
+                )
+            # A different plan (seed) is rejected even for the same snapshot.
+            other_plan = root / "other-plan"
+            (other_plan / "full-batches").mkdir(parents=True)
+            (other_plan / "full-plan.json").write_bytes(
+                legado_full._json_bytes(legado_full.build_full_plan(snapshot, sha, seed="other", batch_size=2))
+            )
+            (other_plan / "full-validation-context.json").write_bytes(
+                (resume / "full-validation-context.json").read_bytes()
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_PLAN_MISMATCH"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, other_plan, root / "wrong-plan",
+                    expected_git_commit=git_commit,
+                )
+            # A summary owned by another batch id cannot be imported as b2.
+            swapped = root / "swapped"
+            (swapped / "full-batches").mkdir(parents=True)
+            (swapped / "full-plan.json").write_bytes((resume / "full-plan.json").read_bytes())
+            (swapped / "full-validation-context.json").write_bytes(
+                (resume / "full-validation-context.json").read_bytes()
+            )
+            (swapped / "full-batches" / f"full-batch-{b1}.json").write_bytes(
+                (batch_dir / f"full-batch-{b1}.json").read_bytes()
+            )
+            (swapped / "full-batches" / f"full-batch-{b1}.gate.json").write_bytes(
+                (batch_dir / f"full-batch-{b1}.gate.json").read_bytes()
+            )
+            (swapped / "full-batches" / f"full-batch-{b2}.json").write_bytes(
+                (batch_dir / f"full-batch-{b1}.json").read_bytes()
+            )
+            (swapped / "full-batches" / f"full-batch-{b2}.gate.json").write_bytes(
+                (batch_dir / f"full-batch-{b1}.gate.json").read_bytes()
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_BATCH_INVALID"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, swapped, root / "wrong-owner",
+                    expected_git_commit=git_commit,
+                )
+            # Missing context is rejected even without an explicit expected commit.
+            no_context = root / "no-context"
+            (no_context / "full-batches").mkdir(parents=True)
+            (no_context / "full-plan.json").write_bytes((resume / "full-plan.json").read_bytes())
+            with self.assertRaisesRegex(ValueError, "RESUME_CONTEXT_MISSING"):
+                legado_full.resume_verified_batches(
+                    plan, snapshot, sha, COMMIT, no_context, root / "no-context-target"
+                )
+
 
 class FullMergeTests(unittest.TestCase):
     def test_network_group_rewrite_two_way_dedupe_idempotent_and_strip_without_conclusion(self):
@@ -1407,8 +1548,23 @@ class FullWorkflowAndKotlinContractTests(unittest.TestCase):
         self.assertIn("legado_candidates.py prepare-snapshot", text)
         self.assertIn("inputs.candidate_artifact", text)
         self.assertIn("inputs.artifact_suffix", text)
+        # Full offline suite and export check run once in the reusable full
+        # workflow, never in the short trial scheduler.
+        self.assertEqual(text.count("python -B -m unittest discover -s tests -v"), 1)
+        self.assertEqual(text.count("python -B tools/check_output.py"), 1)
         self.assertIn("--batch-size 20", text)
         self.assertIn("verify-plan", text)
+        self.assertIn("FULL_JOB_TIMEOUT_SECONDS: \"21600\"", text)
+        self.assertIn("FULL_JOB_WRAPUP_RESERVE_SECONDS: \"900\"", text)
+        self.assertIn("FULL_JOB_STARTED_EPOCH=$(date +%s)", text)
+        self.assertIn("FULL_JOB_STARTED_EPOCH=", text)
+        self.assertIn("resume_run_id", text)
+        self.assertIn("resume_artifact", text)
+        self.assertIn("full-validation-context.json", text)
+        self.assertIn("full-resume.json", text)
+        script = EMU_SCRIPT.read_text("utf-8")
+        self.assertIn("resume-batches", script)
+        self.assertIn("--expected-git-commit", script)
         self.assertIn("script: bash ci/md3-pilot/run-emulator-pilot.sh", text)
         self.assertIn("upstream-observation.patch", text)
         self.assertLess(
@@ -1435,6 +1591,7 @@ class FullWorkflowAndKotlinContractTests(unittest.TestCase):
         for name in (
             "pilot-diagnostic.json", "pilot-summary.json", "gate.json",
             "full-plan.json", "full-progress.json", "full-batches/",
+            "full-validation-context.json", "full-resume.json",
             "full-results.json", "full-gate.json", "full-report.json",
             "full-report.md", "emulator-network-policy.txt",
         ):
@@ -1610,6 +1767,16 @@ if cmd == "shell":
             expected_parts = text.split("md3ExpectedSamples ", 1)
             expected_count = expected_parts[1].split(" ", 1)[0] if len(expected_parts) == 2 else "?"
             log_event(batch_id + " " + expected_count)
+            clock_path = env("FAKE_FULL_CLOCK_FILE", "")
+            advance = env("FAKE_FULL_ADVANCE_SECONDS", "")
+            if clock_path and advance.isdigit():
+                try:
+                    current = int(pathlib.Path(clock_path).read_text(encoding="utf-8").strip())
+                except Exception:
+                    current = int(time.time())
+                pathlib.Path(clock_path).write_text(
+                    str(current + int(advance)), encoding="utf-8"
+                )
             if env("FAKE_FULL_FAIL_BATCH", "") == batch_id:
                 raise SystemExit(1)
             if env("FAKE_FULL_HIT_BATCH", "") == batch_id:
@@ -1688,12 +1855,19 @@ def small_snapshot():
 @unittest.skipUnless(BASH, "bash is required for full shell integration test")
 class FullShellIntegrationTests(unittest.TestCase):
     def execute_full(self, leaky_batch2=False, env_overrides=None, snapshot_data=None,
-                     batch_size=2, fixture_kinds=None):
+                     batch_size=2, fixture_kinds=None, resume_files=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             workspace = root / "workspace"
             output = workspace / "pilot-output"
             output.mkdir(parents=True)
+            prior_resume = None
+            if resume_files is not None:
+                prior_resume = workspace / "resume-prior"
+                for rel, content in resume_files.items():
+                    destination = prior_resume / rel
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(content, encoding="utf-8")
             tools_dir = workspace / "tools"
             tools_dir.mkdir()
             for name in ("md3_pilot.py", "legado_full.py"):
@@ -1749,8 +1923,15 @@ class FullShellIntegrationTests(unittest.TestCase):
             env = os.environ.copy()
             # Full fixtures own the full-mode variables explicitly so ambient
             # normal/0/3 environment values cannot leak in either direction.
-            for full_key in ("FULL_VALIDATION", "FULL_BATCHES", "FULL_SNAPSHOT"):
+            for full_key in (
+                "FULL_VALIDATION", "FULL_BATCHES", "FULL_SNAPSHOT",
+                "FULL_RESUME_DIR", "FULL_JOB_STARTED_EPOCH",
+                "FULL_JOB_TIMEOUT_SECONDS", "FULL_JOB_WRAPUP_RESERVE_SECONDS",
+                "FULL_NOW_EPOCH", "FULL_CLOCK_FILE", "GITHUB_SHA",
+            ):
                 env.pop(full_key, None)
+            if prior_resume is not None:
+                env["FULL_RESUME_DIR"] = _bash_path(prior_resume)
             env.update({
                 "GITHUB_WORKSPACE": _bash_path(workspace),
                 "RUNNER_TEMP": _bash_path(runner_temp),
@@ -2000,6 +2181,122 @@ class FullShellIntegrationTests(unittest.TestCase):
             (diagnostic2["stage"], diagnostic2["result"], diagnostic2["exit_code"]),
             ("FULL_BATCH_RESULT_CHECK", "failed", 1),
         )
+
+    def test_full_shell_budget_reserves_wrapup_and_stops_before_next_batch(self):
+        snapshot_data = json.loads(SNAPSHOT.read_text("utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            clock = Path(td) / "clock.txt"
+            clock.write_text("1000", encoding="utf-8")
+            proc, files, raw_left, batches, log_text = self.execute_full(
+                snapshot_data=snapshot_data,
+                batch_size=20,
+                env_overrides={
+                    "FULL_CLOCK_FILE": _bash_path(clock),
+                    "FAKE_FULL_CLOCK_FILE": clock.as_posix(),
+                    "FAKE_FULL_ADVANCE_SECONDS": "1000",
+                    "FULL_JOB_STARTED_EPOCH": "1000",
+                    "FULL_JOB_TIMEOUT_SECONDS": "3000",
+                    "FULL_JOB_WRAPUP_RESERVE_SECONDS": "100",
+                },
+            )
+        b1, b2 = batches[0], batches[1]
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse(raw_left)
+        self.assertEqual(log_text.strip().splitlines(), [f"{b1} 20"])
+        self.assertIn(f"job budget insufficient for next batch {b2}", proc.stderr)
+        self.assertIn("elapsed 1000s", proc.stderr)
+        self.assertIn("remaining 1900s", proc.stderr)
+        self.assertIn("reserve 100s", proc.stderr)
+        self.assertIn(f"full-batches/full-batch-{b1}.json", files)
+        self.assertIn(f"full-batches/full-batch-{b1}.gate.json", files)
+        self.assertNotIn(f"full-batches/full-batch-{b2}.json", files)
+        self.assertNotIn("full-results.json", files)
+        progress = json.loads(files["full-progress.json"])
+        self.assertFalse(progress["complete"])
+        self.assertEqual(progress["completed_batches"], [b1])
+        self.assertEqual(progress["completed_sources"], 20)
+        self.assertEqual(progress["missing_batches"], list(batches[1:]))
+        self.assertEqual(progress["next_batch_id"], b2)
+        failing_gate = json.loads(files["full-gate.json"])
+        self.assertFalse(failing_gate["ok"])
+        self.assertEqual(failing_gate["missing_batches"], list(batches[1:]))
+        diagnostic = json.loads(files["pilot-diagnostic.json"])
+        self.assertEqual(
+            (diagnostic["stage"], diagnostic["result"], diagnostic["exit_code"]),
+            ("FULL_AGGREGATE", "failed", 1),
+        )
+        # Prior verified sanitized evidence is preserved for same-commit resume.
+        self.assertIn("full-validation-context.json", files)
+        self.assertEqual(json.loads(files["full-validation-context.json"])["batch_ids"], list(batches))
+        joined = "\n".join(files.values())
+        for forbidden in ("https://", "http://", "bookSourceUrl", "fixture"):
+            self.assertNotIn(forbidden, joined)
+
+    def test_full_shell_resume_reuses_verified_batches_only_for_same_commit(self):
+        snapshot_data = json.loads(SNAPSHOT.read_text("utf-8"))
+        git_sha = "c" * 40
+        first = self.execute_full(
+            snapshot_data=snapshot_data,
+            batch_size=50,
+            env_overrides={"FULL_BATCHES": "batch_001", "GITHUB_SHA": git_sha},
+        )
+        proc1, files1, raw_left1, batches, log_text1 = first
+        self.assertEqual(len(batches), 4)
+        expected_counts = [50, 50, 50, 45]
+        self.assertEqual(proc1.returncode, 1)
+        self.assertFalse(raw_left1)
+        self.assertEqual(log_text1.strip().splitlines(), ["batch_001 50"])
+        self.assertIn("full-batches/full-batch-batch_001.json", files1)
+        self.assertNotIn("full-results.json", files1)
+
+        proc, files, raw_left, _batches, log_text = self.execute_full(
+            snapshot_data=snapshot_data,
+            batch_size=50,
+            resume_files=files1,
+            env_overrides={"GITHUB_SHA": git_sha},
+        )
+        self.assertEqual(
+            proc.returncode, 0,
+            (proc.stdout, proc.stderr, files.get("pilot-diagnostic.json")),
+        )
+        self.assertFalse(raw_left)
+        expected_log = [
+            f"{batch_id} {count}"
+            for batch_id, count in zip(batches[1:], expected_counts[1:])
+        ]
+        self.assertEqual(log_text.strip().splitlines(), expected_log)
+        resume_report = json.loads(files["full-resume.json"])
+        self.assertEqual(resume_report["resumed_batches"], ["batch_001"])
+        self.assertEqual(resume_report["resumed_count"], 1)
+        self.assertEqual(resume_report["missing_batches"], list(batches[1:]))
+        self.assertEqual(resume_report["git_commit"], git_sha)
+        progress = json.loads(files["full-progress.json"])
+        self.assertTrue(progress["complete"], progress)
+        self.assertEqual(progress["completed_batches"], list(batches))
+        gate = json.loads(files["full-gate.json"])
+        self.assertTrue(gate["ok"], gate)
+        results = json.loads(files["full-results.json"])
+        self.assertEqual(len(results["results"]), 211)
+        self.assertEqual(len(results["batches"]), 4)
+        diagnostic = json.loads(files["pilot-diagnostic.json"])
+        self.assertEqual(
+            (diagnostic["stage"], diagnostic["result"], diagnostic["exit_code"]),
+            ("COMPLETE", "ok", 0),
+        )
+
+        # Same snapshot/plan but another Git commit cannot reuse batches.
+        bad_proc, bad_files, bad_raw, _bad_batches, bad_log = self.execute_full(
+            snapshot_data=snapshot_data,
+            batch_size=50,
+            resume_files=files1,
+            env_overrides={"GITHUB_SHA": "d" * 40},
+        )
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertFalse(bad_raw)
+        self.assertEqual(bad_log.strip(), "")
+        self.assertIn("Resume artifact verification failed", bad_proc.stderr)
+        self.assertNotIn("full-results.json", bad_files)
+        self.assertFalse(any(name.startswith("full-batches/") for name in bad_files))
 
 if __name__ == "__main__":
     unittest.main()
