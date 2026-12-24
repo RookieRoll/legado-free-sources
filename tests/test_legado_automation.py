@@ -706,6 +706,105 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("--expect-eligible 195", text)
         self.assertNotIn("--expect-rejected 16", text)
 
+    def test_full_validation_callers_and_callee_align_actions_read_and_guard_resume_download(self):
+        def job_block(text, name):
+            marker = f"  {name}:\n"
+            start = text.index(marker) + len(marker)
+            match = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", text[start:])
+            return text[start:start + match.start()] if match else text[start:]
+
+        # Both reusable-workflow callers grant the callee's actions: read for
+        # same-run artifact access, without expanding top-level or write jobs.
+        for path, label in (
+            (AUTOMATION_WORKFLOW, "automation"),
+            (TRIAL_WORKFLOW, "trial"),
+        ):
+            with self.subTest(caller=label):
+                text = path.read_text("utf-8")
+                full_call = job_block(text, "full-validation")
+                self.assertRegex(
+                    full_call,
+                    r"(?m)^    permissions:\n      actions: read\n      contents: read\n"
+                    r"    uses: \./\.github/workflows/legado-full\.yml\n",
+                )
+                self.assertEqual(full_call.count("permissions:"), 1)
+                self.assertNotIn("contents: write", full_call)
+                # Normal callers pass no resume input, so the callee's guarded
+                # prior-artifact download is not selected.
+                call_inputs = full_call.split("    with:\n", 1)[1]
+                self.assertNotIn("resume_run_id", call_inputs)
+                self.assertNotIn("resume_artifact", call_inputs)
+                # Top-level permissions stay read-only contents; actions: read
+                # is only on the full-validation caller job.
+                top = text.split("\njobs:\n", 1)[0]
+                self.assertIn("permissions:\n  contents: read\n", top)
+                self.assertNotIn("actions: read", top)
+                self.assertNotIn("actions: write", text)
+                self.assertEqual(text.count("actions: read"), 1)
+        automation = AUTOMATION_WORKFLOW.read_text("utf-8")
+        publish_job = job_block(automation, "publish")
+        self.assertIn("permissions:\n      contents: write\n", publish_job)
+        self.assertNotIn("actions: read", publish_job)
+        self.assertEqual(automation.count("contents: write"), 1)
+        trial = TRIAL_WORKFLOW.read_text("utf-8")
+        self.assertNotIn("contents: write", trial)
+
+        # Callee job already declares actions: read + contents: read.
+        full_text = FULL_WORKFLOW.read_text("utf-8")
+        callee = job_block(full_text, "android-full")
+        self.assertIn(
+            "permissions:\n      actions: read\n      contents: read\n",
+            callee,
+        )
+        self.assertEqual(callee.count("permissions:"), 1)
+        self.assertNotIn("contents: write", full_text)
+        full_top = full_text.split("\njobs:\n", 1)[0]
+        self.assertIn("permissions:\n  contents: read\n", full_top)
+        self.assertNotIn("actions: read", full_top)
+
+        # Every artifact download in the callee is explicitly gated: the
+        # same-commit resume download only runs when resume_artifact is set.
+        steps = re.findall(
+            r"(?ms)^      - name: .*?(?=^      - |\Z)", callee
+        )
+        downloads = [
+            step for step in steps
+            if "uses: actions/download-artifact@" in step
+        ]
+        self.assertEqual(len(downloads), 2)
+        guarded = {
+            re.search(r"(?m)^        if: (.+)$", step).group(1): step
+            for step in downloads
+        }
+        self.assertEqual(
+            set(guarded),
+            {
+                "inputs.candidate_artifact != ''",
+                "inputs.resume_artifact != ''",
+            },
+        )
+        resume_download = guarded["inputs.resume_artifact != ''"]
+        self.assertIn(
+            "- name: Download prior incomplete batch artifact for same-commit resume",
+            resume_download,
+        )
+        self.assertIn("run-id: ${{ inputs.resume_run_id }}", resume_download)
+        self.assertIn("github-token: ${{ github.token }}", resume_download)
+        normalize = next(
+            step for step in steps
+            if "- name: Normalize prior batch artifact for ownership verification" in step
+        )
+        self.assertIn("if: inputs.resume_artifact != ''", normalize)
+        # Both trigger declarations default resume inputs to empty, so callers
+        # that omit them never select the prior-artifact download step.
+        for name in ("resume_run_id", "resume_artifact"):
+            blocks = re.findall(
+                rf"(?m)^      {name}:\n((?:        [^\n]*\n)+)", full_text
+            )
+            self.assertEqual(len(blocks), 2, name)
+            for block in blocks:
+                self.assertIn("default: ''", block)
+
     def test_trial_workflow_uses_repo_real_candidates_through_real_engine_and_artifacts(self):
         text = TRIAL_WORKFLOW.read_text("utf-8")
         self.assertIn("ci/md3-automation-trial", text)

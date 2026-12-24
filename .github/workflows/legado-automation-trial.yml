@@ -149,6 +149,7 @@ jobs:
       - plan
       - prepare-candidates
     permissions:
+      actions: read
       contents: read
     uses: ./.github/workflows/legado-full.yml
     with:

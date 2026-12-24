@@ -318,6 +318,7 @@ jobs:
       needs.plan.outputs.has_full == 'true' &&
       needs.prepare-daily-candidates.result == 'success'
     permissions:
+      actions: read
       contents: read
     uses: ./.github/workflows/legado-full.yml
     with:
