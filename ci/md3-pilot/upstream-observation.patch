@@ -1,0 +1,330 @@
+diff --git a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt
+--- a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt
++++ b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt
+@@ -23,6 +23,7 @@
+ import io.legado.app.help.source.getShareScope
+ import io.legado.app.model.Debug
+ import io.legado.app.model.webBook.WebBook
++import io.legado.app.pilot.PilotProbe
+ import io.legado.app.utils.GSON
+ import io.legado.app.utils.GSONStrict
+ import io.legado.app.utils.NetworkUtils
+@@ -88,6 +89,7 @@
+ 
+     private var loggedNonStandardJSON = false
+     private var ruleName: String? = null
++    private val pilotToken = PilotProbe.capture(source)
+     fun setRuleName(name: String) {
+         if (name.isNotBlank()) {
+             ruleName = name
+@@ -183,6 +185,7 @@
+                 timeout = 10000,
+                 result = GSON.toJson(result),
+                 isRule = true,
++                pilotSource = getSource(),
+             ).getStrResponse().body.orEmpty()
+         }
+     }
+@@ -742,7 +745,7 @@
+                                     infoVal.insert(0, it)
+                                 }
+                             } else {
+-                                val jsEval: Any? = evalJS(ruleParam[index], result)
++                                val jsEval: Any? = evalJS(ruleParam[index], result, fromTemplate = true)
+                                 when {
+                                     jsEval == null -> Unit
+                                     jsEval is String -> infoVal.insert(0, jsEval)
+@@ -829,7 +832,7 @@
+     /**
+      * 执行JS
+      */
+-    fun evalJS(jsStr: String, result: Any? = null): Any? {
++    fun evalJS(jsStr: String, result: Any? = null, fromTemplate: Boolean = false): Any? {
+         val bindings = buildScriptBindings { bindings ->
+             bindings["java"] = this
+             bindings["cookie"] = CookieStore
+@@ -859,6 +862,9 @@
+         }
+         val script = compileScriptCache(jsStr)
+         val result = script.eval(scope, coroutineContext)
++        if (!fromTemplate || !simplePlaceholderPattern.matches(jsStr)) {
++            PilotProbe.recordJs(pilotToken)
++        }
+         return result
+     }
+ 
+@@ -956,6 +962,7 @@
+         private val evalPattern =
+             Regex("@get:\\{[^}]+?\\}|\\{\\{[\\w\\W]*?\\}\\}", RegexOption.IGNORE_CASE)
+         private val regexPattern = Regex("\\$\\d{1,2}")
++        private val simplePlaceholderPattern = Regex("^\\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*\\s*$")
+ 
+         fun AnalyzeRule.setCoroutineContext(context: CoroutineContext): AnalyzeRule {
+             coroutineContext = context.minusKey(ContinuationInterceptor)
+diff --git a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt
+--- a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt
++++ b/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt
+@@ -36,6 +36,7 @@
+ import io.legado.app.help.http.postJson
+ import io.legado.app.help.http.postMultipart
+ import io.legado.app.help.source.getShareScope
++import io.legado.app.pilot.PilotProbe
+ import io.legado.app.utils.EncoderUtils
+ import io.legado.app.utils.GSON
+ import io.legado.app.utils.GSONStrict
+@@ -136,6 +137,7 @@
+     private var webViewDelayTime: Long = 0
+     private val concurrentRateLimiter = ConcurrentRateLimiter(source)
+     private val cacheSettingsGateway get() = GlobalContext.get().get<DownloadCacheSettingsGateway>()
++    private val pilotToken = PilotProbe.capture(source)
+ 
+     // 服务器ID
+     var serverID: Long? = null
+@@ -207,7 +209,7 @@
+             val analyze = RuleAnalyzer(ruleUrl) //创建解析
+             //替换所有内嵌{{js}}
+             val url = analyze.innerRule("{{", "}}") {
+-                val jsEval = evalJS(it) ?: ""
++                val jsEval = evalJS(it, fromTemplate = true) ?: ""
+                 when (jsEval) {
+                     is String -> jsEval
+                     is Double if jsEval % 1.0 == 0.0 -> String.format("%.0f", jsEval)
+@@ -376,7 +378,7 @@
+     /**
+      * 执行JS
+      */
+-    fun evalJS(jsStr: String, result: Any? = null): Any? {
++    fun evalJS(jsStr: String, result: Any? = null, fromTemplate: Boolean = false): Any? {
+         val bindings = buildScriptBindings { bindings ->
+             bindings["java"] = this
+             bindings["baseUrl"] = baseUrl
+@@ -403,7 +405,11 @@
+                 prototype = sharedScope
+             }
+         }
+-        return RhinoScriptEngine.eval(jsStr, scope, coroutineContext)
++        val result = RhinoScriptEngine.eval(jsStr, scope, coroutineContext)
++        if (!fromTemplate || !simplePlaceholderPattern.matches(jsStr)) {
++            PilotProbe.recordJs(pilotToken)
++        }
++        return result
+     }
+ 
+     fun put(key: String, value: String): String {
+@@ -477,7 +483,8 @@
+                             javaScript = webJs ?: jsStr,
+                             sourceRegex = sourceRegex,
+                             headerMap = headerMap,
+-                            delayTime = webViewDelayTime
++                            delayTime = webViewDelayTime,
++                            pilotSource = source,
+                         ).getStrResponse()
+                     }
+ 
+@@ -487,7 +494,8 @@
+                         javaScript = webJs ?: jsStr,
+                         sourceRegex = sourceRegex,
+                         headerMap = headerMap,
+-                        delayTime = webViewDelayTime
++                        delayTime = webViewDelayTime,
++                        pilotSource = source,
+                     ).getStrResponse()
+                 }
+             } else {
+@@ -798,6 +806,7 @@
+     companion object {
+         val paramPattern: Regex = Regex("\\s*,\\s*(?=\\{)")
+         private val pagePattern = Regex("<(.*?)>")
++        private val simplePlaceholderPattern = Regex("^\\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*\\s*$")
+ 
+         /** Inspect the supported URL rule syntax without executing source JavaScript. */
+         fun supportsPageSelection(rule: String?): Boolean {
+diff --git a/app/src/main/java/io/legado/app/data/entities/BaseSource.kt b/app/src/main/java/io/legado/app/data/entities/BaseSource.kt
+--- a/app/src/main/java/io/legado/app/data/entities/BaseSource.kt
++++ b/app/src/main/java/io/legado/app/data/entities/BaseSource.kt
+@@ -14,6 +14,7 @@
+ import io.legado.app.help.http.CookieStore
+ import io.legado.app.help.source.clearExploreKindsCache
+ import io.legado.app.help.source.getShareScope
++import io.legado.app.pilot.PilotProbe
+ import io.legado.app.model.SharedJsScope.remove
+ import io.legado.app.utils.GSON
+ import io.legado.app.utils.GSONStrict
+@@ -339,6 +340,7 @@
+             bindings["cache"] = CacheManager
+             bindings.apply(bindingsConfig)
+         }
++        val pilotToken = PilotProbe.capture(this)
+         val sharedScope = getShareScope()
+         val scope = if (sharedScope == null) {
+             RhinoScriptEngine.getRuntimeScope(bindings)
+@@ -347,6 +349,8 @@
+                 prototype = sharedScope
+             }
+         }
+-        return RhinoScriptEngine.eval(jsStr, scope)
++        val result = RhinoScriptEngine.eval(jsStr, scope)
++        PilotProbe.recordJs(pilotToken)
++        return result
+     }
+ }
+diff --git a/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt b/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt
+--- a/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt
++++ b/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt
+@@ -25,6 +25,7 @@
+ import io.legado.app.help.webView.WebJsExtensions.Companion.nameCache
+ import io.legado.app.help.webView.WebJsExtensions.Companion.nameJava
+ import io.legado.app.help.webView.WebJsExtensions.Companion.nameSource
++import io.legado.app.pilot.PilotProbe
+ import io.legado.app.utils.runOnUI
+ import kotlinx.coroutines.Dispatchers.IO
+ import kotlinx.coroutines.Runnable
+@@ -56,6 +57,7 @@
+     private val timeout: Long? = null,
+     private val result: String? = null,
+     private val isRule: Boolean = false,
++    private val pilotSource: Any? = null,
+ ) {
+ 
+     private val cacheSettingsGateway get() = org.koin.core.context.GlobalContext.get().get<io.legado.app.domain.gateway.DownloadCacheSettingsGateway>()
+@@ -63,6 +65,7 @@
+     private val mHandler = Handler(Looper.getMainLooper())
+     private var callback: Callback? = null
+     private var mWebView: WebView? = null
++    private val pilotToken = PilotProbe.capture(pilotSource)
+ 
+     suspend fun getStrResponse(): StrResponse = withTimeout(timeout ?: 60000L) {
+         suspendCancellableCoroutine { block ->
+@@ -205,6 +208,7 @@
+                     "window.result = $nameCache.getFromMemory('webview_result')",
+                     null,
+                 )
++                PilotProbe.recordWebView(pilotToken)
+             }
+             if (runnable == null) {
+                 runnable = EvalJsRunnable(view, url, getJs())
+@@ -243,9 +247,11 @@
+                 mJavaScript
+             }
+             override fun run() {
+-                mWebView.get()?.evaluateJavascript(mJavaScript) {
++                val view = mWebView.get() ?: return
++                view.evaluateJavascript(mJavaScript) {
+                     handleResult(it)
+                 }
++                PilotProbe.recordWebView(pilotToken)
+             }
+ 
+             private fun handleResult(result: String) = Coroutine.async {
+@@ -380,7 +386,9 @@
+         ) : Runnable {
+             private val mWebView: WeakReference<WebView> = WeakReference(webView)
+             override fun run() {
+-                mWebView.get()?.loadUrl("javascript:${mJavaScript}")
++                val view = mWebView.get() ?: return
++                view.loadUrl("javascript:${mJavaScript}")
++                PilotProbe.recordWebView(pilotToken)
+             }
+         }
+ 
+diff --git a/app/src/main/java/io/legado/app/help/JsExtensions.kt b/app/src/main/java/io/legado/app/help/JsExtensions.kt
+--- a/app/src/main/java/io/legado/app/help/JsExtensions.kt
++++ b/app/src/main/java/io/legado/app/help/JsExtensions.kt
+@@ -31,6 +31,7 @@
+ import io.legado.app.model.Debug
+ import io.legado.app.model.analyzeRule.AnalyzeUrl
+ import io.legado.app.model.analyzeRule.QueryTTF
++import io.legado.app.pilot.PilotProbe
+ import io.legado.app.ui.association.OnLineImportActivity
+ import io.legado.app.ui.association.OpenUrlConfirmActivity
+ import io.legado.app.utils.ArchiveUtils
+@@ -239,7 +240,8 @@
+                 html = html,
+                 javaScript = js,
+                 headerMap = getSource()?.getHeaderMap(cacheGateway.currentSettings.userAgent, true),
+-                tag = getSource()?.getKey()
++                tag = getSource()?.getKey(),
++                pilotSource = getSource()
+             ).getStrResponse().body
+         }
+     }
+@@ -279,6 +281,7 @@
+                 javaScript = js,
+                 headerMap = getSource()?.getHeaderMap(cacheGateway.currentSettings.userAgent, true),
+                 tag = getSource()?.getKey(),
++                pilotSource = getSource(),
+                 sourceRegex = sourceRegex,
+                 delayTime = delayTime
+             ).getStrResponse().body
+@@ -325,6 +328,7 @@
+                 javaScript = js,
+                 headerMap = getSource()?.getHeaderMap(cacheGateway.currentSettings.userAgent, true),
+                 tag = getSource()?.getKey(),
++                pilotSource = getSource(),
+                 overrideUrlRegex = overrideUrlRegex,
+                 delayTime = delayTime
+             ).getStrResponse().body
+diff --git a/app/src/main/java/io/legado/app/pilot/PilotProbe.kt b/app/src/main/java/io/legado/app/pilot/PilotProbe.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/io/legado/app/pilot/PilotProbe.kt
+@@ -0,0 +1,59 @@
++package io.legado.app.pilot
++
++import java.util.concurrent.atomic.AtomicLong
++
++/**
++ * Minimal test observation points for the isolated MD3 pilot.
++ *
++ * Callers pass only an opaque sample token. Scripts, URLs, bodies and
++ * evaluation results never enter this API and are never recorded. Every hook
++ * is inert unless the instrumented sample harness has opened a matching run.
++ */
++object PilotProbe {
++    private class Run(val source: Any)
++    private val nextToken = AtomicLong(0)
++    private var active: Run? = null
++    private var activeToken: Long = 0
++    private val observed = HashMap<Long, MutableSet<String>>()
++
++    @Synchronized
++    fun beginSample(source: Any): Long {
++        val token = nextToken.incrementAndGet()
++        // Seal any previous run; observed events are keyed only by this token.
++        active = Run(source)
++        activeToken = token
++        observed.clear()
++        observed[token] = HashSet<String>()
++        return token
++    }
++
++    @Synchronized
++    fun capture(source: Any?): Long? {
++        val run = active ?: return null
++        if (source == null || run.source !== source) return null
++        return activeToken
++    }
++
++    fun recordJs(token: Long?) = add(token, "js")
++
++    fun recordWebView(token: Long?) = add(token, "webview")
++
++    @Synchronized
++    private fun add(token: Long?, mode: String) {
++        if (token == null || token != activeToken || active == null) return
++        observed[token]?.add(mode)
++    }
++
++    @Synchronized
++    fun finishSample(token: Long): List<String> {
++        val modes = observed.remove(token) ?: emptySet<String>()
++        if (token == activeToken) {
++            active = null
++            activeToken = 0
++        }
++        val result = ArrayList<String>()
++        if ("webview" in modes) result.add("webview")
++        if ("js" in modes) result.add("js")
++        return result
++    }
++}

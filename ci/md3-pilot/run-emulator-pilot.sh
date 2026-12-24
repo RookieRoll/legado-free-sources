@@ -5,11 +5,30 @@ umask 077
 OUT="$GITHUB_WORKSPACE/pilot-output"
 UPSTREAM="$GITHUB_WORKSPACE/upstream"
 TOOLS="$GITHUB_WORKSPACE/tools/md3_pilot.py"
-RAW_DIR="${RUNNER_TEMP:-/tmp}"
+RAW_ROOT="${RUNNER_TEMP:-/tmp}/md3-pilot-raw"
+RAW_DIR="$RAW_ROOT/private"
 SAMPLE_COUNT="${SAMPLE_COUNT:-0}"
 UPSTREAM_COMMIT="${UPSTREAM_COMMIT:?UPSTREAM_COMMIT is required}"
 BLOCKED_V4_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4"
 mkdir -p "$OUT"
+rm -f "$OUT/pilot-summary.json" "$OUT/gate.json" "$OUT/sample-summary.json" "$OUT/sample-gate.json"
+rm -rf "$RAW_ROOT"
+mkdir -p -m 700 "$RAW_DIR"
+
+CANARY_PID=""
+stop_canary() {
+  if [ -n "${CANARY_PID:-}" ]; then
+    kill "$CANARY_PID" >/dev/null 2>&1 || true
+    wait "$CANARY_PID" >/dev/null 2>&1 || true
+    CANARY_PID=""
+  fi
+}
+cleanup_runtime() {
+  stop_canary
+  rm -rf "$RAW_ROOT"
+  rm -f "$OUT/pilot-samples.json"
+}
+trap cleanup_runtime EXIT
 
 case "$SAMPLE_COUNT" in
   0|1|2|3) ;;
@@ -184,16 +203,7 @@ require_external_policy() {
   fi
 }
 
-CANARY_PID=""
 CANARY_DIR="$RAW_DIR/md3-canary"
-cleanup_canary() {
-  if [ -n "${CANARY_PID:-}" ]; then
-    kill "$CANARY_PID" >/dev/null 2>&1 || true
-    wait "$CANARY_PID" >/dev/null 2>&1 || true
-    CANARY_PID=""
-  fi
-  rm -rf "$CANARY_DIR"
-}
 
 clear_proxy_and_logs
 require_proxy_disabled
@@ -204,9 +214,12 @@ DEVICE_FILES=/sdcard/Android/data/io.legato.kazusa.debug/files
 adb shell mkdir -p "$DEVICE_FILES"
 
 # Self-built cases run under the loopback-only policy and never load a sample
-# plan. Raw instrumentation output is redirected and deleted; only the sanitized
-# summary is pulled.
+# plan. Raw instrumentation and the unverified device summary stay in the
+# private temp dir until the gate and whitelist rebuild both succeed.
 RAW_LOG="$RAW_DIR/md3-instrumentation.raw"
+RAW_SELF_SUMMARY="$RAW_DIR/pilot-summary.raw.json"
+RAW_SELF_SANITIZED="$RAW_DIR/pilot-summary.sanitized.json"
+RAW_SELF_GATE="$RAW_DIR/gate.json"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
   -e class io.legado.app.Md3PilotInstrumentedTest \
@@ -215,20 +228,27 @@ timeout --foreground 1800 adb shell am instrument -w -r \
 SELF_STATUS=$?
 set -e
 rm -f "$RAW_LOG"
-adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$OUT/pilot-summary.json" || true
+adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$RAW_SELF_SUMMARY" >/dev/null 2>&1 || true
 adb shell rm -f "$DEVICE_FILES/md3-pilot-summary.json" >/dev/null 2>&1 || true
 if [ "$SELF_STATUS" -ne 0 ]; then
   echo "Self instrumentation failed with exit status $SELF_STATUS; raw output was not retained or uploaded." >&2
   exit "$SELF_STATUS"
 fi
-test -f "$OUT/pilot-summary.json"
-python3 -B "$TOOLS" verify-self \
-  --summary "$OUT/pilot-summary.json" \
+test -f "$RAW_SELF_SUMMARY"
+if ! python3 -B "$TOOLS" verify-self \
+  --summary "$RAW_SELF_SUMMARY" \
   --upstream-commit "$UPSTREAM_COMMIT" \
-  --output "$OUT/gate.json"
+  --output "$RAW_SELF_GATE" \
+  --sanitized-summary "$RAW_SELF_SANITIZED" >/dev/null; then
+  echo "Self summary failed verification; raw device summary was not copied into uploaded artifacts." >&2
+  exit 1
+fi
+test -s "$RAW_SELF_SANITIZED"
+install -m 600 "$RAW_SELF_SANITIZED" "$OUT/pilot-summary.json"
+install -m 600 "$RAW_SELF_GATE" "$OUT/gate.json"
 
 if [ "$SAMPLE_COUNT" = "0" ]; then
-  rm -f "$OUT/pilot-samples.json" "$OUT/sample-summary.json" "$OUT/sample-gate.json"
+  rm -f "$OUT/sample-summary.json" "$OUT/sample-gate.json"
   adb shell logcat -c >/dev/null 2>&1 || true
   exit 0
 fi
@@ -252,7 +272,6 @@ require_external_policy
 
 rm -rf "$CANARY_DIR"
 mkdir -p "$CANARY_DIR"
-trap cleanup_canary EXIT
 python3 -B "$GITHUB_WORKSPACE/ci/md3-pilot/isolation-canary.py" \
   --port-file "$CANARY_DIR/port" \
   --hit-file "$CANARY_DIR/hits" &
@@ -269,6 +288,9 @@ rm -f "$OUT/pilot-samples.json"
 
 # External samples execute in a separate instrumentation class under the
 # verified public-only policy. No self-built local server exists in this class.
+RAW_SAMPLE_SUMMARY="$RAW_DIR/sample-summary.raw.json"
+RAW_SAMPLE_SANITIZED="$RAW_DIR/sample-summary.sanitized.json"
+RAW_SAMPLE_GATE="$RAW_DIR/sample-gate.json"
 set +e
 timeout --foreground 1800 adb shell am instrument -w -r \
   -e class io.legado.app.Md3PilotSampleInstrumentedTest \
@@ -283,13 +305,12 @@ timeout --foreground 1800 adb shell am instrument -w -r \
 SAMPLE_STATUS=$?
 set -e
 rm -f "$RAW_LOG"
-adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$OUT/sample-summary.json" || true
+adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$RAW_SAMPLE_SUMMARY" >/dev/null 2>&1 || true
 adb shell rm -f "$DEVICE_FILES/md3-pilot-samples.json" \
   "$DEVICE_FILES/md3-pilot-sample-summary.json" >/dev/null 2>&1 || true
 adb shell logcat -c >/dev/null 2>&1 || true
 CANARY_HITS=$(cat "$CANARY_DIR/hits" 2>/dev/null || echo "missing")
-cleanup_canary
-trap - EXIT
+stop_canary
 
 if [ "$CANARY_HITS" != "0" ]; then
   echo "Host canary was reached; external sampling evidence rejected." >&2
@@ -299,10 +320,17 @@ if [ "$SAMPLE_STATUS" -ne 0 ]; then
   echo "External instrumentation failed with exit status $SAMPLE_STATUS; raw output was not retained or uploaded." >&2
   exit "$SAMPLE_STATUS"
 fi
-test -f "$OUT/sample-summary.json"
-python3 -B "$TOOLS" verify-samples \
-  --summary "$OUT/sample-summary.json" \
+test -f "$RAW_SAMPLE_SUMMARY"
+if ! python3 -B "$TOOLS" verify-samples \
+  --summary "$RAW_SAMPLE_SUMMARY" \
   --plan "$OUT/sample-plan.json" \
   --expected-samples "$SAMPLE_COUNT" \
   --upstream-commit "$UPSTREAM_COMMIT" \
-  --output "$OUT/sample-gate.json"
+  --output "$RAW_SAMPLE_GATE" \
+  --sanitized-summary "$RAW_SAMPLE_SANITIZED" >/dev/null; then
+  echo "External sample summary failed verification; raw device summary was not copied into uploaded artifacts." >&2
+  exit 1
+fi
+test -s "$RAW_SAMPLE_SANITIZED"
+install -m 600 "$RAW_SAMPLE_SANITIZED" "$OUT/sample-summary.json"
+install -m 600 "$RAW_SAMPLE_GATE" "$OUT/sample-gate.json"

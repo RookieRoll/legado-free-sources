@@ -5,16 +5,18 @@
 
 ## 触发与启用方式
 
-- 推送到 `ci/md3-pilot`：临时分支自测触发，固定 `SAMPLE_COUNT=0`，只运行 5 个自建用例，
-  **默认不访问任何外部书源**。
+- 推送到 `ci/md3-pilot`：临时分支自测触发，固定 `SAMPLE_COUNT=0`，运行 5 个原版自建用例
+  和 1 个路径观测回归用例，**默认不访问任何外部书源**。
 - 独立审查通过后：由维护者把**已审查的同一完整提交 SHA** 推到专用临时分支
   `ci/md3-pilot-external`，push 事件触发同工作流，固定 `SAMPLE_COUNT=3`，先跑完自建用例，
   再切换隔离策略运行真实抽样。不需要、也不依赖尚未合入默认分支的 `workflow_dispatch` 手动入口。
 - 工作流只监听上述两个临时分支的 `push`，不监听 `main`、PR 或定时触发；顶部和 job 权限均为
   `contents: read`，checkout 均 `persist-credentials: false`，不使用 secrets 或写凭据。
 - 上游固定为 `HapeLee/legado-with-MD3` 完整提交
-  `b63553c9c59436c1eb95900814c019776f830f12`，工作流会核对实际 HEAD；运行器为标准
-  `ubuntu-latest` + KVM + `android-35;google_apis;x86_64` 模拟器。
+  `b63553c9c59436c1eb95900814c019776f830f12`。工作流在核对实际 HEAD 后，应用
+  `ci/md3-pilot/upstream-observation.patch`（仅测试观测点），再复制测试文件；补丁不改变固定上游提交，
+  每次 CI 可审计地重放。运行器为标准 `ubuntu-latest` + KVM +
+  `android-35;google_apis;x86_64` 模拟器。
 
 本机没有安装 Android SDK、模拟器或真机，不能在本机执行 Android 用例；本机离线验证命令：
 
@@ -38,26 +40,30 @@ python -B tools/md3_pilot.py select \
   `enabledCookieJar=true`、请求头 JSON 含 `Authorization`/`Cookie`/`Proxy-Authorization`/
   `X-Api-Key`/`Token`/`Proxy` 等敏感键；模拟器为全新环境且系统代理被清空并校验。
 - 计划按实际入口绑定：`search`（有效 `searchUrl` + `ruleSearch.bookList`）或 `explore`
-  （首个非空发现菜单 URL + `ruleExplore`/`ruleSearch.bookList`）。模式按实际将执行的入口与
-  下游阶段特征判定：有效 JSON URL 选项 `webView=true` 为 `webview`；规则含 `@js:`/`<js>`/
-  JS 专用字段或非简单模板表达式为 `js`；否则 `static`。`{{key}}`/`{{page}}`/`{{chapter.title}}`
-  等普通 Legado 占位符按参数替换处理，不单独计作 JS 规则路径；优先级 `webview > js > static`。
-  无法证明或 URL 选项损坏的书源不进入计划。
+  （首个非空发现菜单 URL + `ruleExplore`/`ruleSearch.bookList`）。**计划模式**由书源入口
+  与下游阶段配置特征判定：有效 JSON URL 选项 `webView=true` 为 `webview`；规则含
+  `@js:`/`<js>`/JS 专用字段或非简单模板表达式为 `js`；否则 `static`。`{{key}}`/`{{page}}`/
+  `{{chapter.title}}` 等普通 Legado 占位符按参数替换处理，不单独计作 JS 规则路径；优先级
+  `webview > js > static`。无法证明或 URL 选项损坏的书源不进入计划。
 - 设备端完整计划 `pilot-output/pilot-samples.json` 含书源规则，**仅用于推送到模拟器**；
-  推入后立即从 runner 工作区删除，外部运行结束后从设备删除。上传制品中的
+  推入后立即从 runner 工作区删除，外部运行结束后从设备删除；上传制品中的
   `sample-plan.json` 只含 `schema_version/selected/seed/snapshot_sha256` 与
   `[{id, mode, entry}]`，不含 URL、名称或规则正文。
-- 设备端同时记录 `planned_entry/planned_mode`、实际调用入口、实际观察到的模式
-  `observed_modes`、`verification/path_verified` 与阶段；入口/模式必须与计划一致，且计划模式
-  必须在已开始阶段的特征中出现，否则结果标为 `UNVERIFIED`（分类 `PATH_UNVERIFIED`），
-  不会把计划猜测当成已验证执行路径。
+- 计划只是预期；**实际执行证据**只来自固定上游真实代码路径上的最小观测点（见下节）。
+  设备端记录 `planned_entry/planned_mode`、实际调用入口、实际观察到的模式
+  `observed_modes`、`verification/path_verified` 与阶段。实际入口、实际模式必须与计划一致，
+  且计划模式必须来自本样本实际观察到的模式；未观察到、分支未执行、提前失败、模式不一致或
+  其他样本的迟到事件串入，均标为 `UNVERIFIED`（成功但未验证时分类 `PATH_UNVERIFIED`），
+  不得把配置猜测当成已验证执行路径。
 
-## 原生调用链与正文质量
+## 原生调用链、实际执行观测与正文质量
 
 测试源码在 `ci/md3-pilot/Md3PilotInstrumentedTest.kt`，包含两个独立类：
 
-- `Md3PilotInstrumentedTest`：仅 5 个自建用例（静态/JS/WebView 正例 + 空正文/空搜索负例），
-  只使用进程内 `127.0.0.1` 假服务，不加载抽样计划。
+- `Md3PilotInstrumentedTest`：5 个原版自建用例（静态/JS/WebView 正例 + 空正文/空搜索负例）
+  加 1 个不写入摘要的路径观测回归用例（配置有 JS 但分支未执行、提前失败、上一示例事件串入、
+  有效 token 观察与无活动样本时的惰性）。只使用进程内 `127.0.0.1` 假服务，不加载抽样计划；
+  `verify-self` 仍严格要求原版 5 个自建用例摘要与门禁。
 - `Md3PilotSampleInstrumentedTest`：仅外部受控抽样，必须收到 `md3Mode=external`、
   `md3NetworkPolicyVerified=true`、预期抽样数和宿主 canary 参数才启动，不启动本地假服务。
 
@@ -73,16 +79,39 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
       → BookContent.analyzeContent（正文）
 ```
 
-- 测试类使用 `AndroidJUnit4`，由上游固定的 `testInstrumentationRunner`
-  `androidx.test.runner.AndroidJUnitRunner` 执行；`androidx.test.ext:junit`、
-  `androidx.test:runner` 与 Espresso 均来自上游 `androidTest` 依赖 bundle。
+### 固定上游的最小可审计观测点
+
+`ci/md3-pilot/upstream-observation.patch` 只新增 `PilotProbe.kt`、可选 `pilotSource` 入参、
+简单占位符判定，并在实际执行调用点插入最小观测调用：
+
+- JS 求值：`AnalyzeRule.evalJS` 的 `script.eval(...)` 成功后、`AnalyzeUrl.evalJS` 的
+  `RhinoScriptEngine.eval(...)` 成功后、`BaseSource.evalJS` 的 `RhinoScriptEngine.eval(...)`
+  成功后记录 `js`。编译失败或求值抛异常时不记录；JS 对象在构造时按 source 对象身份捕获当前样本
+  token。`{{key}}`/`{{page}}`/`{{chapter.title}}` 等普通占位符在上游也会经过 JS 引擎做变量
+  替换，但对应调用点传入 `fromTemplate = true` 且简单占位符不记作 JS 规则路径；显式 `@js:`/
+  `<js>`、非简单模板表达式、URL 选项 `js`/`bodyJs` 与 JS 规则字段仍正常记录。
+- WebView 执行：`BackstageWebView` 在真实 `view.evaluateJavascript(...)`（含默认页面 JS 和
+  `result` 初始化）或 `view.loadUrl("javascript: ...")` 调用返回后记录 `webview`。仅在
+  `BackstageWebView` 创建/开始加载不足以证明，必须实际进入上述 JS 执行调用点。
+- `PilotProbe` 只接收不透明 `Long` 样本 token 与模式名；**不接受也不记录脚本、URL、正文、
+  响应内容或求值结果**。每个样本 `beginSample` 生成唯一 token 并封存旧 token，
+  `finishSample` 只返回该 token 观察到的模式；观测对象按样本的 source 对象身份绑定，
+  旧样本的异步 WebView/JS 回调即使迟到，也携带旧 source 对象/旧 token 而被丢弃，不会串入新样本。
+  无活动样本时所有观测点均为惰性 no-op。
+- `PathTracker` 不再从阶段配置或 URL 特征推断模式：有实际执行阶段但无 JS/WebView 观测时为
+  `static`；计划为 `js`/`webview` 但未观察到对应钩子时路径不通过；实际模式优先级仍为
+  `webview > js > static`。失败样本保留失败分类便于诊断，但无实际执行证明时
+  `verification=UNVERIFIED`、`path_verified=false`，不计为已验证成功。
+
+### 质量与失败分类
+
 - 自建正例严格匹配 7/5/5 个目录与前/中/后三位置固定摘要标记；负例必须验证实际请求命中、
   失败阶段和分类，且 `needSave=false` 不落盘正文。
 - 真实抽样只保存前/中/后正文质量判断，不保存正文、摘要哈希或规则：裁剪后长度 `<100` 为
   `SHORT`，不同字符 `<20` 为 `LOW_VARIETY`，空为 `EMPTY`，否则 `GOOD`。`PASS` 要求三位置
   均为 `GOOD` 且路径绑定为 `VERIFIED`；否则按 `CONTENT_QUALITY_LOW`、`TOC_TOO_SHORT`、
   `CONTENT_EMPTY`、`TIMEOUT`、`DNS_ERROR`、`TLS_ERROR`、`CONNECT_ERROR`、`RULE_ERROR`
-  等分类记 `FAIL`。每例抽样超时 90 秒，外层 instrumentation 30 分钟，job 120 分钟。
+  等分类记 `FAIL` 或 `UNVERIFIED`。每例抽样超时 90 秒，外层 instrumentation 30 分钟，job 120 分钟。
 
 ## 隔离、重定向与失败关闭
 
@@ -107,8 +136,24 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
   校验规则、校验代理与 canary，任一未生效立即退出，**在推送计划和启动抽样前失败关闭**。
 - 关闭正文/敏感调试输出：测试自身不 `print`/`Log.d`；脚本设置 `log.tag.sourceDebug=ERROR`、
   缩小并清空 logcat，且从不读取/导出 logcat；`am instrument` 原始输出重定向到
-  `$RUNNER_TEMP` 私有文件，取退出码后立即删除，不打印、不上传。摘要字段采用严格白名单，
-  拒绝正文/规则/URL/脚本类键或字符串值。
+  `$RUNNER_TEMP` 私有文件，取退出码后立即删除，不打印、不上传。
+
+## 制品隔离与可信脱敏摘要
+
+- 自建与真实的**设备未验摘要**都先 `adb pull` 到 `$RUNNER_TEMP/md3-pilot-raw/private` 私有
+  临时目录，绝不直接拉入 `pilot-output`。`verify-self`/`verify-samples` 先完整校验原始摘要、
+  计划绑定、隔离标志、模式一致性和字段白名单；仅在门禁通过后，由 Python
+  `sanitize_self`/`sanitize_samples` 按白名单**重新生成**一份摘要（只复制已校验字段并重算汇总），
+  再 `install` 到 `pilot-output`。校验失败、隔离失败、canary 命中、原始 instrumentation 失败
+  或 JSON/白名单异常时，不生成/不覆盖上传目录摘要；临时目录由 trap 清理，工作流回退步骤只写
+  通用脱敏 `gate.json`/`sample-gate.json`。门禁验证的详细输出也被丢弃在日志之外，失败只打印
+  不含原始摘要内容的通用错误。
+- 上传制品白名单：`pilot-summary.json`（重新生成的自建摘要）、`gate.json`、
+  `sample-plan.json`（脱敏计划）、`sample-summary.json`（重新生成的外部摘要）、
+  `sample-gate.json`、`emulator-network-policy.txt`、`upstream-submodules.txt`。
+- 原始 instrumentation 输出、logcat、完整书源规则计划、内容、完整响应 URL、未验原始摘要和
+  临时文件均不属于制品。`tests.test_md3_pilot` 包含用假 adb 运行真实脚本的自测：自建或外部
+  设备摘要携带额外正文字段时，`pilot-output` 中不会出现对应摘要/门禁，也不会出现正文内容。
 
 ## 证据与未验项
 
@@ -119,12 +164,10 @@ WebBook.searchBookAwait / WebBook.exploreBookAwait
 - `sample-summary.json`：外部抽样摘要（schema 2、phase `external`、隔离四个布尔证明、每例
   计划/实际入口与模式、`observed_modes`、`verification`、失败分类、前/中/后质量、耗时）。
 - `sample-gate.json`：`verify-samples` 依据 `sample-plan.json` 校验计划数量/绑定、隔离标志、
-  质量与允许字段，并统计通过/失败/未验证；`sample-plan.json` 为脱敏计划。
+  模式与观察证据一致性、质量和允许字段，并统计通过/失败/未验证；`sample-plan.json` 为脱敏计划。
 - `emulator-network-policy.txt`、`upstream-submodules.txt`。
-- 原始 instrumentation 输出、logcat、完整书源规则计划、内容、完整响应 URL 均不属于制品；
-  若构建或外部阶段未产出已验证摘要，回退步骤只写通用脱敏 `gate.json`/`sample-gate.json`。
 
-本机只验证了离线 Python 单测、选择/门禁逻辑、工作流静态契约、脚本语法和 canary 计数行为；
-Android 构建、模拟器、WebView、Rhino、iptables 实机规则和真实书源站点均未在本机运行。
-外部抽样是否成功及具体失败分类须由独立审查后的外部临时分支实跑观察；未通过的样本不会被
-当作已验证成功。
+本机只验证了离线 Python 单测、选择/门禁/脱敏逻辑、工作流静态契约、脚本语法、假 adb 的异常
+制品拦截流程和 canary 计数行为；Android 构建、模拟器、WebView、Rhino、观测补丁在设备上的
+编译/执行、iptables 实机规则和真实书源站点均未在本机运行。外部抽样是否成功及具体失败分类
+须由独立审查后的外部临时分支实跑观察；未通过的样本不会被当作已验证成功。

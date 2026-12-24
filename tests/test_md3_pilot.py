@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -22,7 +23,57 @@ EMU_SCRIPT = ROOT / "ci" / "md3-pilot" / "run-emulator-pilot.sh"
 CANARY = ROOT / "ci" / "md3-pilot" / "isolation-canary.py"
 SOURCES_WORKFLOW = ROOT / ".github" / "workflows" / "sources.yml"
 KOTLIN = ROOT / "ci" / "md3-pilot" / "Md3PilotInstrumentedTest.kt"
+UPSTREAM_PATCH = ROOT / "ci" / "md3-pilot" / "upstream-observation.patch"
 COMMIT = "b63553c9c59436c1eb95900814c019776f830f12"
+GIT_BASH = Path(r"D:\Program Files\Git\bin\bash.exe")
+GIT_CYGPATH = Path(r"D:\Program Files\Git\usr\bin\cygpath.exe")
+BASH = shutil.which("bash") or (str(GIT_BASH) if GIT_BASH.exists() else None)
+
+
+def _bash_path(path: Path) -> str:
+    if os.name != "nt":
+        return str(path)
+    if GIT_CYGPATH.exists():
+        result = subprocess.run(
+            [str(GIT_CYGPATH), "-u", str(path)], capture_output=True, text=True, check=True
+        )
+        return result.stdout.strip()
+    return path.as_posix()
+
+
+FAKE_ADB = """#!/usr/bin/env bash
+set -euo pipefail
+cmd="${1:-}"
+if [ "$cmd" = "pull" ]; then
+  src="$2"; dst="$3"
+  cp "$FAKE_DEVICE_DIR/$(basename "$src")" "$dst"
+  exit 0
+fi
+if [ "$cmd" = "shell" ]; then
+  shift
+  text="$*"
+  case "$text" in
+    *"getprop sys.boot_completed"*) echo 1; exit 0 ;;
+    *"id -u"*) echo 0; exit 0 ;;
+    *"pm list packages -U io.legato.kazusa.debug"*)
+      echo "package:io.legato.kazusa.debug uid:10123"; exit 0 ;;
+    *"pm list instrumentation"*)
+      echo "instrumentation:io.legado.app.test/androidx.test.runner.AndroidJUnitRunner (target=io.legato.kazusa.debug)"
+      exit 0 ;;
+    *"settings get global http_proxy"*) echo ":0"; exit 0 ;;
+    *"settings get global "*) echo "null"; exit 0 ;;
+    *"am instrument"*)
+      if [[ "$text" == *"Md3PilotSampleInstrumentedTest"* ]]; then
+        cp "$FAKE_SAMPLE_SUMMARY" "$FAKE_DEVICE_DIR/md3-pilot-sample-summary.json"
+      else
+        cp "$FAKE_SELF_SUMMARY" "$FAKE_DEVICE_DIR/md3-pilot-summary.json"
+      fi
+      exit 0 ;;
+    *) exit 0 ;;
+  esac
+fi
+exit 0
+"""
 
 
 def source(url="https://example.org", search="/s?q=key", explore="", **extra):
@@ -129,9 +180,11 @@ def sample_summary(statuses=("PASS", "FAIL", "PASS"), plan=None):
         if status == "PASS":
             cases.append(sample_case(item))
         elif status == "UNVERIFIED":
+            actual_mode = "js" if item["mode"] == "static" else "static"
             cases.append(sample_case(
                 item, status="UNVERIFIED", classification="PATH_UNVERIFIED",
-                verification="UNVERIFIED", path_verified=False, observed_modes=[],
+                verification="UNVERIFIED", path_verified=False,
+                mode=actual_mode, observed_modes=[actual_mode],
             ))
         elif status == "QUALITY":
             cases.append(sample_case(item, status="FAIL", classification="CONTENT_QUALITY_LOW"))
@@ -412,8 +465,8 @@ class SampleGateTests(unittest.TestCase):
         self.assertTrue(any("PASS without verified plan binding" in e for e in result["errors"]))
         # A failed sample with an unverified path is reported as unverified, not as a forged pass.
         summary = sample_summary(("FAIL", "FAIL", "PASS"), plan)
-        summary["cases"][0]["mode"] = "unverified"
-        summary["cases"][0]["observed_modes"] = []
+        summary["cases"][0]["mode"] = "js"
+        summary["cases"][0]["observed_modes"] = ["js"]
         summary["cases"][0]["verification"] = "UNVERIFIED"
         summary["cases"][0]["path_verified"] = False
         result = md3_pilot.verify_samples(summary, plan, COMMIT, 3)
@@ -508,6 +561,262 @@ class SampleGateTests(unittest.TestCase):
             self.assertTrue(json.loads(sample_out.read_text("utf-8"))["ok"])
 
 
+    def test_observed_modes_must_match_actual_mode_and_be_unique(self):
+        plan = plan_fixture()
+        for mutate in (
+            lambda item: item.update(observed_modes=[]),
+            lambda item: item.update(observed_modes=["js"]),
+            lambda item: item.update(observed_modes=["static", "js"]),
+            lambda item: item.update(observed_modes=["static", "static"]),
+            lambda item: item.update(mode="js", observed_modes=["static"]),
+        ):
+            summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+            mutate(summary["cases"][0])
+            self.assertFalse(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+        # A successful sample may report both real paths; webview keeps precedence.
+        summary = sample_summary(("PASS", "PASS", "PASS"), plan)
+        summary["cases"][2]["observed_modes"] = ["webview", "js"]
+        self.assertTrue(md3_pilot.verify_samples(summary, plan, COMMIT, 3)["ok"])
+
+
+class ArtifactSanitizationTests(unittest.TestCase):
+    def test_sanitize_self_rebuilds_only_whitelisted_fields(self):
+        clean = md3_pilot.sanitize_self(self_summary(), COMMIT)
+        self.assertEqual(clean, self_summary())
+        self.assertEqual(set(clean), md3_pilot._SELF_TOP_KEYS)
+        for case in clean["cases"]:
+            self.assertTrue(set(case) <= md3_pilot._SELF_CASE_KEYS)
+        for mutate in (
+            lambda raw: raw["cases"][0].update(content="private chapter body"),
+            lambda raw: raw["cases"][0].update(unexpected="x"),
+            lambda raw: raw["cases"][0].update(status="https://example.org/private"),
+            lambda raw: raw.update(phase="external"),
+            lambda raw: raw["cases"][0].update(content_markers_matched=2),
+            lambda raw: raw.update(generated_at="raw chapter body in timestamp"),
+            lambda raw: raw["device"].update(webview_version="private chapter body"),
+            lambda raw: raw["device"].update(webview_package="not a package"),
+        ):
+            raw = self_summary()
+            mutate(raw)
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_self(raw, COMMIT)
+
+    def test_sanitize_samples_rebuilds_only_whitelisted_fields(self):
+        plan = plan_fixture()
+        raw = sample_summary(("PASS", "UNVERIFIED", "QUALITY"), plan)
+        clean = md3_pilot.sanitize_samples(raw, plan, COMMIT, 3)
+        self.assertEqual(set(clean), md3_pilot._EXTERNAL_TOP_KEYS)
+        self.assertEqual(set(clean["isolation"]), md3_pilot._ISOLATION_KEYS)
+        self.assertTrue(all(clean["isolation"].values()))
+        self.assertEqual(clean["summary"], {
+            "sample_total": 3, "sample_passed": 1, "sample_failed": 1,
+            "sample_verified": 2, "sample_unverified": 1,
+        })
+        for case in clean["cases"]:
+            self.assertTrue(set(case) <= md3_pilot._SAMPLE_CASE_KEYS)
+        self.assertEqual([c["id"] for c in clean["cases"]],
+                         ["sample_1", "sample_2", "sample_3"])
+        for mutate in (
+            lambda item: item.update(content="private chapter body"),
+            lambda item: item.update(unexpected=1),
+            lambda item: item.update(rules="secret rule"),
+            lambda item: item.update(stage="https://example.org/private"),
+            lambda item: item.update(verification="VERIFIED", path_verified=False),
+        ):
+            broken = sample_summary(("PASS", "PASS", "PASS"), plan)
+            mutate(broken["cases"][0])
+            with self.assertRaises(ValueError):
+                md3_pilot.sanitize_samples(broken, plan, COMMIT, 3)
+
+    def test_cli_sanitized_summary_exists_only_after_full_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            raw_dir = tmp_path / "raw"
+            out_dir = tmp_path / "upload"
+            raw_dir.mkdir()
+            out_dir.mkdir()
+            plan_path = tmp_path / "plan.json"
+            plan_path.write_text(json.dumps(plan_fixture()), encoding="utf-8")
+
+            self_path = raw_dir / "self.raw.json"
+            self_path.write_text(json.dumps(self_summary()), encoding="utf-8")
+            self_clean = out_dir / "pilot-summary.json"
+            self_gate = raw_dir / "self-gate.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-self", "--summary", str(self_path),
+                    "--upstream-commit", COMMIT, "--output", str(self_gate),
+                    "--sanitized-summary", str(self_clean),
+                ])
+            self.assertEqual(code, 0)
+            self.assertTrue(self_gate.exists())
+            self.assertEqual(json.loads(self_clean.read_text("utf-8")), self_summary())
+
+            sample_path = raw_dir / "sample.raw.json"
+            sample_path.write_text(json.dumps(sample_summary()), encoding="utf-8")
+            sample_clean = out_dir / "sample-summary.json"
+            sample_gate = raw_dir / "sample-gate.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-samples", "--summary", str(sample_path),
+                    "--plan", str(plan_path), "--upstream-commit", COMMIT,
+                    "--expected-samples", "3", "--output", str(sample_gate),
+                    "--sanitized-summary", str(sample_clean),
+                ])
+            self.assertEqual(code, 0)
+            self.assertTrue(sample_gate.exists())
+            self.assertEqual(
+                json.loads(sample_clean.read_text("utf-8"))["summary"]["sample_total"], 3
+            )
+
+            # Even if an artifact path is pre-created, a leaky/invalid raw summary
+            # must not replace it or create a fresh sanitized summary.
+            leaky_self = self_summary()
+            leaky_self["cases"][0]["content"] = "raw chapter text must not escape"
+            self_path.write_text(json.dumps(leaky_self), encoding="utf-8")
+            self_clean.write_text("stale", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-self", "--summary", str(self_path),
+                    "--upstream-commit", COMMIT, "--output", str(self_gate),
+                    "--sanitized-summary", str(self_clean),
+                ])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(self_clean.exists())
+            self.assertFalse(json.loads(self_gate.read_text("utf-8"))["ok"])
+
+            leaky_sample = sample_summary(("PASS", "PASS", "PASS"), plan_fixture())
+            leaky_sample["cases"][0]["body"] = "raw chapter text must not escape"
+            sample_path.write_text(json.dumps(leaky_sample), encoding="utf-8")
+            sample_clean.write_text("stale", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = md3_pilot.main([
+                    "verify-samples", "--summary", str(sample_path),
+                    "--plan", str(plan_path), "--upstream-commit", COMMIT,
+                    "--expected-samples", "3", "--output", str(sample_gate),
+                    "--sanitized-summary", str(sample_clean),
+                ])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(sample_clean.exists())
+            self.assertFalse(json.loads(sample_gate.read_text("utf-8"))["ok"])
+
+
+class ArtifactShellInterceptionTests(unittest.TestCase):
+    @unittest.skipUnless(BASH, "bash is required for shell artifact interception test")
+    def test_shell_keeps_raw_device_summaries_out_of_upload_directory(self):
+        def execute(self_fixture, sample_fixture=None, sample_count="0"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                workspace = root / "workspace"
+                output = workspace / "pilot-output"
+                output.mkdir(parents=True)
+                tools_dir = workspace / "tools"
+                tools_dir.mkdir()
+                shutil.copyfile(ROOT / "tools" / "md3_pilot.py", tools_dir / "md3_pilot.py")
+                canary_dir = workspace / "ci" / "md3-pilot"
+                canary_dir.mkdir(parents=True)
+                shutil.copyfile(CANARY, canary_dir / "isolation-canary.py")
+                app_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "appCore" / "debug"
+                app_apk.mkdir(parents=True)
+                (app_apk / "app.apk").write_bytes(b"apk")
+                test_apk = workspace / "upstream" / "app" / "build" / "outputs" / "apk" / "androidTest"
+                test_apk.mkdir(parents=True)
+                (test_apk / "test.apk").write_bytes(b"apk")
+                (output / "sample-plan.json").write_text(
+                    json.dumps(plan_fixture()), encoding="utf-8"
+                )
+                (output / "pilot-samples.json").write_text(
+                    json.dumps([{"id": "sample_1"}, {"id": "sample_2"}, {"id": "sample_3"}]),
+                    encoding="utf-8",
+                )
+                runner_temp = root / "runner-temp"
+                runner_temp.mkdir()
+                device_dir = root / "fake-device"
+                device_dir.mkdir()
+                fake_bin = root / "fake-bin"
+                fake_bin.mkdir()
+                fixtures = root / "fixtures"
+                fixtures.mkdir()
+                adb = fake_bin / "adb"
+                adb.write_text(FAKE_ADB, encoding="utf-8", newline="\n")
+                os.chmod(adb, 0o755)
+                self_file = fixtures / "self.json"
+                self_file.write_text(json.dumps(self_fixture), encoding="utf-8")
+                sample_file = fixtures / "sample.json"
+                sample_file.write_text(
+                    json.dumps(sample_fixture if sample_fixture is not None else sample_summary()),
+                    encoding="utf-8",
+                )
+                env = os.environ.copy()
+                env.update({
+                    "GITHUB_WORKSPACE": _bash_path(workspace),
+                    "RUNNER_TEMP": _bash_path(runner_temp),
+                    "SAMPLE_COUNT": sample_count,
+                    "UPSTREAM_COMMIT": COMMIT,
+                    "FAKE_DEVICE_DIR": _bash_path(device_dir),
+                    "FAKE_SELF_SUMMARY": _bash_path(self_file),
+                    "FAKE_SAMPLE_SUMMARY": _bash_path(sample_file),
+                })
+                command = (
+                    f'export PATH="{_bash_path(fake_bin)}:$PATH"; '
+                    f'bash "{_bash_path(EMU_SCRIPT)}"'
+                )
+                proc = subprocess.run(
+                    [BASH, "-lc", command], cwd=str(workspace), env=env,
+                    capture_output=True, text=True, timeout=90,
+                )
+                files = {
+                    path.name: path.read_text("utf-8")
+                    for path in output.iterdir() if path.is_file()
+                }
+                raw_root_left = (runner_temp / "md3-pilot-raw").exists()
+                return proc, files, raw_root_left
+
+        # Valid self summary is rebuilt into the upload directory; raw temp dir is gone.
+        proc, files, raw_left = execute(self_summary())
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertTrue(json.loads(files["gate.json"])["ok"])
+        self.assertNotIn("pilot-samples.json", files)
+
+        # A self summary with unexpected content must never reach the upload dir.
+        leaky_self = self_summary()
+        leaky_self["cases"][0]["content"] = "raw chapter text must not escape"
+        proc, files, raw_left = execute(leaky_self)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertNotIn("pilot-summary.json", files)
+        self.assertNotIn("gate.json", files)
+        self.assertNotIn("raw chapter text must not escape", "\n".join(files.values()))
+        self.assertIn("raw device summary was not copied", proc.stderr)
+
+        # Valid external summary is also rebuilt only after its gate passes.
+        proc, files, raw_left = execute(
+            self_summary(), sample_summary(("PASS", "FAIL", "PASS")), sample_count="3"
+        )
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        self.assertFalse(raw_left)
+        self.assertIn("sample-summary.json", files)
+        self.assertTrue(json.loads(files["sample-gate.json"])["ok"])
+        self.assertNotIn("pilot-samples.json", files)
+
+        # A leaky external summary must not overwrite/produce upload artifacts;
+        # the earlier verified self artifacts remain, and only its raw temp copy existed.
+        leaky_sample = sample_summary(("PASS", "PASS", "PASS"))
+        leaky_sample["cases"][0]["body"] = "raw external body must not escape"
+        proc, files, raw_left = execute(self_summary(), leaky_sample, sample_count="3")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(raw_left)
+        self.assertIn("pilot-summary.json", files)
+        self.assertIn("gate.json", files)
+        self.assertNotIn("sample-summary.json", files)
+        self.assertNotIn("sample-gate.json", files)
+        self.assertNotIn("raw external body must not escape", "\n".join(files.values()))
+        self.assertIn("raw device summary was not copied", proc.stderr)
+
+
 class CanaryTests(unittest.TestCase):
     def test_canary_counts_connections_without_reading_payloads(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -556,6 +865,15 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertNotIn("inputs:", text)
         self.assertIn("--strict", text)
         self.assertIn("script: bash ci/md3-pilot/run-emulator-pilot.sh", text)
+        self.assertIn("upstream-observation.patch", text)
+        self.assertLess(
+            text.index('test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"'),
+            text.index('git -C "$UPSTREAM" apply --check'),
+        )
+        self.assertLess(
+            text.index('git -C "$UPSTREAM" apply --check'),
+            text.index(':app:assembleAppCoreDebug'),
+        )
         self.assertIn("sample-gate.json", text)
         self.assertIn("raw instrumentation and build logs were not copied into artifacts", text)
         self.assertIn("no verified external sample summary", text)
@@ -569,6 +887,36 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         for line in text.splitlines():
             if "uses:" in line and "uses: ./" not in line:
                 self.assertRegex(line, r"@[0-9a-f]{40}\b")
+
+    def test_upstream_observation_patch_hooks_real_js_and_webview_paths(self):
+        patch = UPSTREAM_PATCH.read_text("utf-8")
+        for path in (
+            "app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt",
+            "app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeUrl.kt",
+            "app/src/main/java/io/legado/app/data/entities/BaseSource.kt",
+            "app/src/main/java/io/legado/app/help/http/BackstageWebView.kt",
+            "app/src/main/java/io/legado/app/help/JsExtensions.kt",
+            "app/src/main/java/io/legado/app/pilot/PilotProbe.kt",
+        ):
+            self.assertIn(f"diff --git a/{path} b/{path}", patch)
+        self.assertIn("PilotProbe.recordJs(pilotToken)", patch)
+        self.assertIn("PilotProbe.recordWebView(pilotToken)", patch)
+        self.assertIn("view.evaluateJavascript(mJavaScript)", patch)
+        self.assertIn('view.loadUrl("javascript:${mJavaScript}")', patch)
+        self.assertIn("script.eval(scope, coroutineContext)", patch)
+        self.assertIn("RhinoScriptEngine.eval(jsStr, scope, coroutineContext)", patch)
+        self.assertIn("RhinoScriptEngine.eval(jsStr, scope)", patch)
+        self.assertIn("PilotProbe.capture(", patch)
+        self.assertIn("fun beginSample(source: Any): Long", patch)
+        self.assertIn("fun finishSample(token: Long): List<String>", patch)
+        self.assertIn("pilotSource = source", patch)
+        self.assertIn("pilotSource = getSource()", patch)
+        self.assertIn("run.source !== source", patch)
+        self.assertIn("fromTemplate = true", patch)
+        self.assertIn("simplePlaceholderPattern.matches(jsStr)", patch)
+        self.assertIn("private val simplePlaceholderPattern", patch)
+        self.assertNotIn("jsStr: String", patch.split("PilotProbe.kt", 1)[1])
+        self.assertNotIn("content", patch.split("PilotProbe.kt", 1)[1].lower())
 
     def test_existing_scheduled_workflow_is_untouched(self):
         text = SOURCES_WORKFLOW.read_text("utf-8")
@@ -635,6 +983,28 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
         self.assertLess(script.index("apply_external_policy"), script.index("adb push \"$OUT/pilot-samples.json\""))
         self.assertLess(script.index("require_external_policy"), script.index("adb push \"$OUT/pilot-samples.json\""))
         self.assertLess(script.index("require_external_policy"), script.index("io.legado.app.Md3PilotSampleInstrumentedTest"))
+        # Device summaries are pulled only into the private temp dir, verified,
+        # then a freshly rebuilt whitelist-only summary is installed in OUT.
+        self.assertIn('adb pull "$DEVICE_FILES/md3-pilot-summary.json" "$RAW_SELF_SUMMARY"', script)
+        self.assertIn('adb pull "$DEVICE_FILES/md3-pilot-sample-summary.json" "$RAW_SAMPLE_SUMMARY"', script)
+        self.assertNotIn('"$OUT/pilot-summary.json" || true', script)
+        self.assertNotIn('"$OUT/sample-summary.json" || true', script)
+        self.assertIn('--sanitized-summary "$RAW_SELF_SANITIZED"', script)
+        self.assertIn('--sanitized-summary "$RAW_SAMPLE_SANITIZED"', script)
+        self.assertIn('install -m 600 "$RAW_SELF_SANITIZED" "$OUT/pilot-summary.json"', script)
+        self.assertIn('install -m 600 "$RAW_SAMPLE_SANITIZED" "$OUT/sample-summary.json"', script)
+        self.assertLess(
+            script.index('verify-self'),
+            script.index('install -m 600 "$RAW_SELF_SANITIZED" "$OUT/pilot-summary.json"'),
+        )
+        self.assertLess(
+            script.index('verify-samples'),
+            script.index('install -m 600 "$RAW_SAMPLE_SANITIZED" "$OUT/sample-summary.json"'),
+        )
+        self.assertIn('rm -f "$OUT/pilot-summary.json" "$OUT/gate.json"', script)
+        self.assertIn('rm -f "$OUT/pilot-samples.json"', script)
+        self.assertIn("trap cleanup_runtime EXIT", script)
+        self.assertNotIn("cleanup_canary", script)
 
     def test_kotlin_separates_self_and_external_and_has_path_quality_guards(self):
         text = KOTLIN.read_text("utf-8")
@@ -646,8 +1016,31 @@ class WorkflowAndPilotContractTests(unittest.TestCase):
             self.assertIn(symbol, text)
         for case_id in md3_pilot.SELF_CASES:
             self.assertIn(f'"{case_id}"', text)
-        self.assertEqual(text.count("@Test"), 6)
+        self.assertEqual(text.count("@Test"), 7)
         self.assertIn('"only_summary_no_content", true', text)
+        self.assertIn("import io.legado.app.pilot.PilotProbe", text)
+        self.assertIn("PilotProbe.beginSample(", text)
+        self.assertIn("PilotProbe.capture(", text)
+        self.assertIn("PilotProbe.recordJs(", text)
+        self.assertIn("PilotProbe.recordWebView(", text)
+        self.assertIn("PilotProbe.finishSample(", text)
+        self.assertIn("fun path_observation_guard_counterexamples()", text)
+        for marker in (
+            "GUARD_UNTAKEN_JS_ACCEPTED", "GUARD_UNTAKEN_JS_MODE",
+            "GUARD_EARLY_FAILURE_ACCEPTED", "GUARD_EARLY_FAILURE_MODE",
+            "GUARD_EARLY_FAILURE_OUTCOME", "GUARD_CAPTURE_MISMATCH",
+            "GUARD_LIVE_JS_REJECTED", "GUARD_PREVIOUS_EVENT_LOST",
+            "GUARD_STALE_EVENT_ACCEPTED", "GUARD_STALE_EVENT_MODE",
+            "GUARD_CAPTURE_OTHER_SOURCE", "GUARD_CAPTURE_OUTSIDE_SAMPLE",
+            "GUARD_FINISH_REPLAYED_EVENT",
+        ):
+            self.assertIn(marker, text)
+        self.assertIn("private fun sampleOutcome(pathVerified: Boolean, qualityGood: Boolean)", text)
+        # Mode evidence must come only from upstream hooks, not configuration/URL inference.
+        self.assertNotIn("sampleStageFeatures", text)
+        self.assertNotIn("ruleFeatures", text)
+        self.assertNotIn("UrlFeatures", text)
+        self.assertIn("val path = tracker.snapshot(PilotProbe.finishSample(token))", text)
         self.assertNotIn("Log.d(", text)
         self.assertNotIn("print(", text)
         self.assertIn("InstrumentationRegistry.getArguments()", text)

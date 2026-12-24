@@ -92,6 +92,8 @@ jobs:
           set -euo pipefail
           UPSTREAM="$GITHUB_WORKSPACE/upstream"
           test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$UPSTREAM" apply --check "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          git -C "$UPSTREAM" apply "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
           git -C "$UPSTREAM" submodule status --recursive | tee pilot-output/upstream-submodules.txt
           mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
           cp ci/md3-pilot/Md3PilotInstrumentedTest.kt \

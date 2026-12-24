@@ -56,6 +56,13 @@ FORBIDDEN_SUMMARY_KEYS = {
 }
 _FORBIDDEN_VALUE = re.compile(r"https?://|@js:|<js>|<html|<!doctype", re.IGNORECASE)
 _CLASSIFICATION_RE = re.compile(r"^[A-Z][A-Za-z0-9_]{1,79}$")
+_GENERATED_AT_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$"
+)
+_WEBVIEW_PACKAGE_RE = re.compile(
+    r"^(?:unknown|[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)$"
+)
+_WEBVIEW_VERSION_RE = re.compile(r"^(?:unknown|[0-9]+(?:\.[0-9A-Za-z_-]+)*)$")
 _URL_OPTION = re.compile(r",\s*(\{.*\})\s*$", re.DOTALL)
 _URL_LITERAL = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 _SENSITIVE_HEADER_KEYS = {
@@ -502,11 +509,14 @@ def _check_device(summary: dict[str, Any], errors: list[str]) -> None:
     device = summary.get("device")
     _check_keys(device, _DEVICE_KEYS, "$.device", errors)
     if isinstance(device, dict):
-        if not isinstance(device.get("sdk_int"), int):
+        if not isinstance(device.get("sdk_int"), int) or isinstance(device.get("sdk_int"), bool):
             errors.append("$.device.sdk_int must be an integer")
-        for key in ("webview_package", "webview_version"):
-            if not isinstance(device.get(key), str) or not device[key]:
-                errors.append(f"$.device.{key} must be a non-empty string")
+        package = device.get("webview_package")
+        if not isinstance(package, str) or not _WEBVIEW_PACKAGE_RE.fullmatch(package):
+            errors.append("$.device.webview_package has an invalid value")
+        version = device.get("webview_version")
+        if not isinstance(version, str) or not _WEBVIEW_VERSION_RE.fullmatch(version):
+            errors.append("$.device.webview_version has an invalid value")
 
 
 def _base_summary_errors(
@@ -520,6 +530,9 @@ def _base_summary_errors(
         errors.append("schema_version must be 2")
     if summary.get("phase") != phase:
         errors.append(f"phase must be {phase}")
+    generated_at = summary.get("generated_at")
+    if not isinstance(generated_at, str) or not _GENERATED_AT_RE.fullmatch(generated_at):
+        errors.append("generated_at must be an ISO-8601 UTC/offset timestamp")
     if summary.get("upstream_commit") != upstream_commit:
         errors.append("upstream_commit mismatch")
     if summary.get("only_summary_no_content") is not True:
@@ -740,12 +753,35 @@ def verify_samples(
             and planned_entry == item["entry"]
             and planned_mode == item["mode"]
         )
-        effective_verified = verification_consistent and binding_ok
+        observed_modes = case.get("observed_modes")
+        observed_valid = (
+            isinstance(observed_modes, list)
+            and all(isinstance(m, str) and m in MODES for m in observed_modes)
+            and len(set(observed_modes)) == len(observed_modes)
+        )
+        if not observed_valid:
+            errors.append(f"{case_id}: observed_modes must be a unique list of known modes")
+        mode_consistent = False
+        if observed_valid:
+            expected_mode = (
+                "webview" if "webview" in observed_modes
+                else "js" if "js" in observed_modes
+                else "static" if "static" in observed_modes
+                else "unverified"
+            )
+            if mode != expected_mode:
+                errors.append(f"{case_id}: mode does not match observed_modes")
+            else:
+                mode_consistent = True
+        effective_verified = (
+            verification_consistent
+            and binding_ok
+            and mode_consistent
+            and observed_valid
+            and bool(observed_modes)
+        )
         if not effective_verified:
             unverified_ids.append(case_id)
-        observed_modes = case.get("observed_modes")
-        if not isinstance(observed_modes, list) or any(m not in MODES for m in observed_modes):
-            errors.append(f"{case_id}: observed_modes must be a list of known modes")
         stage = case.get("stage")
         if stage is not None and stage not in _STAGES:
             errors.append(f"{case_id}: invalid stage")
@@ -812,8 +848,158 @@ def verify_samples(
     }
 
 
+def _copy_device(summary: dict[str, Any]) -> dict[str, Any]:
+    device = summary["device"]
+    return {
+        "sdk_int": device["sdk_int"],
+        "webview_package": device["webview_package"],
+        "webview_version": device["webview_version"],
+    }
+
+
+def _copy_generated_at(summary: dict[str, Any]) -> str:
+    value = summary.get("generated_at")
+    if not isinstance(value, str):
+        raise ValueError("generated_at must be a string")
+    return value
+
+
+def sanitize_self(summary: dict[str, Any], upstream_commit: str) -> dict[str, Any]:
+    """Return a freshly rebuilt self summary after the original gate passes."""
+    result = verify_self(summary, upstream_commit)
+    if not result["ok"]:
+        raise ValueError("self summary failed verification: " + "; ".join(result["errors"]))
+    cases_by_id = {case["id"]: case for case in summary["cases"]}
+    cases: list[dict[str, Any]] = []
+    for case_id, spec in SELF_CASES.items():
+        case = cases_by_id[case_id]
+        item: dict[str, Any] = {
+            "id": case_id,
+            "kind": spec["kind"],
+            "engine": spec["engine"],
+            "entry": spec["entry"],
+            "status": "PASS",
+            "classification": spec["classification"],
+        }
+        if spec["kind"] == "positive":
+            item.update({
+                "expected_chapter_count": spec["chapter_count"],
+                "expected_marker_count": spec["marker_count"],
+                "chapter_count": spec["chapter_count"],
+                "chapter_positions": ["early", "mid", "late"],
+                "content_markers_matched": spec["marker_count"],
+            })
+        else:
+            item.update({
+                "expected_classification": spec["classification"],
+                "expected_stage": spec["stage"],
+                "observed_stage": spec["stage"],
+                "required_request_hits_matched": True,
+            })
+        duration = case.get("duration_ms")
+        if isinstance(duration, int) and not isinstance(duration, bool) and duration >= 0:
+            item["duration_ms"] = duration
+        cases.append(item)
+    positive = [case for case in cases if case["kind"] == "positive"]
+    negative = [case for case in cases if case["kind"] == "negative"]
+    return {
+        "schema_version": 2,
+        "phase": "self",
+        "generated_at": _copy_generated_at(summary),
+        "upstream_commit": upstream_commit,
+        "device": _copy_device(summary),
+        "summary": {
+            "self_total": len(cases),
+            "positive_passed": len(positive),
+            "negative_passed": len(negative),
+        },
+        "only_summary_no_content": True,
+        "cases": cases,
+    }
+
+
+def sanitize_samples(
+    summary: dict[str, Any],
+    plan: Any,
+    upstream_commit: str,
+    expected_samples: int | None = None,
+) -> dict[str, Any]:
+    """Return a freshly rebuilt external summary only after its gate passes."""
+    result = verify_samples(summary, plan, upstream_commit, expected_samples)
+    if not result["ok"]:
+        raise ValueError("sample summary failed verification: " + "; ".join(result["errors"]))
+    plan_items = _extract_plan_samples(plan)
+    cases_by_id = {case["id"]: case for case in summary["cases"]}
+    clean_cases: list[dict[str, Any]] = []
+    for planned in plan_items:
+        case = cases_by_id[planned["id"]]
+        item: dict[str, Any] = {
+            "id": planned["id"],
+            "kind": "sample",
+            "planned_entry": case["planned_entry"],
+            "planned_mode": case["planned_mode"],
+            "entry": case["entry"],
+            "mode": case["mode"],
+            "observed_modes": list(case["observed_modes"]),
+            "verification": case["verification"],
+            "path_verified": case["path_verified"],
+            "status": case["status"],
+            "classification": case["classification"],
+        }
+        stage = case.get("stage")
+        if isinstance(stage, str):
+            item["stage"] = stage
+        chapter_count = case.get("chapter_count")
+        if isinstance(chapter_count, int) and not isinstance(chapter_count, bool) and chapter_count >= 0:
+            item["chapter_count"] = chapter_count
+        positions = case.get("chapter_positions")
+        if isinstance(positions, list) and all(
+            isinstance(p, str) and p in {"early", "mid", "late"} for p in positions
+        ):
+            item["chapter_positions"] = list(positions)
+        quality = case.get("content_quality")
+        if isinstance(quality, dict):
+            item["content_quality"] = {p: quality[p] for p in ("early", "mid", "late")}
+        duration = case.get("duration_ms")
+        if isinstance(duration, int) and not isinstance(duration, bool) and duration >= 0:
+            item["duration_ms"] = duration
+        clean_cases.append(item)
+    return {
+        "schema_version": 2,
+        "phase": "external",
+        "generated_at": _copy_generated_at(summary),
+        "upstream_commit": upstream_commit,
+        "device": _copy_device(summary),
+        "isolation": {
+            "external_mode": True,
+            "system_proxy_direct": True,
+            "host_canary_blocked": True,
+            "network_policy_verified": True,
+        },
+        "summary": {
+            "sample_total": len(clean_cases),
+            "sample_passed": sum(1 for c in clean_cases if c["status"] == "PASS"),
+            "sample_failed": sum(1 for c in clean_cases if c["status"] == "FAIL"),
+            "sample_verified": sum(1 for c in clean_cases if c["path_verified"] is True),
+            "sample_unverified": sum(1 for c in clean_cases if c["path_verified"] is False),
+        },
+        "only_summary_no_content": True,
+        "cases": clean_cases,
+    }
+
+
 def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_json_atomic(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -830,12 +1016,22 @@ def main(argv: list[str] | None = None) -> int:
     verify_self_parser.add_argument("--summary", type=Path, required=True)
     verify_self_parser.add_argument("--upstream-commit", required=True)
     verify_self_parser.add_argument("--output", type=Path)
+    verify_self_parser.add_argument(
+        "--sanitized-summary",
+        type=Path,
+        help="write a freshly rebuilt whitelist-only summary only when the gate passes",
+    )
     verify_samples_parser = sub.add_parser("verify-samples", help="gate the external sample summary")
     verify_samples_parser.add_argument("--summary", type=Path, required=True)
     verify_samples_parser.add_argument("--plan", type=Path, required=True)
     verify_samples_parser.add_argument("--upstream-commit", required=True)
     verify_samples_parser.add_argument("--expected-samples", type=int)
     verify_samples_parser.add_argument("--output", type=Path)
+    verify_samples_parser.add_argument(
+        "--sanitized-summary",
+        type=Path,
+        help="write a freshly rebuilt whitelist-only summary only when the gate passes",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "select":
@@ -855,17 +1051,35 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     summary = _load_json(args.summary)
+    sanitized: dict[str, Any] | None = None
     if args.command == "verify-self":
         result = verify_self(summary, args.upstream_commit)
+        if args.sanitized_summary and result["ok"]:
+            try:
+                sanitized = sanitize_self(summary, args.upstream_commit)
+            except ValueError as exc:
+                result = {**result, "ok": False, "errors": list(result["errors"]) + [str(exc)]}
     else:
         plan = _load_json(args.plan)
         result = verify_samples(
             summary, plan, args.upstream_commit, args.expected_samples
         )
+        if args.sanitized_summary and result["ok"]:
+            try:
+                sanitized = sanitize_samples(
+                    summary, plan, args.upstream_commit, args.expected_samples
+                )
+            except ValueError as exc:
+                result = {**result, "ok": False, "errors": list(result["errors"]) + [str(exc)]}
+
+    if args.sanitized_summary:
+        if result["ok"] and sanitized is not None:
+            _write_json_atomic(args.sanitized_summary, sanitized)
+        else:
+            args.sanitized_summary.unlink(missing_ok=True)
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text + "\n", encoding="utf-8")
+        _write_json_atomic(args.output, result)
     print(text)
     return 0 if result["ok"] else 1
 

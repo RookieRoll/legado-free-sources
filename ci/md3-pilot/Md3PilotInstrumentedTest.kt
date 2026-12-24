@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.gson.JsonElement
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.BookInfoRule
@@ -17,6 +16,7 @@ import io.legado.app.exception.ContentEmptyException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.exception.TocEmptyException
 import io.legado.app.model.webBook.WebBook
+import io.legado.app.pilot.PilotProbe
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -58,23 +58,8 @@ private const val DEFAULT_KEYWORD = "诡秘之主"
 private const val QUALITY_MIN_CHARS = 100
 private const val QUALITY_MIN_UNIQUE = 20
 private val SAMPLE_MODES = setOf("static", "js", "webview")
-private val JS_ALWAYS_FIELDS = setOf("webJs", "formatJs", "preUpdateJs", "bodyJs", "callBackJs")
-private val URL_OPTION_START = Regex(",\\s*\\{")
-private val TEMPLATE_EXPRESSION = Regex("\\{\\{(.*?)\\}\\}", RegexOption.DOT_MATCHES_ALL)
-private val SIMPLE_TEMPLATE = Regex(
-    "^\\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*\\s*$"
-)
 
 private class PilotRejection(val category: String) : Exception(category)
-
-private data class UrlFeatures(
-    val webview: Boolean = false,
-    val js: Boolean = false,
-    val ambiguous: Boolean = false,
-) {
-    fun merge(other: UrlFeatures) =
-        UrlFeatures(webview || other.webview, js || other.js, ambiguous || other.ambiguous)
-}
 
 private data class SamplePathResult(
     val entry: String,
@@ -385,141 +370,42 @@ private val webExplorePage = """
     </script></body></html>
 """.trimIndent()
 
-private fun hasJsMarker(value: String): Boolean {
-    val lower = value.lowercase(Locale.US)
-    if (lower.contains("@js:") || lower.contains("<js>")) return true
-    for (match in TEMPLATE_EXPRESSION.findAll(value)) {
-        if (!SIMPLE_TEMPLATE.matches(match.groupValues[1])) return true
-    }
-    return false
-}
-
-private fun urlOption(raw: String): JSONObject? {
-    val match = URL_OPTION_START.find(raw) ?: return null
-    return runCatching { JSONObject(raw.substring(match.range.last)) }.getOrNull()
-}
-
-private fun urlFeatures(raw: String?): UrlFeatures {
-    if (raw.isNullOrBlank()) return UrlFeatures()
-    var webview = false
-    var js = hasJsMarker(raw)
-    var ambiguous = false
-    if (URL_OPTION_START.containsMatchIn(raw)) {
-        val option = urlOption(raw)
-        if (option == null) {
-            if (raw.contains("webView", ignoreCase = true) ||
-                raw.contains("bodyJs", ignoreCase = true) ||
-                raw.contains("\"js\"", ignoreCase = true)
-            ) {
-                ambiguous = true
-            }
-        } else {
-            val webValue = option.opt("webView")
-            webview = when (webValue) {
-                is Boolean -> webValue
-                is Number -> webValue.toInt() == 1
-                is String -> webValue.trim().equals("true", ignoreCase = true) || webValue.trim() == "1"
-                else -> false
-            }
-            val jsOption = option.opt("js")
-            val bodyJsOption = option.opt("bodyJs")
-            if ((jsOption is String && jsOption.isNotBlank()) ||
-                (bodyJsOption is String && bodyJsOption.isNotBlank())
-            ) {
-                js = true
-            }
-        }
-    }
-    return UrlFeatures(webview = webview, js = js, ambiguous = ambiguous)
-}
-
-private fun ruleFeatures(rule: Any?): UrlFeatures {
-    if (rule == null) return UrlFeatures()
-    var result = UrlFeatures()
-    fun visit(element: JsonElement, key: String?) {
-        when {
-            element.isJsonObject -> {
-                for (entry in element.asJsonObject.entrySet()) {
-                    visit(entry.value, entry.key)
-                }
-            }
-            element.isJsonArray -> {
-                for (item in element.asJsonArray) visit(item, null)
-            }
-            element.isJsonPrimitive -> {
-                val primitive = element.asJsonPrimitive
-                if (primitive.isString) {
-                    val value = primitive.asString
-                    if (key in JS_ALWAYS_FIELDS && value.isNotBlank()) {
-                        result = result.merge(UrlFeatures(js = true))
-                    }
-                    result = result.merge(urlFeatures(value))
-                }
-            }
-        }
-    }
-    visit(GSON.toJsonTree(rule), null)
-    return result
-}
-
-private fun sampleStageFeatures(sample: SampleSpec): Map<String, UrlFeatures> {
-    val source = sample.source
-    val search = urlFeatures(source.searchUrl).merge(ruleFeatures(source.ruleSearch))
-    val exploreRule = if (source.ruleExplore?.bookList.isNullOrBlank()) {
-        source.ruleSearch
-    } else {
-        source.ruleExplore
-    }
-    val explore = urlFeatures(sample.exploreUrl).merge(ruleFeatures(exploreRule))
-    return mapOf(
-        "search" to search,
-        "explore" to explore,
-        "detail" to ruleFeatures(source.ruleBookInfo),
-        "toc" to ruleFeatures(source.ruleToc),
-        "content" to ruleFeatures(source.ruleContent),
-    )
-}
-
 private class PathTracker(
     private val plannedEntry: String,
     private val plannedMode: String,
-    private val stageFeatures: Map<String, UrlFeatures>,
 ) {
     private val stages = LinkedHashSet<String>()
     private var actualEntry = "unverified"
-    private var webview = false
-    private var js = false
-    private var ambiguous = false
-
-    private fun add(features: UrlFeatures) {
-        webview = webview || features.webview
-        js = js || features.js
-        ambiguous = ambiguous || features.ambiguous
-    }
 
     fun beginEntry(entry: String) {
         actualEntry = entry
-        observe(entry)
+        stages.add(entry)
     }
 
-    fun observe(stage: String, extraUrl: String? = null) {
+    fun observe(stage: String) {
         stages.add(stage)
-        add(stageFeatures[stage] ?: UrlFeatures())
-        if (!extraUrl.isNullOrBlank()) add(urlFeatures(extraUrl))
     }
 
-    fun snapshot(): SamplePathResult {
+    fun snapshot(observed: List<String>): SamplePathResult {
         if (stages.isEmpty()) {
             return SamplePathResult(actualEntry, "unverified", emptyList(), false)
         }
         val modes = ArrayList<String>()
-        if (webview) modes.add("webview")
-        if (js) modes.add("js")
+        if (observed.contains("webview")) modes.add("webview")
+        if (observed.contains("js")) modes.add("js")
         if (modes.isEmpty()) modes.add("static")
         val primary = modes.first()
-        val verified = actualEntry == plannedEntry && !ambiguous && primary == plannedMode
+        // Mode evidence comes only from the pinned upstream observation points.
+        // A configured branch that never ran is deliberately reported as static.
+        val verified = actualEntry == plannedEntry && primary == plannedMode
         return SamplePathResult(actualEntry, primary, modes, verified)
     }
+}
+
+private fun sampleOutcome(pathVerified: Boolean, qualityGood: Boolean): Pair<String, String> = when {
+    !pathVerified -> "UNVERIFIED" to "PATH_UNVERIFIED"
+    !qualityGood -> "FAIL" to "CONTENT_QUALITY_LOW"
+    else -> "PASS" to "OK"
 }
 
 private fun assessContentQuality(content: String): String {
@@ -780,6 +666,63 @@ class Md3PilotInstrumentedTest {
             val books = WebBook.searchBookAwait(source, "NEGQ")
             requirePilot(books.isNotEmpty(), "SEARCH_EMPTY")
         }
+    }
+
+    @Test
+    fun path_observation_guard_counterexamples() {
+        val sourceKey = Any()
+        // Configured JS/WebView must not be counted before an actual hook runs.
+        val untakenToken = PilotProbe.beginSample(sourceKey)
+        val untakenTracker = PathTracker("search", "js")
+        untakenTracker.beginEntry("search")
+        untakenTracker.observe("search")
+        untakenTracker.observe("toc")
+        val untakenPath = untakenTracker.snapshot(PilotProbe.finishSample(untakenToken))
+        requirePilot(!untakenPath.verified, "GUARD_UNTAKEN_JS_ACCEPTED")
+        requirePilot(untakenPath.observedModes == listOf("static"), "GUARD_UNTAKEN_JS_MODE")
+
+        // Failure before WebView execution must leave the path unverified.
+        val failedToken = PilotProbe.beginSample(sourceKey)
+        val failedTracker = PathTracker("search", "webview")
+        failedTracker.beginEntry("search")
+        val failedPath = failedTracker.snapshot(PilotProbe.finishSample(failedToken))
+        requirePilot(!failedPath.verified, "GUARD_EARLY_FAILURE_ACCEPTED")
+        requirePilot(failedPath.observedModes == listOf("static"), "GUARD_EARLY_FAILURE_MODE")
+        requirePilot(
+            sampleOutcome(failedPath.verified, qualityGood = true) == ("UNVERIFIED" to "PATH_UNVERIFIED"),
+            "GUARD_EARLY_FAILURE_OUTCOME",
+        )
+
+        // An event carrying the active sample token is accepted and keeps precedence.
+        val liveToken = PilotProbe.beginSample(sourceKey)
+        requirePilot(PilotProbe.capture(sourceKey) == liveToken, "GUARD_CAPTURE_MISMATCH")
+        val liveTracker = PathTracker("search", "js")
+        liveTracker.beginEntry("search")
+        PilotProbe.recordJs(liveToken)
+        val livePath = liveTracker.snapshot(PilotProbe.finishSample(liveToken))
+        requirePilot(livePath.verified && livePath.mode == "js", "GUARD_LIVE_JS_REJECTED")
+
+        // A late event from the previous sample must not contaminate the next one,
+        // even when both samples reuse the same source object.
+        val previousToken = PilotProbe.beginSample(sourceKey)
+        PilotProbe.recordWebView(previousToken)
+        requirePilot(
+            PilotProbe.finishSample(previousToken) == listOf("webview"),
+            "GUARD_PREVIOUS_EVENT_LOST",
+        )
+        val nextToken = PilotProbe.beginSample(sourceKey)
+        val nextTracker = PathTracker("search", "webview")
+        nextTracker.beginEntry("search")
+        requirePilot(PilotProbe.capture(Any()) == null, "GUARD_CAPTURE_OTHER_SOURCE")
+        PilotProbe.recordWebView(previousToken)
+        val nextPath = nextTracker.snapshot(PilotProbe.finishSample(nextToken))
+        requirePilot(!nextPath.verified, "GUARD_STALE_EVENT_ACCEPTED")
+        requirePilot(nextPath.observedModes == listOf("static"), "GUARD_STALE_EVENT_MODE")
+
+        // Outside an active sample, captures and late/duplicate records are inert.
+        requirePilot(PilotProbe.capture(sourceKey) == null, "GUARD_CAPTURE_OUTSIDE_SAMPLE")
+        PilotProbe.recordJs(nextToken)
+        requirePilot(PilotProbe.finishSample(nextToken).isEmpty(), "GUARD_FINISH_REPLAYED_EVENT")
     }
 
     private fun base(): String = "http://127.0.0.1:${server.port}"
@@ -1186,19 +1129,24 @@ private suspend fun executeSampleChain(
 ): SampleChainStats {
     val entry = sample.entry
     stage[0] = entry
-    tracker.beginEntry(entry)
     val books = when (entry) {
-        "search" -> WebBook.searchBookAwait(sample.source, sample.keyword)
-        "explore" -> WebBook.exploreBookAwait(sample.source, sample.exploreUrl)
+        "search" -> {
+            tracker.beginEntry(entry)
+            WebBook.searchBookAwait(sample.source, sample.keyword)
+        }
+        "explore" -> {
+            tracker.beginEntry(entry)
+            WebBook.exploreBookAwait(sample.source, sample.exploreUrl)
+        }
         else -> throw PilotRejection("UNSUPPORTED_ENTRY")
     }
     requirePilot(books.isNotEmpty(), if (entry == "search") "SEARCH_EMPTY" else "EXPLORE_EMPTY")
     val book = books.first().toBook()
     stage[0] = "detail"
-    tracker.observe("detail", book.bookUrl)
+    tracker.observe("detail")
     WebBook.getBookInfoAwait(sample.source, book)
     stage[0] = "toc"
-    tracker.observe("toc", book.tocUrl)
+    tracker.observe("toc")
     val chapters = WebBook.getChapterListAwait(sample.source, book).getOrElse { throw it }
     requirePilot(chapters.size >= 3, "TOC_TOO_SHORT")
     val picks = listOf(
@@ -1212,7 +1160,7 @@ private suspend fun executeSampleChain(
         val chapter = chapters[index]
         val nextChapterUrl = chapters.getOrNull(index + 1)?.url
         stage[0] = "content"
-        tracker.observe("content", chapter.url)
+        tracker.observe("content")
         val content = WebBook.getContentAwait(
             bookSource = sample.source,
             book = book,
@@ -1232,56 +1180,23 @@ private suspend fun executeSampleChain(
 private fun runSample(sample: SampleSpec) {
     val started = SystemClock.elapsedRealtime()
     val stage = arrayOf("not_started")
-    val tracker = PathTracker(sample.entry, sample.mode, sampleStageFeatures(sample))
+    val token = PilotProbe.beginSample(sample.source)
+    val tracker = PathTracker(sample.entry, sample.mode)
+    var stats: SampleChainStats? = null
+    var failure: Throwable? = null
     try {
-        val stats = runBlocking {
+        stats = runBlocking {
             withTimeout(SAMPLE_TIMEOUT_MS) {
                 executeSampleChain(sample, tracker, stage)
             }
         }
-        val path = tracker.snapshot()
-        val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
-        val qualityGood = listOf("early", "mid", "late").all {
-            stats.contentQuality[it] == "GOOD"
-        }
-        val status: String
-        val classification: String
-        when {
-            !path.verified -> {
-                status = "UNVERIFIED"
-                classification = "PATH_UNVERIFIED"
-            }
-            !qualityGood -> {
-                status = "FAIL"
-                classification = "CONTENT_QUALITY_LOW"
-            }
-            else -> {
-                status = "PASS"
-                classification = "OK"
-            }
-        }
-        SampleRuntime.record(
-            SampleCase(
-                id = sample.id,
-                plannedEntry = sample.entry,
-                plannedMode = sample.mode,
-                entry = path.entry,
-                mode = path.mode,
-                observedModes = path.observedModes,
-                verification = verification,
-                pathVerified = path.verified,
-                status = status,
-                classification = classification,
-                stage = stage[0],
-                chapterCount = stats.chapterCount,
-                chapterPositions = stats.chapterPositions,
-                contentQuality = stats.contentQuality,
-                durationMs = SystemClock.elapsedRealtime() - started,
-            ),
-        )
     } catch (error: Throwable) {
-        val path = tracker.snapshot()
-        val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
+        failure = error
+    }
+    val path = tracker.snapshot(PilotProbe.finishSample(token))
+    val verification = if (path.verified) "VERIFIED" else "UNVERIFIED"
+    if (failure != null || stats == null) {
+        val error = failure ?: IllegalStateException("sample produced no result")
         SampleRuntime.record(
             SampleCase(
                 id = sample.id,
@@ -1298,7 +1213,32 @@ private fun runSample(sample: SampleSpec) {
                 durationMs = SystemClock.elapsedRealtime() - started,
             ),
         )
+        return
     }
+    val completed = stats!!
+    val qualityGood = listOf("early", "mid", "late").all {
+        completed.contentQuality[it] == "GOOD"
+    }
+    val (status, classification) = sampleOutcome(path.verified, qualityGood)
+    SampleRuntime.record(
+        SampleCase(
+            id = sample.id,
+            plannedEntry = sample.entry,
+            plannedMode = sample.mode,
+            entry = path.entry,
+            mode = path.mode,
+            observedModes = path.observedModes,
+            verification = verification,
+            pathVerified = path.verified,
+            status = status,
+            classification = classification,
+            stage = stage[0],
+            chapterCount = completed.chapterCount,
+            chapterPositions = completed.chapterPositions,
+            contentQuality = completed.contentQuality,
+            durationMs = SystemClock.elapsedRealtime() - started,
+        ),
+    )
 }
 
 @RunWith(AndroidJUnit4::class)
