@@ -708,7 +708,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("git status --porcelain=v1 -uall", publish)
         # One daily engine call: weekly/monthly sources are merged before the
         # single reusable full-validation call, with no parallel duplicate runs.
-        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 1)
+        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 2)
         self.assertNotIn("weekly-candidate-validation", automation)
         self.assertNotIn("monthly-history-validation", automation)
         self.assertIn("prepare-daily-candidates", automation)
@@ -735,6 +735,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("DEFAULT_ARTIFACT_SET_INCOMPLETE", publish)
         self.assertIn("publish_allowed", publish)
         self.assertIn("GUARD_PASSED", publish)
+        self.assertIn("daily-candidates-validation", automation)
+        self.assertIn("snapshot_mode: candidates_only", automation)
+        self.assertIn("CANDIDATE_COUNT", publish)
+        self.assertLess(
+            automation.index("  full-validation:\n"), automation.index("  daily-candidates-validation:\n")
+        )
+        self.assertLess(
+            automation.index("  daily-candidates-validation:\n"), automation.index("  publish:\n")
+        )
         self.assertIn("NO_CHANGES", publish)
         self.assertIn('if [ ${#CHANGED[@]} -gt 0 ]; then', publish)
         self.assertIn(': > "$RUNNER_TEMP/changed-files.txt"', publish)
@@ -779,7 +788,7 @@ class WorkflowContractTests(unittest.TestCase):
         # Both reusable-workflow callers grant the callee's actions: read for
         # same-run artifact access, without expanding top-level or write jobs.
         expected_action_jobs = {
-            "automation": {"full-validation", "prepare-daily-candidates"},
+            "automation": {"full-validation", "daily-candidates-validation", "prepare-daily-candidates"},
             "trial": {"full-validation", "prepare-candidates"},
         }
         for path, label in (
@@ -996,8 +1005,9 @@ class WorkflowContractTests(unittest.TestCase):
         )[0]
         self.assertIn("needs.monthly-history.result == 'success'", monthly_download)
         self.assertIn("WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}", prepare)
-        # Still exactly one official-engine validation call and schedule-only publish.
-        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 1)
+        # Base validation starts immediately; candidate-only validation is a
+        # second reusable call after same-day merge/dedupe.  Publish stays unique.
+        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 2)
         publish = job_block(automation, "publish")
         self.assertIn("github.event_name == 'schedule'", publish)
         self.assertNotIn("resume_artifact", publish)
@@ -1063,7 +1073,11 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertIn("needs.plan.result == 'success'", prepare)
                     self.assertIn("always()", full)
                     self.assertIn("needs.plan.outputs.has_full == 'true'", full)
-                    self.assertIn("needs.prepare-daily-candidates.result == 'success'", full)
+                    self.assertNotIn("needs.prepare-daily-candidates", full)
+                    candidate = job_block(text, "daily-candidates-validation")
+                    self.assertIn("needs.prepare-daily-candidates.result == 'success'", candidate)
+                    self.assertIn("snapshot_mode: candidates_only", candidate)
+                    self.assertIn("candidate_count != '0'", candidate)
                     self.assertIn("always()", publish)
                     self.assertIn("needs.plan.result == 'success'", publish)
                     self.assertIn("github.event_name == 'schedule'", publish)

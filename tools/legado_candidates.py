@@ -230,6 +230,8 @@ def prepare_candidate_extension(
     source_meta_path: Path,
     kind: str,
     history_recovery: dict[str, Any] | None = None,
+    *,
+    candidates_only: bool = False,
 ) -> tuple[list[Any], dict[str, Any]]:
     """Build an extended-snapshot candidate list using existing strict gates.
 
@@ -321,21 +323,41 @@ def prepare_candidate_extension(
         seen_keys.update(keys)
         seen_urls.add(url)
 
-    candidate_snapshot = copy.deepcopy(base_snapshot) + [source for source, _ in candidates]
-    candidate_meta = [
-        {
-            "candidate_id": _candidate_id(source, item, offset),
-            "candidate_index": len(base_snapshot) + offset,
-            "entry": md3_pilot._choose_entry(source)[0],
-            "mode": md3_pilot._mode_for_entry(source, *md3_pilot._choose_entry(source))[0],
-            "origins": _normalize_origins(item, [{"kind": kind, "origin": f"{kind}_source"}]),
-        }
-        for offset, (source, item) in enumerate(candidates)
-    ]
+    if candidates_only:
+        # Split validation: candidates are tested as an independent frozen set
+        # with local indices 0..M-1; global snapshot position is recorded for
+        # later deterministic combine with the independently tested base set.
+        candidate_snapshot = [copy.deepcopy(source) for source, _ in candidates]
+        candidate_meta = [
+            {
+                "candidate_id": _candidate_id(source, item, offset),
+                "candidate_index": offset,
+                "global_snapshot_index": len(base_snapshot) + offset,
+                "entry": md3_pilot._choose_entry(source)[0],
+                "mode": md3_pilot._mode_for_entry(source, *md3_pilot._choose_entry(source))[0],
+                "origins": _normalize_origins(item, [{"kind": kind, "origin": f"{kind}_source"}]),
+            }
+            for offset, (source, item) in enumerate(candidates)
+        ]
+        snapshot_mode = "candidates_only"
+    else:
+        candidate_snapshot = copy.deepcopy(base_snapshot) + [source for source, _ in candidates]
+        candidate_meta = [
+            {
+                "candidate_id": _candidate_id(source, item, offset),
+                "candidate_index": len(base_snapshot) + offset,
+                "entry": md3_pilot._choose_entry(source)[0],
+                "mode": md3_pilot._mode_for_entry(source, *md3_pilot._choose_entry(source))[0],
+                "origins": _normalize_origins(item, [{"kind": kind, "origin": f"{kind}_source"}]),
+            }
+            for offset, (source, item) in enumerate(candidates)
+        ]
+        snapshot_mode = "extended"
     candidate_raw = _json_bytes(candidate_snapshot)
     manifest: dict[str, Any] = {
         "schema_version": 1,
         "kind": f"legado-candidate-{kind}",
+        "snapshot_mode": snapshot_mode,
         "base_snapshot_sha256": base_sha,
         "base_total_sources": len(base_snapshot),
         "source_export_sha256": _sha256_bytes(source_export_raw),
@@ -597,13 +619,18 @@ def validate_candidate_package(
     """
     if kind not in CANDIDATE_KINDS:
         raise ValueError("unsupported candidate kind")
-    candidate_snapshot, recomputed = prepare_candidate_extension(
-        base_snapshot_path, source_export_path, source_meta_path, kind
-    )
     manifest = json.loads(Path(manifest_path).read_text("utf-8"))
+    snapshot_mode = manifest.get("snapshot_mode", "extended")
+    if snapshot_mode not in ("extended", "candidates_only"):
+        raise ValueError("CANDIDATE_MANIFEST_UNKNOWN_SNAPSHOT_MODE")
+    candidate_snapshot, recomputed = prepare_candidate_extension(
+        base_snapshot_path, source_export_path, source_meta_path, kind,
+        candidates_only=(snapshot_mode == "candidates_only"),
+    )
     for field in (
         "schema_version",
         "kind",
+        "snapshot_mode",
         "base_snapshot_sha256",
         "source_export_sha256",
         "source_meta_sha256",
@@ -635,14 +662,23 @@ def validate_candidate_package(
         raise ValueError("CANDIDATE_RESULTS_TOTAL_MISMATCH")
     # Full schema/case validation: the candidate run must pass the same merge gate.
     legado_full.merge_results(candidate_snapshot, candidate_sha, results_doc)
+    shard_errors = legado_full.shard_gate_errors(gate)
+    if shard_errors:
+        raise ValueError("CANDIDATE_GATE_SHARDS_FAILED: " + ",".join(shard_errors))
     by_index = {entry["snapshot_index"]: entry for entry in results_doc["results"]}
-    base_len = len(candidate_snapshot) - len(recomputed["candidates"])
+    if snapshot_mode == "candidates_only":
+        base_len = 0
+        base_entries: list[dict[str, Any]] = []
+        candidate_base_index = 0
+    else:
+        base_len = len(candidate_snapshot) - len(recomputed["candidates"])
+        base_entries = [copy.deepcopy(by_index[index]) for index in range(base_len)]
+        candidate_base_index = base_len
     meta_by_index = {item["candidate_index"]: item for item in manifest.get("candidates", [])}
-    base_entries = [copy.deepcopy(by_index[index]) for index in range(base_len)]
     accepted: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
     for offset in range(len(recomputed["candidates"])):
-        index = base_len + offset
+        index = candidate_base_index + offset
         source = candidate_snapshot[index]
         entry = by_index.get(index)
         info = meta_by_index.get(index) or recomputed["candidates"][offset]
@@ -671,6 +707,7 @@ def validate_candidate_package(
             })
     return {
         "kind": kind,
+        "snapshot_mode": snapshot_mode,
         "manifest": manifest,
         "candidate_sha256": candidate_sha,
         "base_len": base_len,
@@ -981,6 +1018,8 @@ def main(argv: list[str] | None = None) -> int:
     prep.add_argument("--manifest", type=Path, required=True)
     prep.add_argument("--history-coverage", type=Path)
     prep.add_argument("--history-recovery", type=Path)
+    prep.add_argument("--candidates-only", action="store_true",
+                      help="only append selected new candidates as an independent snapshot (split validation)")
 
     merge = sub.add_parser("merge-sources", help="collect weekly/monthly sources with origin records")
     merge.add_argument("--output-dir", type=Path, required=True)
@@ -1017,14 +1056,14 @@ def main(argv: list[str] | None = None) -> int:
             history_recovery = json.loads(Path(args.history_recovery).read_text("utf-8"))
         snapshot, manifest = prepare_candidate_extension(
             args.base_snapshot, args.source_export, args.source_meta, args.kind,
-            history_recovery=history_recovery,
+            history_recovery=history_recovery, candidates_only=args.candidates_only,
         )
         args.out_snapshot.parent.mkdir(parents=True, exist_ok=True)
         args.out_snapshot.write_bytes(_json_bytes(snapshot))
         _write_json(args.manifest, manifest)
         if args.history_coverage is not None:
             _write_json(args.history_coverage, history_coverage_report(args.base_dir, manifest))
-        print(json.dumps({k: manifest[k] for k in ("kind", "base_total_sources", "candidate_count", "total_sources", "snapshot_sha256", "rejected_reasons")}, ensure_ascii=False, indent=2))
+        print(json.dumps({k: manifest[k] for k in ("kind", "snapshot_mode", "base_total_sources", "candidate_count", "total_sources", "snapshot_sha256", "rejected_reasons")}, ensure_ascii=False, indent=2))
         return 0
     if args.command == "merge-sources":
         if not (len(args.source_kind) == len(args.source_export) == len(args.source_meta)):

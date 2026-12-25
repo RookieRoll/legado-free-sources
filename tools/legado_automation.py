@@ -288,6 +288,27 @@ def _validate_base_gate_and_results(
         raise ValueError("FULL_GATE_SNAPSHOT_MISMATCH")
     if gate.get("upstream_commit") != results.get("upstream_commit"):
         raise ValueError("FULL_GATE_UPSTREAM_MISMATCH")
+    shard_errors = legado_full.shard_gate_errors(gate)
+    if shard_errors:
+        raise ValueError("FULL_GATE_SHARDS_FAILED: " + ",".join(shard_errors))
+    context = gate.get("context")
+    if context is not None:
+        allowed_context = {
+            "collection", "git_commit", "upstream_commit", "snapshot_sha256",
+            "plan_sha256", "run_id", "run_attempt", "frozen_at",
+        }
+        if not isinstance(context, dict) or set(context) - allowed_context:
+            raise ValueError("FULL_GATE_CONTEXT_INVALID")
+        if context.get("snapshot_sha256") != base_sha:
+            raise ValueError("FULL_GATE_CONTEXT_SNAPSHOT_MISMATCH")
+        if context.get("upstream_commit") != results.get("upstream_commit"):
+            raise ValueError("FULL_GATE_CONTEXT_UPSTREAM_MISMATCH")
+        if expected_git_commit and context.get("git_commit") != expected_git_commit:
+            raise ValueError("FULL_GATE_CONTEXT_GIT_COMMIT_MISMATCH")
+        if expected_run_id and str(context.get("run_id") or "") != str(expected_run_id):
+            raise ValueError("FULL_GATE_CONTEXT_RUN_ID_MISMATCH")
+        if expected_run_attempt and str(context.get("run_attempt") or "") != str(expected_run_attempt):
+            raise ValueError("FULL_GATE_CONTEXT_RUN_ATTEMPT_MISMATCH")
     for field in (
         "total_sources",
         "eligible_sources",
@@ -313,6 +334,10 @@ def prepare_publish_candidate(
     out_dir: Path,
     expected_base_sha: str | None = None,
     candidate_packages: list[dict[str, Any]] | None = None,
+    *,
+    expected_run_id: str = "",
+    expected_run_attempt: str = "",
+    expected_git_commit: str = "",
 ) -> dict[str, Any]:
     """Re-merge sanitized full results and write fixed-whitelist candidate files.
 
@@ -355,13 +380,35 @@ def prepare_publish_candidate(
             Path(package["results"]),
             Path(package["gate"]),
         )
-        final_snapshot, final_results, candidate_summary = legado_candidates.combine_tested_results(
-            snapshot, validated
-        )
-        final_sha = candidate_summary["published_snapshot_sha256"]
-        merged, report = legado_full.merge_results(final_snapshot, final_sha, final_results)
-        if len(merged) != len(final_snapshot):
-            raise ValueError("FULL_MERGE_CHANGED_SOURCE_COUNT")
+        if validated.get("snapshot_mode") == "candidates_only":
+            if results_path is None or gate_path is None:
+                raise ValueError("SPLIT_BASE_RESULTS_OR_GATE_MISSING")
+            base_results, base_gate = _validate_base_gate_and_results(
+                base_sha, snapshot, results_path, gate_path
+            )
+            final_snapshot, final_results, candidate_summary = legado_candidates.combine_candidate_results(
+                snapshot, base_results, [validated]
+            )
+            candidate_summary.update({
+                "mode": "split_base_plus_candidates",
+                "tested_existing_count": len(snapshot),
+                "tested_candidate_count": validated.get("tested_candidate_count", 0),
+                "candidate_count": validated.get("tested_candidate_count", 0),
+            })
+            final_sha = candidate_summary["extended_snapshot_sha256"]
+            merged, report = legado_full.merge_results(final_snapshot, final_sha, final_results)
+            if len(merged) != len(final_snapshot):
+                raise ValueError("FULL_MERGE_CHANGED_SOURCE_COUNT")
+        else:
+            if results_path is not None or gate_path is not None:
+                raise ValueError("LEGACY_CANDIDATE_PACKAGE_WITH_BASE_RESULTS_UNSUPPORTED")
+            final_snapshot, final_results, candidate_summary = legado_candidates.combine_tested_results(
+                snapshot, validated
+            )
+            final_sha = candidate_summary["published_snapshot_sha256"]
+            merged, report = legado_full.merge_results(final_snapshot, final_sha, final_results)
+            if len(merged) != len(final_snapshot):
+                raise ValueError("FULL_MERGE_CHANGED_SOURCE_COUNT")
     else:
         if results_path is None or gate_path is None:
             raise ValueError("FULL_RESULTS_OR_GATE_MISSING")
@@ -782,6 +829,9 @@ def main(argv: list[str] | None = None) -> int:
     prep_parser.add_argument("--gate", type=Path)
     prep_parser.add_argument("--out-dir", type=Path, required=True)
     prep_parser.add_argument("--expected-base-sha", default="")
+    prep_parser.add_argument("--expected-run-id", default="")
+    prep_parser.add_argument("--expected-run-attempt", default="")
+    prep_parser.add_argument("--expected-git-commit", default="")
     for flag in (
         "--candidate-results", "--candidate-gate", "--candidate-manifest",
         "--candidate-source-export", "--candidate-source-meta", "--candidate-kind",
@@ -858,8 +908,6 @@ def main(argv: list[str] | None = None) -> int:
             for idx in range(len(lists[0]))
         ]
         if packages:
-            if args.results is not None or args.gate is not None:
-                raise ValueError("candidate package already carries the single daily tested results/gate")
             if len(packages) != 1:
                 raise ValueError("SINGLE_DAILY_VALIDATION_REQUIRED")
         elif args.results is None or args.gate is None:
@@ -871,6 +919,9 @@ def main(argv: list[str] | None = None) -> int:
             args.out_dir,
             expected_base_sha=args.expected_base_sha or None,
             candidate_packages=packages or None,
+            expected_run_id=args.expected_run_id,
+            expected_run_attempt=args.expected_run_attempt,
+            expected_git_commit=args.expected_git_commit,
         )
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0

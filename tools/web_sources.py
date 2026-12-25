@@ -21,6 +21,10 @@ from legado_audit.cache import (
 from legado_audit.pipeline import analyze_candidates, select_best_per_site
 from legado_audit.publication import flagged, select
 from legado_audit.sites import site_key
+from legado_sharding import (
+    ConcurrencyGate, consolidate_attempt_cache, deterministic_partition,
+    deterministic_site_shards, merge_shard_audits, relay_payload,
+)
 from legado_audit.verifier import (
     HostCircuitBreaker, HostRateLimiter, HttpClient, Verifier, VerifyConfig,
 )
@@ -137,7 +141,8 @@ FEED_WORKERS = 4
 
 def collect(group, base_dir=".", *, client=None, limiter=None,
             breaker=None, failure_threshold=3, failure_cooldown=60.0,
-            feed_workers=None, slots=None):
+            feed_workers=None, slots=None, _links=None, _paths=None,
+            shard_id=None):
     """Fetch a feed group's list/directory on every run.
 
     List entries are the upstream source-of-truth and are never reused from a
@@ -152,6 +157,10 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
     cache_dir.mkdir(exist_ok=True, parents=True)
     feeds_path = cache_dir / f"{group}-feeds.json"
     records_path = cache_dir / f"{group}-records.json"
+    if _paths is not None:
+        feeds_path, records_path = (Path(item) for item in _paths)
+        feeds_path.parent.mkdir(parents=True, exist_ok=True)
+        records_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     if client is None:
         client = HttpClient(timeout=9, max_retries=0, min_interval=1, max_bytes=22_000_000,
@@ -167,8 +176,11 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
     workers = max(1, int(feed_workers)) if feed_workers is not None else max(1, default_workers)
     requests_before = getattr(client, "request_count", 0)
     records, audit = [], []
-    directory = _miao_directory(client) if group == "miao" else None
-    if group == "miao" and not directory.get("ok"):
+    if _links is not None:
+        directory = {"ok": True, "outcome": "ok", "links": dict(_links)}
+    else:
+        directory = _miao_directory(client) if group == "miao" else None
+    if group == "miao" and not directory.get("ok") and _links is None:
         # A failed dynamic directory is a channel-level failure.  Clear this
         # run's intermediates atomically so stale prior records cannot survive.
         _atomic_write_json(feeds_path, [])
@@ -191,7 +203,9 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
             },
             "elapsed_sec": round(time.monotonic() - started, 3),
         }
-    links = directory["links"] if group == "miao" else dict.fromkeys(FEEDS, "")
+    links = directory["links"] if _links is not None else (
+        directory["links"] if group == "miao" else dict.fromkeys(FEEDS, "")
+    )
     items = list(links.items())
     failure_counts = {}
 
@@ -420,9 +434,229 @@ def collect_all(base_dir=".", groups=("web", "miao"), workers=2,
     }
 
 
+def collect_all_sharded(base_dir=".", groups=("web", "miao"), workers=2,
+                        shard_count=6, max_total_concurrency=12,
+                        failure_threshold=3, failure_cooldown=60.0,
+                        feed_workers=None):
+    """Refresh dynamic directories once, spread feeds across bounded shards,
+    relay only sanitized audit summaries, and merge deterministically.
+
+    The shared semaphore caps active feed fetches (including coordination
+    headroom) at <= max_total_concurrency; shared HostRateLimiter and
+    HostCircuitBreaker enforce per-host rate limiting/fail-open deferral.
+    """
+    groups = tuple(groups)
+    shard_count = max(1, int(shard_count))
+    limit = max(1, min(int(max_total_concurrency), 12))
+    # Keep one slot of coordinator headroom when running multiple shards.
+    gate_limit = max(1, limit - 1) if shard_count > 1 else limit
+    gate = ConcurrencyGate(gate_limit)
+    limiter = HostRateLimiter(1.0)
+    breaker = HostCircuitBreaker(failure_threshold, failure_cooldown)
+    started = time.monotonic()
+    cache_dir = Path(base_dir) / "cache" / "web"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    shard_dir = cache_dir / "shards"
+    if shard_dir.exists():
+        import shutil
+        shutil.rmtree(shard_dir, ignore_errors=True)
+    shard_dir.mkdir(parents=True, exist_ok=True)
+    results: dict[str, dict] = {}
+    relay_by_group: dict[str, list[dict]] = {}
+    failures: list[str] = []
+    directory_requests = 0
+    links_by_group: dict[str, dict] = {}
+
+    if "miao" in groups:
+        directory_client = HttpClient(
+            timeout=9, max_retries=0, min_interval=1, max_bytes=22_000_000,
+            limiter=limiter, circuit_breaker=breaker,
+            failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
+        )
+        with gate:
+            directory = _miao_directory(directory_client)
+        directory_requests = int(getattr(directory_client, "request_count", 0))
+        if directory.get("ok"):
+            links_by_group["miao"] = directory["links"]
+        else:
+            results["miao"] = {
+                "group": "miao", "ok": False, "cached": False, "list_refreshed": False,
+                "directory_ok": False,
+                "directory_outcome": directory.get("outcome") or "directory_failed",
+                "directory_status": directory.get("status"),
+                "directory_error_type": directory.get("error_type") or "",
+                "requests": directory_requests,
+                "feeds": 0, "records": 0, "ok_feeds": 0, "empty_feeds": 0,
+                "failed_feeds": 0, "excluded_feeds": 0, "attempted_feeds": 0,
+                "failed_feeds_request": 0, "failed_feeds_truncated": 0,
+                "failed_feeds_decode": 0, "failed_feeds_parse": 0,
+                "failed_feeds_invalid_shape": 0, "failed_directories": 1,
+                "failure_counts": {"directory_" + str(directory.get("outcome") or "failed"): 1},
+                "elapsed_sec": round(time.monotonic() - started, 3),
+                "shards": 0, "shard_count": shard_count,
+            }
+            failures.append("miao")
+    if "web" in groups:
+        links_by_group["web"] = dict.fromkeys(FEEDS, "")
+
+    tasks = []
+    for group, links in links_by_group.items():
+        chunks = deterministic_partition(list(links.items()), shard_count)
+        for index, chunk in enumerate(chunks, 1):
+            shard_id = f"{group}-shard-{index:02d}"
+            tasks.append((
+                group, shard_id, chunk,
+                (shard_dir / f"{group}-{index:02d}-feeds.json",
+                 shard_dir / f"{group}-{index:02d}-records.json"),
+            ))
+    shard_errors: dict[str, list[str]] = {}
+    shard_stats: dict[str, list[dict]] = {group: [] for group in links_by_group}
+    if tasks:
+        pool_workers = max(1, min(len(tasks), gate_limit))
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futures = []
+            for group, shard_id, chunk, paths in tasks:
+                kwargs = dict(
+                    limiter=limiter, breaker=breaker,
+                    failure_threshold=failure_threshold,
+                    failure_cooldown=failure_cooldown,
+                    slots=gate, _links=dict(chunk), _paths=paths, shard_id=shard_id,
+                )
+                if feed_workers is not None:
+                    kwargs["feed_workers"] = feed_workers
+                futures.append((group, shard_id, pool.submit(collect, group, base_dir, **kwargs)))
+            for group, shard_id, future in futures:
+                try:
+                    item = future.result()
+                    if not isinstance(item, dict):
+                        raise ValueError("INVALID_COLLECT_RESULT")
+                    shard_stats[group].append(item)
+                except Exception as exc:
+                    shard_errors.setdefault(group, []).append(
+                        f"{shard_id}:{type(exc).__name__.upper()}"
+                    )
+
+    for group, links in links_by_group.items():
+        expected_urls = list(links.keys())
+        if shard_errors.get(group):
+            failures.append(group)
+            results[group] = {
+                "group": group, "ok": False, "cached": False, "list_refreshed": True,
+                "directory_ok": True, "requests": sum(int(s.get("requests") or 0) for s in shard_stats[group]),
+                "feeds": 0, "records": 0, "ok_feeds": 0, "empty_feeds": 0,
+                "failed_feeds": 0, "excluded_feeds": 0, "attempted_feeds": 0,
+                "failed_feeds_request": 0, "failed_feeds_truncated": 0,
+                "failed_feeds_decode": 0, "failed_feeds_parse": 0,
+                "failed_feeds_invalid_shape": 0, "failed_directories": 0,
+                "failure_counts": {}, "elapsed_sec": round(time.monotonic() - started, 3),
+                "shards": len(shard_stats[group]), "shard_count": shard_count,
+                "shard_errors": list(shard_errors[group]),
+            }
+            continue
+        chunks = deterministic_partition(expected_urls, shard_count)
+        audited_shards: list[list[dict]] = []
+        merged_records: list[dict] = []
+        relay_rows: list[dict] = []
+        failure_counts: dict[str, int] = {}
+        index = 0
+        for chunk in chunks:
+            index += 1
+            feeds_file = shard_dir / f"{group}-{index:02d}-feeds.json"
+            records_file = shard_dir / f"{group}-{index:02d}-records.json"
+            rows = json.loads(feeds_file.read_text("utf-8")) if feeds_file.is_file() else []
+            recs = json.loads(records_file.read_text("utf-8")) if records_file.is_file() else []
+            audited_shards.append(rows)
+            merged_records.extend(recs)
+            for row in rows:
+                if row.get("outcome") in _FEED_FAILURE_OUTCOMES:
+                    outcome = row["outcome"]
+                    failure_counts[outcome] = failure_counts.get(outcome, 0) + 1
+            relay_rows.append(relay_payload(f"{group}-shard-{index:02d}", rows, len(recs)))
+        merged_audit = merge_shard_audits(
+            audited_shards, [redact_url(url) for url in expected_urls]
+        )
+        _atomic_write_json(cache_dir / f"{group}-feeds.json", merged_audit)
+        _atomic_write_json(cache_dir / f"{group}-records.json", merged_records)
+        # Only sanitized relay documents are retained for observability; raw
+        # shard record copies are removed after the deterministic merge.
+        _atomic_write_json(
+            cache_dir / f"{group}-shards.json",
+            {"schema_version": 1, "kind": "legado-feed-shard-relays", "shards": relay_rows},
+        )
+        for chunk_index in range(1, len(chunks) + 1):
+            for stem in ("feeds", "records"):
+                try:
+                    (shard_dir / f"{group}-{chunk_index:02d}-{stem}.json").unlink()
+                except FileNotFoundError:
+                    pass
+        ok_feeds = sum(1 for item in merged_audit if item.get("outcome") in _FEED_OK_OUTCOMES)
+        empty_feeds = sum(1 for item in merged_audit if item.get("outcome") == "empty")
+        failed_feeds = sum(1 for item in merged_audit if item.get("outcome") in _FEED_FAILURE_OUTCOMES)
+        excluded_feeds = sum(1 for item in merged_audit if item.get("outcome") == "excluded")
+        attempted_feeds = len(merged_audit) - excluded_feeds
+        channel_ok = bool(directory.get("ok")) if group == "miao" else True
+        channel_ok = bool(channel_ok and (attempted_feeds == 0 or ok_feeds > 0))
+        if not channel_ok:
+            failures.append(group)
+        results[group] = {
+            "group": group, "ok": channel_ok, "cached": False,
+            "list_refreshed": True, "directory_ok": True,
+            "directory_outcome": "ok",
+            "requests": sum(int(s.get("requests") or 0) for s in shard_stats[group])
+                        + (directory_requests if group == "miao" else 0),
+            "feeds": len(merged_audit), "records": len(merged_records),
+            "ok_feeds": ok_feeds, "empty_feeds": empty_feeds,
+            "failed_feeds": failed_feeds, "excluded_feeds": excluded_feeds,
+            "attempted_feeds": attempted_feeds,
+            "failed_feeds_request": failure_counts.get("request_failed", 0),
+            "failed_feeds_truncated": failure_counts.get("truncated", 0),
+            "failed_feeds_decode": failure_counts.get("decode_error", 0),
+            "failed_feeds_parse": failure_counts.get("parse_error", 0)
+                                  + failure_counts.get("invalid_shape", 0),
+            "failed_feeds_invalid_shape": failure_counts.get("invalid_shape", 0),
+            "failed_directories": 0,
+            "failure_counts": failure_counts,
+            "shards": len(chunks), "shard_count": shard_count,
+            "elapsed_sec": round(time.monotonic() - started, 3),
+        }
+    try:
+        shard_dir.rmdir()
+    except OSError:
+        pass
+
+    def total(key):
+        return sum(int(item.get(key) or 0) for item in results.values())
+
+    failed_groups = sorted(set(failures) | {
+        str(group) for group, item in results.items() if not item.get("ok", True)
+    })
+    return {
+        "ok": not failed_groups,
+        "failed_groups": failed_groups,
+        "groups": results,
+        "requests": total("requests"),
+        "records": total("records"),
+        "cached_groups": 0,
+        "refreshed_groups": sum(1 for item in results.values() if item.get("list_refreshed")),
+        "feeds": total("feeds"),
+        "ok_feeds": total("ok_feeds"),
+        "empty_feeds": total("empty_feeds"),
+        "failed_feeds": total("failed_feeds"),
+        "failed_feeds_request": total("failed_feeds_request"),
+        "failed_feeds_truncated": total("failed_feeds_truncated"),
+        "failed_feeds_decode": total("failed_feeds_decode"),
+        "failed_feeds_parse": total("failed_feeds_parse"),
+        "failed_directories": total("failed_directories"),
+        "elapsed_sec": round(time.monotonic() - started, 3),
+        "shard_count": shard_count,
+        "max_total_concurrency": limit,
+        "concurrency_peak": gate.snapshot()["peak"],
+    }
+
+
 def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_AGE_HOURS,
                workers=16, limiter=None, breaker=None, failure_threshold=3,
-               failure_cooldown=60.0):
+               failure_cooldown=60.0, shard_count=1):
     import collections
     from legado_audit.publication import endpoints
     root = Path(base_dir)
@@ -587,7 +821,18 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
         return {r["candidate_id"]: audit[r["candidate_id"]] for r in group}
 
     from concurrent.futures import as_completed
-    with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool, saved.open(
+    shard_count = max(1, int(shard_count))
+    if shard_count > 1 and len(jobs) > 1:
+        shard_groups = deterministic_site_shards(jobs, shard_count)
+    else:
+        shard_groups = [[job] for job in jobs]
+
+    def run_shard(shard_jobs):
+        for job in shard_jobs:
+            run(job)
+
+    max_pool = max(1, int(workers)) if shard_count <= 1 else max(1, min(len(shard_groups), shard_count))
+    with ThreadPoolExecutor(max_workers=max_pool) as pool, saved.open(
         "w", encoding="utf8"
     ) as log:
         # Rewrite previously loaded rows sanitized (also drops any legacy
@@ -597,11 +842,15 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
         if existing_attempt_lines:
             log.flush()
         futures = [
-            pool.submit(run, g) for g in jobs
-            if not all(r["candidate_id"] in finished for r in g)
+            pool.submit(run_shard, shard) for shard in shard_groups
+            if any(not all(r["candidate_id"] in finished for r in g) for g in shard)
         ]
         for future in as_completed(futures):
             future.result()
+    consolidate_attempt_cache(
+        saved, candidate_ids=set(audit),
+        max_age_seconds=max_age_seconds if max_age_seconds > 0 else None,
+    )
     picked = select_best_per_site(audit, analysis["sources_by_id"], {})
     rows = list(zip(picked["export"], picked["export_meta"]))
     rows = [(s, m) for s, m in rows if not endpoints(m) & (known | blocked)]

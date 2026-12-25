@@ -29,6 +29,7 @@ from .upstream import (
     load_upstream_manifest, priority_for_repo,
 )
 from .verifier import HttpClient, Verifier, VerifyConfig, pre_screen_source, utc_now
+from legado_sharding import consolidate_verification_cache, deterministic_partition
 
 
 NON_TEXT_KEYWORD_RE = re.compile(r"漫画|漫畫|听书|听書|有声书|有聲書|广播剧|廣播劇|音乐|音樂|歌曲")
@@ -581,7 +582,8 @@ def select_best_per_site(audit: dict, sources_by_id: dict, alias_map: dict,
 def run_verification(selected_sites: list[str], sites: dict, pending: list,
                      base_dir: str, config: VerifyConfig, workers: int = 4,
                      refresh: bool = False,
-                     cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS) -> dict:
+                     cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS,
+                     shard_count: int | None = None) -> dict:
     root = Path(base_dir)
     cache_dir = root / "cache" / "verification"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -717,20 +719,49 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
 
     nonlocal_cached = [0]
     selected_pending_ids = {r["candidate_id"] for sk in selected_sites for r in sites[sk]["pending"]}
-    with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
-        futs = {pool.submit(verify_site, sk): sk for sk in selected_sites}
+    sharded = shard_count is not None and int(shard_count) > 1 and len(selected_sites) > 1
+    site_chunks = (
+        deterministic_partition(sorted(selected_sites), int(shard_count))
+        if sharded else [[sk] for sk in selected_sites]
+    )
+
+    def verify_shard(shard_sites):
+        for sk in shard_sites:
+            verify_site(sk)
+
+    pool_workers = max(1, min(len(site_chunks), int(shard_count))) if sharded else max(1, int(workers))
+    with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+        futs = {pool.submit(verify_shard, chunk): index for index, chunk in enumerate(site_chunks)}
         for fut in as_completed(futs):
             fut.result()
     if cache_dirty[0]:
         with lock:
             save_cache(force=True)
+    # Merge independent worker outcomes in the original pending order.
+    ordered_results = {}
+    for rec in pending:
+        cid = rec["candidate_id"]
+        if cid in results:
+            ordered_results[cid] = results[cid]
+    for cid, value in results.items():
+        if cid not in ordered_results:
+            ordered_results[cid] = value
+    results = ordered_results
+    try:
+        consolidate_verification_cache(
+            cache_path,
+            max_age_seconds=cache_max_age_seconds if cache_max_age_seconds > 0 else None,
+        )
+    except OSError:
+        pass
     # Ensure cached reused count across threads:
     cached_reused = sum(1 for cid in selected_pending_ids if (results.get(cid) or {}).get("cache_reused"))
     return {"results": results, "cached_reused": cached_reused,
             "requests": shared_http.request_count,
             "errors": shared_http.error_count,
             "cache_path": str(cache_path), "cache": cache,
-            "config_sig": config_sig}
+            "config_sig": config_sig,
+            "shard_count": len(site_chunks) if sharded else 1}
 
 
 def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int = 0,
@@ -739,7 +770,8 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
                   host_min_interval: float = 0.6, min_content_chars: int = 300,
                   min_content_cjk: int = 80, keywords: tuple = ("剑", "我"),
                   max_search_keywords: int = 2, write_outputs: bool = True,
-                  cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS) -> dict:
+                  cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS,
+                  verify_shards: int | None = None) -> dict:
     root = Path(base_dir)
     manifest = load_upstream_manifest(str(root))
     loaded = load_raw_candidates(str(root))
@@ -760,7 +792,8 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
     if selected_sites:
         ver = run_verification(selected_sites, sites, pending, str(root), config,
                                workers=workers, refresh=refresh,
-                               cache_max_age_hours=cache_max_age_hours)
+                               cache_max_age_hours=cache_max_age_hours,
+                               shard_count=verify_shards)
         results_by_id = ver["results"]
         cached_reused = ver["cached_reused"]
         cache_entries = ver.get("cache") or {}

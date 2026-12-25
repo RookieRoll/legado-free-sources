@@ -12,6 +12,11 @@ RAW_DIR="$RAW_ROOT/private"
 SAMPLE_COUNT="${SAMPLE_COUNT:-0}"
 FULL_VALIDATION="${FULL_VALIDATION:-0}"
 FULL_BATCHES="${FULL_BATCHES:-}"
+FULL_SHARD_MODE="${FULL_SHARD_MODE:-0}"
+FULL_SHARD_ID="${FULL_SHARD_ID:-}"
+FULL_PLAN_SHA256="${FULL_PLAN_SHA256:-}"
+FULL_CONTEXT_SHA256="${FULL_CONTEXT_SHA256:-}"
+FULL_APK_MANIFEST_SHA256="${FULL_APK_MANIFEST_SHA256:-}"
 FULL_SNAPSHOT_REL="${FULL_SNAPSHOT:-dist/refresh-20261220/legado-free-text-sources.json}"
 SNAPSHOT_FILE="$GITHUB_WORKSPACE/$FULL_SNAPSHOT_REL"
 UPSTREAM_COMMIT="${UPSTREAM_COMMIT:-}"
@@ -147,9 +152,34 @@ case "$FULL_VALIDATION" in
   0|1) ;;
   *) echo "Invalid FULL_VALIDATION; refusing to run." >&2; exit 1 ;;
 esac
+case "$FULL_SHARD_MODE" in
+  0|1) ;;
+  *) echo "Invalid FULL_SHARD_MODE; refusing to run." >&2; exit 1 ;;
+esac
 if [ "$FULL_VALIDATION" = "1" ] && [ "$SAMPLE_COUNT" != "0" ]; then
   echo "Full validation requires SAMPLE_COUNT=0." >&2
   exit 1
+fi
+if [ "$FULL_SHARD_MODE" = "1" ]; then
+  if [ "$FULL_VALIDATION" != "1" ]; then
+    echo "Shard mode requires FULL_VALIDATION=1; refusing to run." >&2
+    exit 1
+  fi
+  if [ -z "$FULL_BATCHES" ]; then
+    echo "Shard mode requires explicit FULL_BATCHES ownership; refusing to run." >&2
+    exit 1
+  fi
+  if [[ ! "$FULL_SHARD_ID" =~ ^shard_[0-9]{2}$ ]]; then
+    echo "Invalid FULL_SHARD_ID; refusing to run." >&2
+    exit 1
+  fi
+  for shard_hash_name in FULL_PLAN_SHA256 FULL_CONTEXT_SHA256 FULL_APK_MANIFEST_SHA256; do
+    shard_hash_value="${!shard_hash_name}"
+    if [[ ! "$shard_hash_value" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "Invalid $shard_hash_name for shard; refusing to run." >&2
+      exit 1
+    fi
+  done
 fi
 for number_name in FULL_JOB_STARTED_EPOCH FULL_JOB_TIMEOUT_SECONDS FULL_JOB_WRAPUP_RESERVE_SECONDS; do
   number_value="${!number_name}"
@@ -650,6 +680,92 @@ PY
     exit 1
   fi
   stop_canary
+
+  if [ "$FULL_SHARD_MODE" = "1" ]; then
+    # Shard jobs only execute their owned frozen batches and emit a sanitized
+    # shard document; central aggregation/merge runs once in the aggregate job
+    # after strict ownership/status/APK/context verification.
+    set_stage "FULL_INSTALL"
+    if ! python3 - "$OUT" "$FULL_SHARD_ID" "$FULL_BATCHES" "$FULL_PLAN_SHA256" \
+      "$FULL_CONTEXT_SHA256" "$FULL_APK_MANIFEST_SHA256" "$UPSTREAM_COMMIT" \
+      "${GITHUB_SHA:-}" "${GITHUB_RUN_ID:-}" "${GITHUB_RUN_ATTEMPT:-}" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+out = pathlib.Path(sys.argv[1])
+shard_id, batches, plan_sha, context_sha, apk_sha, upstream, git_commit, run_id, run_attempt = sys.argv[2:11]
+assigned = [item.strip() for item in batches.split(",") if item.strip()]
+batch_dir = out / "full-batches"
+verified = sorted(
+    path.name[len("full-batch-"):-len(".json")]
+    for path in batch_dir.glob("full-batch-batch_*.json")
+    if path.is_file() and not path.name.endswith(".gate.json")
+)
+errors = []
+if not assigned or len(assigned) != len(set(assigned)):
+    errors.append("SHARD_ASSIGNED_BATCHES_INVALID")
+if sorted(verified) != sorted(assigned):
+    errors.append("SHARD_VERIFIED_BATCHES_INCOMPLETE")
+plan_path = out / "full-plan.json"
+actual_plan_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest() if plan_path.is_file() else ""
+if actual_plan_sha != plan_sha:
+    errors.append("SHARD_PLAN_SHA_MISMATCH")
+context_path = out / "full-freeze-context.json"
+actual_context_sha = hashlib.sha256(context_path.read_bytes()).hexdigest() if context_path.is_file() else ""
+if actual_context_sha != context_sha:
+    errors.append("SHARD_CONTEXT_SHA_MISMATCH")
+verification_path = out / "apk-pair-verification.json"
+apk_verified = False
+if verification_path.is_file():
+    try:
+        apk_verified = json.loads(verification_path.read_text(encoding="utf-8")).get("valid") is True
+    except Exception:
+        apk_verified = False
+if not apk_verified:
+    errors.append("SHARD_APK_NOT_VERIFIED")
+snapshot_sha = ""
+if plan_path.is_file():
+    try:
+        snapshot_sha = json.loads(plan_path.read_text(encoding="utf-8")).get("snapshot_sha256", "")
+    except Exception:
+        snapshot_sha = ""
+document = {
+    "schema_version": 1,
+    "kind": "legado-full-shard",
+    "shard_id": shard_id,
+    "status": "ok" if not errors else "failed",
+    "errors": errors,
+    "assigned_batches": assigned,
+    "verified_batches": verified,
+    "plan_sha256": plan_sha,
+    "context_sha256": context_sha,
+    "snapshot_sha256": snapshot_sha,
+    "apk_manifest_sha256": apk_sha,
+    "upstream_commit": upstream,
+    "git_commit": git_commit,
+    "run_id": str(run_id),
+    "run_attempt": str(run_attempt),
+    "timed_out": False,
+    "isolation_ok": True,
+    "apk_verified": apk_verified,
+}
+(out / "full-shard.json").write_text(
+    json.dumps(document, ensure_ascii=False, indent=2) + "\n",
+    encoding="utf-8", newline="\n",
+)
+raise SystemExit(0 if not errors else 1)
+PY
+    then
+      write_full_progress || true
+      echo "Full validation shard document verification failed." >&2
+      exit 1
+    fi
+    write_full_progress || true
+    set_stage "COMPLETE"
+    return 0
+  fi
 
   set_stage "FULL_AGGREGATE"
   if ! python3 -B "$FULL_TOOLS" aggregate \

@@ -270,13 +270,16 @@ def stage_discover(root: Path, *, incremental: bool, scan_max_age_hours: float,
 
 
 def stage_build(root: Path, *, incremental: bool, cache_max_age_hours: float,
-                workers: int) -> dict[str, Any]:
-    result = audit_pipeline.build_outputs(
+                workers: int, verify_shards: int | None = None) -> dict[str, Any]:
+    build_kwargs = dict(
         base_dir=str(root), max_sites=0, max_candidates=0,
         workers=workers, refresh=not incremental, timeout=6,
         max_retries=1, host_min_interval=0.5,
         cache_max_age_hours=cache_max_age_hours, write_outputs=True,
     )
+    if verify_shards is not None and int(verify_shards) > 1:
+        build_kwargs["verify_shards"] = int(verify_shards)
+    result = audit_pipeline.build_outputs(**build_kwargs)
     summary = (result.get("report") or {}).get("summary") or {}
     keys = (
         "raw_candidates_total", "eligible_text_candidates", "pending_candidates",
@@ -306,13 +309,24 @@ def stage_release(root: Path, previous_count: int) -> dict[str, Any]:
 
 
 def stage_web_collect(root: Path, *, channel_workers: int, failure_threshold: int,
-                      failure_cooldown: float) -> dict[str, Any]:
+                      failure_cooldown: float, web_shards: int = 1,
+                      max_total_concurrency: int = 12,
+                      feed_workers: int | None = None) -> dict[str, Any]:
     # Lists (including the dynamic miao directory) are always fetched fresh;
     # incremental/cache_max_age only applies to rule-level verification below.
-    result = web_sources.collect_all(
-        str(root), workers=channel_workers,
-        failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
-    )
+    if int(web_shards) > 1:
+        result = web_sources.collect_all_sharded(
+            str(root), workers=channel_workers,
+            failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
+            shard_count=int(web_shards),
+            max_total_concurrency=max_total_concurrency,
+            feed_workers=feed_workers,
+        )
+    else:
+        result = web_sources.collect_all(
+            str(root), workers=channel_workers,
+            failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
+        )
     groups = result.get("groups") or {}
     failed_groups = sorted(
         str(group) for group, item in groups.items()
@@ -345,13 +359,16 @@ def stage_web_collect(root: Path, *, channel_workers: int, failure_threshold: in
 
 def stage_web_verify(root: Path, *, incremental: bool, cache_max_age_hours: float,
                      web_workers: int, failure_threshold: int,
-                     failure_cooldown: float) -> dict[str, Any]:
-    result = web_sources.verify_new(
+                     failure_cooldown: float, verify_shards: int = 1) -> dict[str, Any]:
+    verify_kwargs = dict(
         reuse=incremental, base_dir=str(root),
         cache_max_age_hours=cache_max_age_hours if incremental else 0.0,
         workers=web_workers, failure_threshold=failure_threshold,
         failure_cooldown=failure_cooldown,
     )
+    if int(verify_shards) > 1:
+        verify_kwargs["shard_count"] = int(verify_shards)
+    result = web_sources.verify_new(**verify_kwargs)
     stats = result.get("statistics") or {}
     counts: dict[str, int] = {
         "raw": int(stats.get("raw") or 0),
@@ -393,7 +410,8 @@ def run_weekly(base_dir: str | Path = ".", progress_path: str | Path | None = No
                scan_max_age_hours: float = DEFAULT_SCAN_MAX_AGE_HOURS,
                workers: int = 32, web_workers: int = 16, channel_workers: int = 2,
                failure_threshold: int = 3, failure_cooldown: float = 60.0,
-               search_sleep: float = 7.0) -> dict[str, Any]:
+               search_sleep: float = 7.0, web_shards: int = 1,
+               verify_shards: int = 1, max_total_concurrency: int = 12) -> dict[str, Any]:
     root = Path(base_dir).resolve()
     progress = (Path(progress_path).resolve() if progress_path is not None else (
         root / "automation-output/weekly-progress.json"
@@ -411,16 +429,20 @@ def run_weekly(base_dir: str | Path = ".", progress_path: str | Path | None = No
             root, incremental=incremental, scan_max_age_hours=scan_max_age_hours,
             search_sleep=search_sleep,
         ))
-        tracker.run_stage("build", lambda: stage_build(
-            root, incremental=incremental, cache_max_age_hours=cache_max_age_hours,
+        build_kwargs = dict(
+            root=root, incremental=incremental, cache_max_age_hours=cache_max_age_hours,
             workers=workers,
-        ))
+        )
+        if int(verify_shards) > 1:
+            build_kwargs["verify_shards"] = int(verify_shards)
+        tracker.run_stage("build", lambda: stage_build(**build_kwargs))
         tracker.run_stage("release", lambda: stage_release(root, previous_count))
 
     def web_channel() -> None:
         tracker.run_stage("web_collect", lambda: stage_web_collect(
             root, channel_workers=channel_workers,
             failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
+            web_shards=web_shards, max_total_concurrency=max_total_concurrency,
         ))
 
     def collect_future_error(future) -> None:
@@ -440,7 +462,7 @@ def run_weekly(base_dir: str | Path = ".", progress_path: str | Path | None = No
                     root, incremental=incremental,
                     cache_max_age_hours=cache_max_age_hours,
                     web_workers=web_workers, failure_threshold=failure_threshold,
-                    failure_cooldown=failure_cooldown,
+                    failure_cooldown=failure_cooldown, verify_shards=verify_shards,
                 ))
                 tracker.run_stage("web_gate_merge", lambda: stage_web_gate_merge(root))
             except Exception as exc:
@@ -472,6 +494,12 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--failure-threshold", type=int, default=3)
     run_parser.add_argument("--failure-cooldown", type=float, default=60.0)
     run_parser.add_argument("--search-sleep", type=float, default=7.0)
+    run_parser.add_argument("--web-shards", type=int, default=1,
+                            help="feed collection shards (weekly production uses 6)")
+    run_parser.add_argument("--verify-shards", type=int, default=1,
+                            help="site-group prescreen shards (weekly production uses 6)")
+    run_parser.add_argument("--max-total-concurrency", type=int, default=12,
+                            help="hard cap for sharded feed fetch concurrency incl. coordination")
     args = parser.parse_args(argv)
     if args.command == "run":
         result = run_weekly(
@@ -484,6 +512,9 @@ def main(argv: list[str] | None = None) -> int:
             failure_threshold=args.failure_threshold,
             failure_cooldown=args.failure_cooldown,
             search_sleep=args.search_sleep,
+            web_shards=args.web_shards,
+            verify_shards=args.verify_shards,
+            max_total_concurrency=args.max_total_concurrency,
         )
         print(json.dumps({key: value for key, value in result.items() if key != "document"},
                          ensure_ascii=False, indent=2))

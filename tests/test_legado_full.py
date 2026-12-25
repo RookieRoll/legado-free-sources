@@ -1631,8 +1631,13 @@ class FullWorkflowAndKotlinContractTests(unittest.TestCase):
         self.assertIn("inputs.artifact_suffix", text)
         # Full offline suite and export check run once in the reusable full
         # workflow, never in the short trial scheduler.
-        self.assertEqual(text.count("python -B -m unittest discover -s tests -v"), 1)
-        self.assertEqual(text.count("python -B tools/check_output.py"), 1)
+        # Once in the sharded plan job and once inside the legacy single-job
+        # rollback path; shard/aggregate jobs never repeat the repository suite.
+        self.assertEqual(text.count("python -B -m unittest discover -s tests -v"), 2)
+        self.assertEqual(text.count("python -B tools/check_output.py"), 2)
+        shard_block = text.split("\n  android-shard:\n", 1)[1].split("\n  aggregate:\n", 1)[0]
+        self.assertNotIn("unittest discover", shard_block)
+        self.assertNotIn("check_output.py", shard_block)
         self.assertIn("--batch-size 20", text)
         self.assertIn("verify-plan", text)
         self.assertIn("FULL_JOB_TIMEOUT_SECONDS: \"21600\"", text)
@@ -1657,18 +1662,23 @@ class FullWorkflowAndKotlinContractTests(unittest.TestCase):
             text.index(":app:assembleAppDebug"),
         )
         self.assertNotIn("restore-keys", text)
+        # One APK pair prepare job in sharded mode plus the legacy rollback job.
         self.assertEqual(
             text.count("uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830"),
-            1,
+            2,
         )
         self.assertEqual(
             text.count("uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830"),
-            1,
+            2,
         )
         self.assertIn("Initialize sanitized pilot diagnostic", text)
         self.assertIn("pilot-output/pilot-diagnostic.json", text)
         self.assertIn("no verified full validation result", text)
-        upload = text.split("Upload sanitized full validation evidence", 1)[1]
+        import re as _re
+        legacy_match = _re.search(r"(?m)^  android-full:\n", text)
+        legacy_end = _re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", text[legacy_match.end():])
+        legacy_job = text[legacy_match.start():legacy_match.end() + legacy_end.start()] if legacy_end else text[legacy_match.start():]
+        upload = legacy_job.split("Upload sanitized full validation evidence", 1)[1]
         for name in (
             "pilot-diagnostic.json", "pilot-summary.json", "gate.json",
             "full-plan.json", "full-progress.json", "full-batches/",

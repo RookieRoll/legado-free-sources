@@ -21,6 +21,11 @@ on:
         required: false
         default: ''
         type: string
+      snapshot_mode:
+        description: 'extended=存量+候选合并快照（回退路径）；candidates_only=仅新增候选独立验证'
+        required: false
+        default: 'extended'
+        type: string
       resume_run_id:
         description: '可选：补跑时前一次未完成运行的数字 run id'
         required: false
@@ -67,7 +72,8 @@ env:
 
 jobs:
   android-full:
-    name: Isolated KVM Legado full validation
+    name: Isolated KVM Legado full validation (single-job rollback when LEGADO_SHARDING_ENABLED=0)
+    if: vars.LEGADO_SHARDING_ENABLED == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -170,6 +176,8 @@ jobs:
           META=$(find "$RUNNER_TEMP/candidate-source" -type f -name meta.json -print -quit)
           test -n "$EXPORT"
           test -n "$META"
+          EXTRA=()
+          if [ "${{ inputs.snapshot_mode || 'extended' }}" = "candidates_only" ]; then EXTRA+=(--candidates-only); fi
           python -B tools/legado_candidates.py prepare-snapshot \
             --base-dir . \
             --base-snapshot "$FULL_SNAPSHOT" \
@@ -177,7 +185,8 @@ jobs:
             --source-meta "$META" \
             --kind "$CANDIDATE_KIND" \
             --out-snapshot pilot-output/candidate-snapshot.json \
-            --manifest pilot-output/candidate-manifest.json
+            --manifest pilot-output/candidate-manifest.json \
+            "${EXTRA[@]}"
           echo "FULL_SNAPSHOT=pilot-output/candidate-snapshot.json" >> "$GITHUB_ENV"
 
       - name: Prepare full validation plan
@@ -453,5 +462,626 @@ jobs:
             pilot-output/full-report.md
             pilot-output/candidate-manifest.json
             pilot-output/emulator-network-policy.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+
+  shard-plan:
+    name: Freeze full validation plan, context and shard matrix
+    if: vars.LEGADO_SHARDING_ENABLED != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.shards.outputs.matrix }}
+      plan_sha256: ${{ steps.freeze.outputs.plan_sha256 }}
+      context_sha256: ${{ steps.freeze.outputs.context_sha256 }}
+    steps:
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Offline repository tests and export check once per full run
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s tests -v
+          python -B tools/check_output.py
+      - name: Download candidate source artifact
+        if: inputs.candidate_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/candidate-source
+      - name: Prepare frozen snapshot binding
+        env:
+          CANDIDATE_KIND: ${{ inputs.candidate_kind }}
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          SNAPSHOT="$FULL_SNAPSHOT"
+          if [ "${{ inputs.candidate_artifact != '' }}" = "true" ]; then
+            EXPORT=$(find "$RUNNER_TEMP/candidate-source" -type f -name export.json -print -quit)
+            META=$(find "$RUNNER_TEMP/candidate-source" -type f -name meta.json -print -quit)
+            test -n "$EXPORT"
+            test -n "$META"
+            EXTRA=()
+            if [ "$SNAPSHOT_MODE" = "candidates_only" ]; then EXTRA+=(--candidates-only); fi
+            python -B tools/legado_candidates.py prepare-snapshot \
+              --base-dir . \
+              --base-snapshot "$FULL_SNAPSHOT" \
+              --source-export "$EXPORT" \
+              --source-meta "$META" \
+              --kind "$CANDIDATE_KIND" \
+              --out-snapshot pilot-output/candidate-snapshot.json \
+              --manifest pilot-output/candidate-manifest.json \
+              "${EXTRA[@]}"
+            SNAPSHOT=pilot-output/candidate-snapshot.json
+          fi
+          echo "FULL_SNAPSHOT=$SNAPSHOT" >> "$GITHUB_ENV"
+      - name: Freeze balanced plan and run context
+        id: freeze
+        env:
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+        run: |
+          set -euo pipefail
+          HISTORY_ARGS=()
+          if [ -f reports/full-batch-history.json ]; then
+            HISTORY_ARGS+=(--history reports/full-batch-history.json)
+          fi
+          python -B tools/legado_full.py plan \
+            --snapshot "$FULL_SNAPSHOT" \
+            --seed 20261224 \
+            --batch-size 20 \
+            --balanced \
+            "${HISTORY_ARGS[@]}" \
+            --output pilot-output/full-plan.json
+          python -B tools/legado_full.py verify-plan \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT"
+          COLLECTION=base
+          if [ "$SNAPSHOT_MODE" = "candidates_only" ]; then COLLECTION=candidates; fi
+          python -B tools/legado_full.py freeze-context \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --git-commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --collection "$COLLECTION" \
+            --output pilot-output/full-freeze-context.json \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Compute deterministic shard matrix
+        id: shards
+        run: |
+          set -euo pipefail
+          python -B tools/legado_full.py shards \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --max-shards 5 \
+            --output pilot-output/full-shards.json \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Upload sanitized frozen plan and context
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-full-control-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: |
+            pilot-output/full-plan.json
+            pilot-output/full-shards.json
+            pilot-output/full-freeze-context.json
+            pilot-output/candidate-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
+  apk-prepare:
+    name: Prepare and verify single debug APK pair
+    if: vars.LEGADO_SHARDING_ENABLED != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      apk_key: ${{ steps.apk-key.outputs.key }}
+    steps:
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Check out pinned LegadoTeam/legado upstream
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: LegadoTeam/legado
+          ref: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Install pinned Android SDK packages
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+      - name: Verify pinned upstream and stage pilot test
+        run: |
+          set -euo pipefail
+          UPSTREAM="$GITHUB_WORKSPACE/upstream"
+          test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$UPSTREAM" apply --check "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          git -C "$UPSTREAM" apply "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
+          cp ci/md3-pilot/LegadoPilotInstrumentedTest.kt \
+            "$UPSTREAM/app/src/androidTest/java/io/legado/app/LegadoPilotInstrumentedTest.kt"
+      - name: Compute debug APK pair cache key
+        id: apk-key
+        run: |
+          set -euo pipefail
+          KEY=$(python -B tools/md3_apk_cache.py key \
+            --repo "$GITHUB_WORKSPACE" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --jdk 21 \
+            --android-platform android-36 \
+            --android-build-tools 36.0.0 \
+            --gradle-tasks ":app:assembleAppDebug :app:assembleAppDebugAndroidTest" \
+            --gradle-args "--init-script .github/scripts/source-browser-test.init.gradle --no-daemon --no-configuration-cache")
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+      - name: Restore cached debug APK pair
+        id: apk-restore
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+      - name: Validate cached debug APK pair
+        id: apk-cache
+        env:
+          CACHE_HIT: ${{ steps.apk-restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          python -B tools/md3_apk_cache.py resolve \
+            --cache-hit "$CACHE_HIT" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Build app debug and instrumentation APKs once
+        if: steps.apk-cache.outputs.valid != 'true'
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleAppDebug :app:assembleAppDebugAndroidTest \
+            --init-script .github/scripts/source-browser-test.init.gradle \
+            --no-daemon \
+            --no-configuration-cache
+      - name: Stage signed pair with digest manifest
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          python -B tools/md3_apk_cache.py stage \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
+            --manifest "$GITHUB_WORKSPACE/pilot-output/apk-pair-manifest.json" \
+            --key "${{ steps.apk-key.outputs.key }}" \
+            --upstream-commit "$UPSTREAM_COMMIT"
+      - name: Save debug APK pair cache
+        if: success() && steps.apk-cache.outputs.valid != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+      - name: Upload single verified APK pair for all shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+            pilot-output/apk-pair-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
+  android-shard:
+    name: Full validation shard ${{ matrix.shard_id }}
+    needs:
+      - shard-plan
+      - apk-prepare
+    if: vars.LEGADO_SHARDING_ENABLED != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.shard-plan.outputs.matrix) }}
+    steps:
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Check out pinned LegadoTeam/legado upstream
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: LegadoTeam/legado
+          ref: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Download sanitized frozen plan and context
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-full-control-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: pilot-output
+      - name: Download candidate source artifact
+        if: inputs.candidate_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/candidate-source
+      - name: Materialize frozen snapshot for this shard
+        env:
+          CANDIDATE_KIND: ${{ inputs.candidate_kind }}
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+        run: |
+          set -euo pipefail
+          SNAPSHOT="$FULL_SNAPSHOT"
+          if [ "${{ inputs.candidate_artifact != '' }}" = "true" ]; then
+            EXPORT=$(find "$RUNNER_TEMP/candidate-source" -type f -name export.json -print -quit)
+            META=$(find "$RUNNER_TEMP/candidate-source" -type f -name meta.json -print -quit)
+            test -n "$EXPORT"
+            test -n "$META"
+            EXTRA=()
+            if [ "$SNAPSHOT_MODE" = "candidates_only" ]; then EXTRA+=(--candidates-only); fi
+            python -B tools/legado_candidates.py prepare-snapshot \
+              --base-dir . \
+              --base-snapshot "$FULL_SNAPSHOT" \
+              --source-export "$EXPORT" \
+              --source-meta "$META" \
+              --kind "$CANDIDATE_KIND" \
+              --out-snapshot "$RUNNER_TEMP/candidate-snapshot.json" \
+              --manifest "$RUNNER_TEMP/candidate-manifest.json" \
+              "${EXTRA[@]}"
+            SNAPSHOT="$RUNNER_TEMP/candidate-snapshot.json"
+            cmp "$RUNNER_TEMP/candidate-manifest.json" pilot-output/candidate-manifest.json
+          fi
+          echo "FULL_SNAPSHOT=$SNAPSHOT" >> "$GITHUB_ENV"
+      - name: Verify plan and recompute frozen context binding
+        env:
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+        run: |
+          set -euo pipefail
+          python -B tools/legado_full.py verify-plan \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT"
+          COLLECTION=base
+          if [ "$SNAPSHOT_MODE" = "candidates_only" ]; then COLLECTION=candidates; fi
+          FROZEN_AT=$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["frozen_at"])' pilot-output/full-freeze-context.json)
+          python -B tools/legado_full.py freeze-context \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --git-commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --collection "$COLLECTION" \
+            --frozen-at "$FROZEN_AT" \
+            --output "$RUNNER_TEMP/recomputed-freeze-context.json"
+          cmp "$RUNNER_TEMP/recomputed-freeze-context.json" pilot-output/full-freeze-context.json
+      - name: Verify pinned upstream and shard batch ownership
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE/upstream" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          test -n "${{ matrix.batches }}"
+          python -B tools/legado_full.py batch-list \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --select "${{ matrix.batches }}" >/dev/null
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Android SDK packages
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+      - name: Download single verified APK pair
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: ${{ runner.temp }}/apk-pair
+      - name: Verify same-run APK pair digest, key and signature before emulator
+        run: |
+          set -euo pipefail
+          MANIFEST=$(find "$RUNNER_TEMP/apk-pair" -type f -name apk-pair-manifest.json -print -quit)
+          APP=$(find "$RUNNER_TEMP/apk-pair" -type f -name app-debug.apk -print -quit)
+          TEST=$(find "$RUNNER_TEMP/apk-pair" -type f -name app-debug-androidTest.apk -print -quit)
+          test -n "$MANIFEST"
+          test -n "$APP"
+          test -n "$TEST"
+          python -B tools/md3_apk_cache.py verify-pair \
+            --manifest "$MANIFEST" \
+            --app "$APP" \
+            --test "$TEST" \
+            --expected-key "${{ needs.apk-prepare.outputs.apk_key }}" \
+            --expected-upstream-commit "$UPSTREAM_COMMIT" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --output pilot-output/apk-pair-verification.json
+          python - "$MANIFEST" >> "$GITHUB_ENV" <<'PY'
+          import hashlib, pathlib, sys
+          print("APK_MANIFEST_SHA256=" + hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
+          PY
+      - name: Enable KVM for the Android emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+          ls -l /dev/kvm
+      - name: Initialize sanitized pilot diagnostic
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          printf '%s\n' '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"PRE_SCRIPT","result":"running","exit_code":null}' \
+            > pilot-output/pilot-diagnostic.json
+      - name: Run isolated full validation shard only
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          SAMPLE_COUNT: "0"
+          FULL_VALIDATION: "1"
+          FULL_SNAPSHOT: ${{ env.FULL_SNAPSHOT }}
+          FULL_BATCHES: ${{ matrix.batches }}
+          FULL_SHARD_MODE: "1"
+          FULL_SHARD_ID: ${{ matrix.shard_id }}
+          FULL_PLAN_SHA256: ${{ needs.shard-plan.outputs.plan_sha256 }}
+          FULL_CONTEXT_SHA256: ${{ needs.shard-plan.outputs.context_sha256 }}
+          FULL_APK_MANIFEST_SHA256: ${{ env.APK_MANIFEST_SHA256 }}
+          FULL_JOB_TIMEOUT_SECONDS: "6600"
+          FULL_JOB_WRAPUP_RESERVE_SECONDS: "300"
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: >-
+            -no-snapshot -no-window -no-audio -no-boot-anim
+            -gpu swiftshader_indirect -camera-back none -camera-front none
+            -memory 3072
+          script: bash ci/md3-pilot/run-emulator-pilot.sh
+      - name: Record sanitized shard fallback
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          if [ ! -f pilot-output/full-shard.json ]; then
+            python - "${{ matrix.shard_id }}" "${{ matrix.batches }}" "${{ needs.shard-plan.outputs.plan_sha256 }}" "$UPSTREAM_COMMIT" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" <<'PY'
+          import json, pathlib, sys
+          shard_id, batches, plan_sha, upstream, git_commit, run_id, run_attempt = sys.argv[1:8]
+          pathlib.Path("pilot-output/full-shard.json").write_text(json.dumps({
+              "schema_version": 1, "kind": "legado-full-shard", "shard_id": shard_id,
+              "status": "failed", "errors": ["SHARD_DID_NOT_COMPLETE"],
+              "assigned_batches": [b for b in batches.split(",") if b], "verified_batches": [],
+              "plan_sha256": plan_sha, "context_sha256": "", "apk_manifest_sha256": "",
+              "upstream_commit": upstream, "git_commit": git_commit,
+              "run_id": run_id, "run_attempt": run_attempt, "timed_out": False,
+              "isolation_ok": False, "apk_verified": False,
+          }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          fi
+      - name: Upload sanitized shard evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-full-shard-${{ matrix.shard_id }}-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: |
+            pilot-output/pilot-diagnostic.json
+            pilot-output/pilot-summary.json
+            pilot-output/gate.json
+            pilot-output/full-progress.json
+            pilot-output/full-batches/
+            pilot-output/full-shard.json
+            pilot-output/apk-pair-verification.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  aggregate:
+    name: Strictly verify shards and aggregate full validation
+    needs:
+      - shard-plan
+      - apk-prepare
+      - android-shard
+    if: |
+      always() &&
+      vars.LEGADO_SHARDING_ENABLED != '0' &&
+      needs.shard-plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download sanitized frozen plan and context
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-full-control-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: pilot-output
+      - name: Download candidate source artifact
+        if: inputs.candidate_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/candidate-source
+      - name: Materialize frozen snapshot for aggregation
+        env:
+          CANDIDATE_KIND: ${{ inputs.candidate_kind }}
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+        run: |
+          set -euo pipefail
+          SNAPSHOT="$FULL_SNAPSHOT"
+          if [ "${{ inputs.candidate_artifact != '' }}" = "true" ]; then
+            EXPORT=$(find "$RUNNER_TEMP/candidate-source" -type f -name export.json -print -quit)
+            META=$(find "$RUNNER_TEMP/candidate-source" -type f -name meta.json -print -quit)
+            test -n "$EXPORT"
+            test -n "$META"
+            EXTRA=()
+            if [ "$SNAPSHOT_MODE" = "candidates_only" ]; then EXTRA+=(--candidates-only); fi
+            python -B tools/legado_candidates.py prepare-snapshot \
+              --base-dir . \
+              --base-snapshot "$FULL_SNAPSHOT" \
+              --source-export "$EXPORT" \
+              --source-meta "$META" \
+              --kind "$CANDIDATE_KIND" \
+              --out-snapshot "$RUNNER_TEMP/candidate-snapshot.json" \
+              --manifest "$RUNNER_TEMP/candidate-manifest.json" \
+              "${EXTRA[@]}"
+            SNAPSHOT="$RUNNER_TEMP/candidate-snapshot.json"
+            cmp "$RUNNER_TEMP/candidate-manifest.json" pilot-output/candidate-manifest.json
+          fi
+          echo "FULL_SNAPSHOT=$SNAPSHOT" >> "$GITHUB_ENV"
+      - name: Download APK pair manifest for digest binding
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: ${{ runner.temp }}/apk-pair
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: legado-full-shard-*-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: ${{ runner.temp }}/shards
+      - name: Verify every shard and aggregate only complete owned batches
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output/full-batches pilot-output/shard-docs "$RUNNER_TEMP/local"
+          APK_MANIFEST=$(find "$RUNNER_TEMP/apk-pair" -type f -name apk-pair-manifest.json -print -quit)
+          test -n "$APK_MANIFEST"
+          APK_MANIFEST_SHA256=$(PYTHONHASHSEED=0 python - "$APK_MANIFEST" <<'PY'
+          import hashlib, pathlib, sys
+          print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
+          PY
+          )
+          index=0
+          while IFS= read -r doc; do
+            [ -n "$doc" ] || continue
+            index=$((index + 1))
+            cp "$doc" "pilot-output/shard-docs/full-shard-$index.json"
+            shard_out=$(dirname "$doc")
+            if [ -d "$shard_out/full-batches" ]; then
+              for batch_file in "$shard_out"/full-batches/full-batch-*.json; do
+                [ -f "$batch_file" ] || continue
+                cp "$batch_file" pilot-output/full-batches/
+              done
+            fi
+          done < <(find "$RUNNER_TEMP/shards" -type f -name 'full-shard*.json' | sort)
+          python -B tools/legado_full.py verify-shards \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --shards-dir pilot-output/shard-docs \
+            --context pilot-output/full-freeze-context.json \
+            --max-shards 5 \
+            --apk-manifest-sha256 "$APK_MANIFEST_SHA256" \
+            --output pilot-output/shard-verification.json
+          python -B tools/legado_full.py aggregate \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --batch-dir pilot-output/full-batches \
+            --shards-dir pilot-output/shard-docs \
+            --context pilot-output/full-freeze-context.json \
+            --max-shards 5 \
+            --apk-manifest-sha256 "$APK_MANIFEST_SHA256" \
+            --output pilot-output/full-results.json \
+            --gate-output pilot-output/full-gate.json
+          python -B tools/legado_full.py merge \
+            --snapshot "$FULL_SNAPSHOT" \
+            --results pilot-output/full-results.json \
+            --import-output "$RUNNER_TEMP/local/full-local-import.json" \
+            --report-json pilot-output/full-report.json \
+            --report-md pilot-output/full-report.md
+          rm -f "$RUNNER_TEMP/local/full-local-import.json"
+          python -B tools/legado_full.py status \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --batch-dir pilot-output/full-batches \
+            --output pilot-output/full-progress.json
+          printf '%s\n' '{"schema_version":1,"kind":"md3-pilot-diagnostic","stage":"COMPLETE","result":"ok","exit_code":0}' \
+            > pilot-output/pilot-diagnostic.json
+      - name: Record sanitized full gate fallback
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          if [ ! -f pilot-output/full-gate.json ]; then
+            printf '%s\n' '{"ok":false,"errors":["no verified aggregated full validation result; raw instrumentation, build logs and source rules were not copied into artifacts"]}' \
+              > pilot-output/full-gate.json
+          fi
+      - name: Upload sanitized aggregated full validation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          path: |
+            pilot-output/pilot-diagnostic.json
+            pilot-output/gate.json
+            pilot-output/full-plan.json
+            pilot-output/full-shards.json
+            pilot-output/full-freeze-context.json
+            pilot-output/full-progress.json
+            pilot-output/shard-verification.json
+            pilot-output/full-batches/
+            pilot-output/full-results.json
+            pilot-output/full-gate.json
+            pilot-output/full-report.json
+            pilot-output/full-report.md
+            pilot-output/candidate-manifest.json
           if-no-files-found: warn
           retention-days: 7

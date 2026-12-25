@@ -152,6 +152,9 @@ jobs:
           WEEKLY_CACHE_MAX_AGE_HOURS: "192"
           WEEKLY_SCAN_MAX_AGE_HOURS: "192"
           WEEKLY_CHANNEL_WORKERS: "2"
+          WEEKLY_WEB_SHARDS: ${{ vars.LEGADO_WEEKLY_SHARDS || '6' }}
+          WEEKLY_VERIFY_SHARDS: ${{ vars.LEGADO_WEEKLY_SHARDS || '6' }}
+          WEEKLY_MAX_TOTAL_CONCURRENCY: "12"
         run: |
           set -euo pipefail
           python -B tools/legado_weekly.py run \
@@ -164,7 +167,10 @@ jobs:
             --web-workers 16 \
             --channel-workers "$WEEKLY_CHANNEL_WORKERS" \
             --failure-threshold 3 \
-            --failure-cooldown 60
+            --failure-cooldown 60 \
+            --web-shards "$WEEKLY_WEB_SHARDS" \
+            --verify-shards "$WEEKLY_VERIFY_SHARDS" \
+            --max-total-concurrency "$WEEKLY_MAX_TOTAL_CONCURRENCY"
       - name: Upload sanitized weekly progress
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -297,6 +303,8 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      candidate_count: ${{ steps.candidate-count.outputs.count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -356,6 +364,7 @@ jobs:
             --source-export automation-output/daily-candidate-source/export.json \
             --source-meta automation-output/daily-candidate-source/meta.json \
             --kind daily \
+            --candidates-only \
             --out-snapshot automation-output/daily-candidate-snapshot.json \
             --manifest automation-output/daily-candidate-manifest.json
       - name: Verify trusted prior run metadata before any resume download
@@ -414,6 +423,20 @@ jobs:
             --kind daily \
             --out-dir automation-output \
             --output automation-output/candidate-resume.json
+      - name: Read daily candidate count for split validation
+        id: candidate-count
+        run: |
+          set -euo pipefail
+          COUNT=$(python - <<'PY'
+          import json, pathlib
+          path = pathlib.Path("automation-output/daily-candidate-manifest.json")
+          try:
+              print(int(json.loads(path.read_text(encoding="utf-8")).get("candidate_count", 0)))
+          except Exception:
+              print(0)
+          PY
+          )
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
       - name: Upload one combined daily candidate source
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -427,14 +450,33 @@ jobs:
           retention-days: 1
 
   full-validation:
-    name: Daily single official-engine validation (base + selected candidates, read-only)
+    name: Daily base full validation starts immediately in parallel with weekly/monthly preparation (read-only)
+    needs:
+      - plan
+    if: |
+      always() &&
+      needs.plan.outputs.has_full == 'true'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/legado-full.yml
+    with:
+      candidate_kind: daily
+      snapshot_mode: extended
+      artifact_suffix: -daily
+      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
+      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
+
+  daily-candidates-validation:
+    name: Daily candidate-only full validation after weekly/monthly merge and dedupe (read-only)
     needs:
       - plan
       - prepare-daily-candidates
     if: |
       always() &&
       needs.plan.outputs.has_full == 'true' &&
-      needs.prepare-daily-candidates.result == 'success'
+      needs.prepare-daily-candidates.result == 'success' &&
+      needs.prepare-daily-candidates.outputs.candidate_count != '0'
     permissions:
       actions: read
       contents: read
@@ -442,9 +484,10 @@ jobs:
     with:
       candidate_artifact: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
       candidate_kind: daily
-      artifact_suffix: -daily
-      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
-      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
+      snapshot_mode: candidates_only
+      artifact_suffix: -daily-candidates
+      resume_run_id: ''
+      resume_artifact: ''
 
   publish:
     name: Publish verified files to default branch (minimal write permission)
@@ -452,6 +495,7 @@ jobs:
       - plan
       - prepare-daily-candidates
       - full-validation
+      - daily-candidates-validation
       - weekly-incremental
       - monthly-history
     if: |
@@ -461,6 +505,7 @@ jobs:
       needs.plan.result == 'success' &&
       needs.prepare-daily-candidates.result == 'success' &&
       needs.full-validation.result == 'success' &&
+      (needs.daily-candidates-validation.result == 'success' || needs.daily-candidates-validation.result == 'skipped') &&
       (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
       (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
     permissions:
@@ -490,6 +535,12 @@ jobs:
         with:
           name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily
           path: ${{ runner.temp }}/full-download
+      - name: Download sanitized candidate-only validation results
+        if: needs.prepare-daily-candidates.outputs.candidate_count != '0'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily-candidates
+          path: ${{ runner.temp }}/full-candidate-download
       - name: Download fixed-whitelist weekly candidate if due
         if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-incremental.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -500,6 +551,8 @@ jobs:
         env:
           HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
           WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
+          CANDIDATE_COUNT: ${{ needs.prepare-daily-candidates.outputs.candidate_count }}
+          CANDIDATE_RESULT: ${{ needs.daily-candidates-validation.result }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin main
@@ -510,23 +563,47 @@ jobs:
           test -n "$BASE_FILE_SHA"
           RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
           GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
-          MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
           EXPORT=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name export.json -print -quit)
           META=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name meta.json -print -quit)
-          for required in RESULTS GATE MANIFEST EXPORT META; do
+          for required in RESULTS GATE EXPORT META; do
             if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
           done
+          if [ -z "${CANDIDATE_COUNT:-}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: CANDIDATE_COUNT" >&2; exit 1; fi
           rm -rf "$RUNNER_TEMP/publish-prepared"
-          python -B tools/legado_automation.py publish-prepare \
-            --base-dir . \
-            --out-dir "$RUNNER_TEMP/publish-prepared" \
-            --expected-base-sha "$BASE_FILE_SHA" \
-            --candidate-results "$RESULTS" \
-            --candidate-gate "$GATE" \
-            --candidate-manifest "$MANIFEST" \
-            --candidate-source-export "$EXPORT" \
-            --candidate-source-meta "$META" \
-            --candidate-kind daily
+          if [ "$CANDIDATE_COUNT" = "0" ]; then
+            python -B tools/legado_automation.py publish-prepare \
+              --base-dir . \
+              --out-dir "$RUNNER_TEMP/publish-prepared" \
+              --expected-base-sha "$BASE_FILE_SHA" \
+              --expected-run-id "${{ github.run_id }}" \
+              --expected-run-attempt "${{ github.run_attempt }}" \
+              --expected-git-commit "$GIT_SHA" \
+              --results "$RESULTS" \
+              --gate "$GATE"
+          else
+            test "$CANDIDATE_RESULT" = "success"
+            CAND_RESULTS=$(find "$RUNNER_TEMP/full-candidate-download" -type f -name full-results.json -print -quit)
+            CAND_GATE=$(find "$RUNNER_TEMP/full-candidate-download" -type f -name full-gate.json -print -quit)
+            CAND_MANIFEST=$(find "$RUNNER_TEMP/full-candidate-download" -type f -name candidate-manifest.json -print -quit)
+            for required in CAND_RESULTS CAND_GATE CAND_MANIFEST; do
+              if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
+            done
+            python -B tools/legado_automation.py publish-prepare \
+              --base-dir . \
+              --out-dir "$RUNNER_TEMP/publish-prepared" \
+              --expected-base-sha "$BASE_FILE_SHA" \
+              --expected-run-id "${{ github.run_id }}" \
+              --expected-run-attempt "${{ github.run_attempt }}" \
+              --expected-git-commit "$GIT_SHA" \
+              --results "$RESULTS" \
+              --gate "$GATE" \
+              --candidate-results "$CAND_RESULTS" \
+              --candidate-gate "$CAND_GATE" \
+              --candidate-manifest "$CAND_MANIFEST" \
+              --candidate-source-export "$EXPORT" \
+              --candidate-source-meta "$META" \
+              --candidate-kind daily
+          fi
           python -B tools/legado_automation.py publish-apply --prepared-dir "$RUNNER_TEMP/publish-prepared" --base-dir .
           if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ]; then
             rm -rf "$RUNNER_TEMP/weekly-normalized"
