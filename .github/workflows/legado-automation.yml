@@ -627,11 +627,13 @@ jobs:
       - plan
       - prepare-daily-candidates
       - apk-prepare
+      - full-validation
     if: |
       always() &&
       vars.LEGADO_SHARDING_ENABLED != '0' &&
       needs.plan.result == 'success' &&
       needs.apk-prepare.result == 'success' &&
+      needs.full-validation.result == 'success' &&
       needs.plan.outputs.has_full == 'true' &&
       needs.prepare-daily-candidates.result == 'success' &&
       needs.prepare-daily-candidates.outputs.candidate_count != '0'

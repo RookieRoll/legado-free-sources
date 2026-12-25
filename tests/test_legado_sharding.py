@@ -350,6 +350,13 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertIn("candidate_count != '0'", candidate_job)
         self.assertIn("snapshot_mode: candidates_only", candidate_job)
         self.assertIn("artifact_suffix: -daily-candidates", candidate_job)
+        # Candidate-only emulator shards wait for the base validation job to
+        # succeed, keeping concurrent production shards within one 5-shard
+        # matrix while base still runs in parallel with weekly/monthly prep.
+        self.assertIn("      - full-validation\n", candidate_job)
+        self.assertIn("needs.full-validation.result == 'success'", candidate_job)
+        self.assertNotIn("needs.prepare-daily-candidates", full_job)
+        self.assertNotIn("needs.full-validation.result", full_job)
         legacy_job = auto_text.split("  legacy-full-validation:\n", 1)[1].split(
             "  publish:\n", 1
         )[0]
@@ -494,6 +501,193 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertNotIn("except Exception", count_step)
         self.assertIn("DAILY_CANDIDATE_COUNT_INVALID", count_step)
         self.assertIn("DAILY_CANDIDATE_COUNT_MISMATCH", count_step)
+
+    def test_candidate_validation_waits_for_base_and_serializes_shards_without_blocking_collection(self):
+        auto_text = (ROOT / ".github/workflows/legado-automation.yml").read_text("utf-8")
+        jobs_text = auto_text.split("\njobs:\n", 1)[1]
+        job_names = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", jobs_text)
+        blocks = {}
+        for name in job_names:
+            marker = f"  {name}:\n"
+            start = jobs_text.index(marker) + len(marker)
+            match = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", jobs_text[start:])
+            blocks[name] = jobs_text[start:start + match.start()] if match else jobs_text[start:]
+
+        def job_needs(block):
+            match = re.search(r"(?m)^    needs:\n((?:      - [A-Za-z0-9_-]+\n)+)", block)
+            if not match:
+                return []
+            return re.findall(r"^      - ([A-Za-z0-9_-]+)$", match.group(1), re.M)
+
+        def job_if(block):
+            match = re.search(r"(?m)^    if: \|\n((?:      .*\n|\n)+)", block)
+            self.assertIsNotNone(match)
+            lines = []
+            for line in match.group(1).splitlines():
+                if line.startswith("      "):
+                    lines.append(line[6:])
+                elif line == "":
+                    lines.append("")
+                else:
+                    break
+            return "\n".join(lines)
+
+        def evaluate(expr, *, results=None, outputs=None, variables=None, github=None):
+            results = results or {}
+            outputs = outputs or {}
+            variables = variables or {}
+            github = github or {}
+            text = re.sub(r"always\(\)", "True", expr)
+            text = re.sub(
+                r"needs\['([A-Za-z0-9_-]+)'\]\.result",
+                lambda m: repr(results.get(m.group(1))), text,
+            )
+            text = re.sub(
+                r"needs\.([A-Za-z0-9_-]+)\.result",
+                lambda m: repr(results.get(m.group(1))), text,
+            )
+            text = re.sub(
+                r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_]+)",
+                lambda m: repr(outputs.get(m.group(1), {}).get(m.group(2), "")), text,
+            )
+            text = re.sub(
+                r"vars\.([A-Za-z0-9_]+)",
+                lambda m: repr(variables.get(m.group(1), "")), text,
+            )
+            text = re.sub(
+                r"github\.ref\b", lambda m: repr(github.get("ref", "")), text
+            )
+            text = re.sub(
+                r"github\.event_name\b",
+                lambda m: repr(github.get("event_name", "")), text,
+            )
+            text = text.replace("&&", " and ").replace("||", " or ")
+            return bool(eval("(" + text + ")", {"__builtins__": {}}, {}))
+
+        # Dependency graph must be acyclic and keep collection independent.
+        graph = {name: job_needs(block) for name, block in blocks.items()}
+        state = {}
+
+        def visit(node):
+            if state.get(node) == 1:
+                return False
+            if state.get(node) == 2:
+                return True
+            state[node] = 1
+            for dep in graph[node]:
+                self.assertIn(dep, graph, (node, dep))
+                if not visit(dep):
+                    return False
+            state[node] = 2
+            return True
+
+        self.assertTrue(all(visit(name) for name in graph))
+        full_block = blocks["full-validation"]
+        candidate_block = blocks["daily-candidates-validation"]
+        legacy_block = blocks["legacy-full-validation"]
+        publish_block = blocks["publish"]
+        self.assertEqual(job_needs(full_block), ["plan", "apk-prepare"])
+        self.assertIn("full-validation", job_needs(candidate_block))
+        self.assertIn("prepare-daily-candidates", job_needs(candidate_block))
+        self.assertNotIn("full-validation", job_needs(blocks["prepare-daily-candidates"]))
+        self.assertNotIn("daily-candidates-validation", job_needs(full_block))
+        self.assertNotIn("full-validation", job_needs(legacy_block))
+
+        full_if = job_if(full_block)
+        candidate_if = job_if(candidate_block)
+        legacy_if = job_if(legacy_block)
+        publish_if = job_if(publish_block)
+        main_gh = {"ref": "refs/heads/main", "event_name": "schedule"}
+        enabled = {"LEGADO_SHARDING_ENABLED": "1"}
+        disabled = {"LEGADO_SHARDING_ENABLED": "0"}
+        base_results = {
+            "plan": "success", "prepare-daily-candidates": "success",
+            "apk-prepare": "success", "full-validation": "success",
+            "daily-candidates-validation": "success",
+            "legacy-full-validation": "skipped",
+            "weekly-incremental": "skipped", "monthly-history": "skipped",
+        }
+        large_outputs = {
+            "plan": {"has_full": "true"},
+            "prepare-daily-candidates": {"candidate_count": "150"},
+        }
+        # Base starts as soon as plan/APK are ready, independent of collection.
+        self.assertTrue(evaluate(
+            full_if,
+            results={"plan": "success", "apk-prepare": "success"},
+            outputs={"plan": {"has_full": "true"}}, variables=enabled, github=main_gh,
+        ))
+        # Large candidate batch: candidate validation only after base success.
+        self.assertTrue(evaluate(
+            candidate_if, results=base_results, outputs=large_outputs,
+            variables=enabled, github=main_gh,
+        ))
+        # Base failure blocks candidate validation even with always(), and blocks publish.
+        failed_base = dict(base_results, **{"full-validation": "failure"})
+        self.assertFalse(evaluate(
+            candidate_if, results=failed_base, outputs=large_outputs,
+            variables=enabled, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            publish_if,
+            results=dict(failed_base, **{"daily-candidates-validation": "success"}),
+            outputs=large_outputs, variables=enabled, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            publish_if,
+            results=dict(failed_base, **{"daily-candidates-validation": "skipped"}),
+            outputs=large_outputs, variables=enabled, github=main_gh,
+        ))
+        # Zero new candidates: skip candidate-only validation, base still publishes.
+        zero_results = dict(base_results, **{"daily-candidates-validation": "skipped"})
+        zero_outputs = {
+            "plan": {"has_full": "true"},
+            "prepare-daily-candidates": {"candidate_count": "0"},
+        }
+        self.assertFalse(evaluate(
+            candidate_if, results=base_results, outputs=zero_outputs,
+            variables=enabled, github=main_gh,
+        ))
+        self.assertTrue(evaluate(
+            publish_if, results=zero_results, outputs=zero_outputs,
+            variables=enabled, github=main_gh,
+        ))
+        # Sharding-off rollback uses legacy single validation, never candidate split.
+        off_results = {
+            "plan": "success", "prepare-daily-candidates": "success",
+            "legacy-full-validation": "success", "full-validation": "skipped",
+            "daily-candidates-validation": "skipped",
+            "weekly-incremental": "skipped", "monthly-history": "skipped",
+        }
+        self.assertFalse(evaluate(
+            full_if, results={"plan": "success", "apk-prepare": "success"},
+            outputs=large_outputs, variables=disabled, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            candidate_if, results=base_results, outputs=large_outputs,
+            variables=disabled, github=main_gh,
+        ))
+        self.assertTrue(evaluate(
+            legacy_if,
+            results={"plan": "success", "prepare-daily-candidates": "success"},
+            outputs=large_outputs, variables=disabled, github=main_gh,
+        ))
+        self.assertTrue(evaluate(
+            publish_if, results=off_results, outputs=large_outputs,
+            variables=disabled, github=main_gh,
+        ))
+        # Candidate validation reuses the single shared APK artifact/key/digest.
+        self.assertIn(
+            "apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}",
+            candidate_block,
+        )
+        self.assertIn("apk_key: ${{ needs.apk-prepare.outputs.apk_key }}", candidate_block)
+        self.assertIn(
+            "apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}",
+            candidate_block,
+        )
+        self.assertNotIn("actions/cache", candidate_block)
+        self.assertNotIn("md3_apk_cache.py stage", candidate_block)
 
     def test_ref_event_guard_executes_before_work_and_rejects_unsupported_branch_events(self):
         full_text = (ROOT / ".github/workflows/legado-full.yml").read_text("utf-8")
