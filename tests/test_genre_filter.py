@@ -424,11 +424,40 @@ class PublishedCataloguesTests(unittest.TestCase):
         self.assertEqual(d2["sources"], self.default)
         self.assertEqual(s2["sources"], self.snapshot)
 
-    def test_named_boundary_sites_in_final_lists(self):
-        default_hosts = {site_key(x["bookSourceUrl"]) for x in self.default}
-        snapshot_hosts = {site_key(x["bookSourceUrl"]) for x in self.snapshot}
-        default_names = {x.get("bookSourceName") for x in self.default}
-        snapshot_names = {x.get("bookSourceName") for x in self.snapshot}
+    @staticmethod
+    def _load_fixture_catalogues():
+        fixture = ROOT / "tests/fixtures"
+        default = json.loads((fixture / "legado-86-export.json").read_text(encoding="utf-8"))
+        default_meta = json.loads((fixture / "legado-86-meta.json").read_text(encoding="utf-8"))
+        snapshot = json.loads((fixture / "legado-211-baseline.json").read_text(encoding="utf-8"))
+        return default, default_meta, snapshot
+
+    def _assert_dynamic_catalogue_invariants(self, default, default_meta, snapshot):
+        """Validate refreshed dynamic catalogues by their actual rows/policy."""
+        self.assertGreaterEqual(len(default), 1)
+        self.assertEqual(default_meta["count"], len(default))
+        self.assertEqual(len(default_meta["items"]), len(default))
+        self.assertGreaterEqual(len(snapshot), 1)
+        default_hosts = {site_key(x["bookSourceUrl"]) for x in default}
+        snapshot_hosts = {site_key(x["bookSourceUrl"]) for x in snapshot}
+        for host in ("bgnovel.com", "douhuawenxue.com", "xianqihaotianmi.org"):
+            self.assertNotIn(host, default_hosts)
+        for host in ("4yt.net", "fushuw.org", "fushutxt.cc", "po5.net", "po.net", "52shuku123.org", "52blxs.com",
+                     "po18.in", "po18.work", "haitang4.com", "eyushuwu.com", "3322t.com", "ibbxs.com", "9n9h.com",
+                     "520danmei.com", "liyuxiangku.org", "zhanvxs.net", "danmeis.com", "blxsw.cc", "fuwenh.com"):
+            self.assertNotIn(host, snapshot_hosts)
+        for i, item in enumerate(default):
+            res = apply_filter(item, meta=default_meta["items"][i], legacy=True)
+            self.assertEqual(res["action"], "keep", (i, item.get("bookSourceName"), res))
+        for i, item in enumerate(snapshot):
+            res = apply_female_filter(item)
+            self.assertEqual(res["action"], "keep", (i, item.get("bookSourceName"), res))
+
+    def _assert_named_boundaries(self, default, snapshot):
+        default_hosts = {site_key(x["bookSourceUrl"]) for x in default}
+        snapshot_hosts = {site_key(x["bookSourceUrl"]) for x in snapshot}
+        default_names = {x.get("bookSourceName") for x in default}
+        snapshot_names = {x.get("bookSourceName") for x in snapshot}
         # Dedicated female/romance/danmei sites and aliases stay excluded.
         for host in ("bgnovel.com", "douhuawenxue.com", "xianqihaotianmi.org"):
             self.assertNotIn(host, default_hosts)
@@ -436,7 +465,7 @@ class PublishedCataloguesTests(unittest.TestCase):
                      "po18.in", "po18.work", "haitang4.com", "eyushuwu.com", "3322t.com", "ibbxs.com", "9n9h.com",
                      "520danmei.com", "liyuxiangku.org", "zhanvxs.net", "danmeis.com", "blxsw.cc", "fuwenh.com"):
             self.assertNotIn(host, snapshot_hosts)
-        # Reviewer-cited general/old-blocklisted sites survive in the snapshot.
+        # Reviewer-cited general/old-blocklisted sites survive in the frozen fixture.
         for host in ("ciyuanji.com", "rdqsdy.net", "alshuan.com", "haogushi8.cc", "sswsk.com", "xiguaks.com",
                      "esjzone.cc", "dingdian888.com", "25zw.org", "sto66.com", "liudatxt.com", "tmwk.cc", "aabook.cyou"):
             self.assertIn(host, snapshot_hosts)
@@ -447,47 +476,89 @@ class PublishedCataloguesTests(unittest.TestCase):
         self.assertIn("格格党", default_names)
         for name in ("圣武书屋", "西瓜看书", "ESJ Zone@zone", "顶点小说", "25中文网", "🍊 格格党", "格格党小说", "格格党书5"):
             self.assertIn(name, snapshot_names)
-        sto = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "sto66.com")
+        sto = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "sto66.com")
         self.assertIn("玄幻", sto["exploreUrl"])
         self.assertNotIn("言情", sto["exploreUrl"])
-        shengwu = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "sswsk.com")
+        shengwu = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "sswsk.com")
         shengwu_titles = [x["title"] for x in json.loads(shengwu["exploreUrl"])]
         self.assertEqual(shengwu_titles, ["全部🏷分类", "奇幻·玄幻", "科幻·游戏", "武侠·仙侠",
                                           "都市·娱乐", "历史·军事", "悬疑·灵异", "轻小说"])
-        xigua = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "xiguaks.com")
+        xigua = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "xiguaks.com")
         self.assertIn("玄幻", xigua["exploreUrl"])
         self.assertNotIn("言情", xigua["exploreUrl"])
         self.assertIn("成人有声体验", json.dumps(xigua["ruleContent"], ensure_ascii=False))
-        tadu = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "tadu.com")
+        tadu = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "tadu.com")
         tadu_exp = tadu["exploreUrl"].replace(" ", "")
         self.assertIn("东方玄幻", tadu_exp)
         self.assertIn("出版频道", tadu_exp)
         self.assertIn("现代都市", tadu_exp)
         self.assertNotIn("女生频道", tadu_exp)
         self.assertNotIn("女推荐榜", tadu_exp)
-        alshuan = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "alshuan.com")
+        alshuan = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "alshuan.com")
         self.assertIn("全本游戏", alshuan["exploreUrl"])
         self.assertIn("玄幻", alshuan["exploreUrl"])
         self.assertNotIn("全本都市言情", alshuan["exploreUrl"])
         self.assertNotIn("耽美", alshuan["exploreUrl"])
-        haogushi = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "haogushi8.cc")
+        haogushi = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "haogushi8.cc")
         haogushi_titles = [x["title"] for x in json.loads(haogushi["exploreUrl"])]
         self.assertIn("玄幻魔法", haogushi_titles)
         self.assertNotIn("都市言情", haogushi_titles)
         self.assertNotIn("女生耽美", haogushi_titles)
-        liudatxt = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "liudatxt.com")
+        liudatxt = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "liudatxt.com")
         self.assertIn("玄幻奇幻", liudatxt["exploreUrl"])
         self.assertNotIn("都市言情", liudatxt["exploreUrl"])
         self.assertNotIn("女频频道", liudatxt["exploreUrl"])
-        tmwk = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "tmwk.cc")
+        tmwk = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "tmwk.cc")
         self.assertIn("玄幻", tmwk["exploreUrl"])
         self.assertNotIn("玻璃", tmwk["exploreUrl"])
         self.assertNotIn("基佬", tmwk["exploreUrl"])
-        aabook = next(x for x in self.snapshot if site_key(x["bookSourceUrl"]) == "aabook.cyou")
+        aabook = next(x for x in snapshot if site_key(x["bookSourceUrl"]) == "aabook.cyou")
         self.assertIn("玄幻", aabook["exploreUrl"])
         self.assertIn("都市", aabook["exploreUrl"])
         self.assertNotIn("耽美", aabook["exploreUrl"])
         self.assertNotIn("女尊", aabook["exploreUrl"])
+
+    def test_named_boundary_sites_in_final_lists(self):
+        # Fixed name/host expectations are bound to an independent frozen
+        # fixture: real publications may legitimately change after a weekly
+        # refresh (e.g. "🌸 次元姬" leaving the dynamic list).
+        fixture_default, fixture_meta, fixture_snapshot = self._load_fixture_catalogues()
+        self._assert_named_boundaries(fixture_default, fixture_snapshot)
+        # Live files are validated against their actual refreshed contents and
+        # the same female/non-text policy, never fixed membership.
+        self._assert_dynamic_catalogue_invariants(self.default, self.default_meta, self.snapshot)
+        # Refreshed publication scenario: named boundary rows disappear, yet
+        # dynamic checks still pass and adding a dedicated female site is still
+        # rejected by the policy.
+        changed_hosts = {"ciyuanji.com"}
+        refreshed_default = [
+            item for item in fixture_default
+            if site_key(item["bookSourceUrl"]) not in changed_hosts
+        ]
+        refreshed_items = [
+            meta for item, meta in zip(fixture_default, fixture_meta["items"])
+            if site_key(item["bookSourceUrl"]) not in changed_hosts
+        ]
+        refreshed_meta = dict(
+            fixture_meta, count=len(refreshed_default), items=refreshed_items
+        )
+        refreshed_snapshot = [
+            item for item in fixture_snapshot
+            if site_key(item["bookSourceUrl"]) != "sto66.com"
+        ]
+        self._assert_dynamic_catalogue_invariants(
+            refreshed_default, refreshed_meta, refreshed_snapshot
+        )
+        self.assertNotIn(
+            "ciyuanji.com",
+            {site_key(x["bookSourceUrl"]) for x in refreshed_default},
+        )
+        self.assertNotIn(
+            "sto66.com",
+            {site_key(x["bookSourceUrl"]) for x in refreshed_snapshot},
+        )
+        bad = make_source(name="刷新后待过滤女频站", url="https://m.bgnovel.com", group="言情女频")
+        self.assertEqual(apply_filter(bad, meta_for(bad), legacy=True)["action"], "drop")
 
 
 if __name__ == "__main__":

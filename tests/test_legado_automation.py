@@ -132,15 +132,77 @@ class ScheduleTests(unittest.TestCase):
 
 class HistoryAvailabilityTests(unittest.TestCase):
     def test_repository_history_gap_is_explicit_and_fail_closed(self):
-        status = auto.history_status(ROOT)
-        self.assertFalse(status["available"])
-        self.assertEqual(status["status"], "blocked")
-        self.assertEqual(status["blocked_reason"], "HISTORY_FROZEN_DATA_UNAVAILABLE")
-        self.assertIn("reports/verification_results.json", status["missing_required"])
-        self.assertIn("reports/retry_summary.json", status["aggregate_only_present"])
-        self.assertIn("reports/retry_expanded.json", status["aggregate_only_present"])
-        self.assertIn("reports/verified_sources.json", status["aggregate_only_present"])
-        self.assertFalse(status["safe_to_mutate_subscription"])
+        # Fixed gap expectations use an independent fixture (aggregate reports
+        # present, frozen required caches absent) instead of assuming the live
+        # checkout never has reports/verification_results.json.
+        with tempfile.TemporaryDirectory() as td:
+            fixture = Path(td)
+            for rel in auto.HISTORY_AGGREGATE_ONLY:
+                p = fixture / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("{}", encoding="utf-8")
+            status = auto.history_status(fixture)
+            self.assertFalse(status["available"])
+            self.assertEqual(status["status"], "blocked")
+            self.assertEqual(status["blocked_reason"], "HISTORY_FROZEN_DATA_UNAVAILABLE")
+            self.assertIn("reports/verification_results.json", status["missing_required"])
+            self.assertEqual(status["present_required"], [])
+            self.assertEqual(status["aggregate_only_present"],
+                             list(auto.HISTORY_AGGREGATE_ONLY))
+            self.assertFalse(status["safe_to_mutate_subscription"])
+
+            # Refreshed-run scenario: verification_results.json now exists,
+            # but retry/probe required files still missing -> stays blocked.
+            refreshed = Path(td) / "refreshed"
+            for rel in auto.HISTORY_AGGREGATE_ONLY:
+                p = refreshed / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("{}", encoding="utf-8")
+            vr = refreshed / "reports/verification_results.json"
+            vr.parent.mkdir(parents=True, exist_ok=True)
+            vr.write_text('{"results": []}', encoding="utf-8")
+            refreshed_status = auto.history_status(refreshed)
+            self.assertFalse(refreshed_status["available"])
+            self.assertEqual(refreshed_status["status"], "blocked")
+            self.assertEqual(refreshed_status["blocked_reason"],
+                             "HISTORY_FROZEN_DATA_UNAVAILABLE")
+            self.assertIn("reports/verification_results.json",
+                          refreshed_status["present_required"])
+            self.assertNotIn("reports/verification_results.json",
+                             refreshed_status["missing_required"])
+            self.assertIn("cache/retry-jobs-v3.json",
+                          refreshed_status["missing_required"])
+            self.assertFalse(refreshed_status["safe_to_mutate_subscription"])
+
+        # Live checkout is checked against its actual current files; a run
+        # may legitimately have generated verification_results.json.
+        live = auto.history_status(ROOT)
+        expected_present = [
+            rel for rel in auto.HISTORY_REQUIRED_PATHS if (ROOT / rel).is_file()
+        ]
+        expected_missing = [
+            rel for rel in auto.HISTORY_REQUIRED_PATHS if not (ROOT / rel).is_file()
+        ]
+        self.assertEqual(live["present_required"], expected_present)
+        self.assertEqual(live["missing_required"], expected_missing)
+        self.assertEqual(live["available"], not expected_missing)
+        self.assertEqual(live["status"],
+                         "available" if not expected_missing else "blocked")
+        self.assertEqual(live["blocked_reason"],
+                         None if not expected_missing else "HISTORY_FROZEN_DATA_UNAVAILABLE")
+        self.assertEqual(live["safe_to_mutate_subscription"], not expected_missing)
+        self.assertEqual(
+            live["aggregate_only_present"],
+            [rel for rel in auto.HISTORY_AGGREGATE_ONLY if (ROOT / rel).is_file()],
+        )
+        if (ROOT / "reports/verification_results.json").is_file():
+            self.assertIn("reports/verification_results.json", live["present_required"])
+            self.assertNotIn("reports/verification_results.json", live["missing_required"])
+        else:
+            self.assertIn("reports/verification_results.json", live["missing_required"])
+        if expected_missing:
+            self.assertFalse(live["available"])
+            self.assertFalse(live["safe_to_mutate_subscription"])
 
     def test_history_preflight_available_only_when_all_required_files_exist(self):
         with tempfile.TemporaryDirectory() as td:
