@@ -143,8 +143,9 @@ jobs:
       - name: Offline tests before incremental channels
         run: |
           set -euo pipefail
-          python -B -m unittest discover -s tests -v
-          python -B tools/check_output.py
+          # Targeted preflight only; post-refresh validation runs the complete
+          # offline suite and artifact checks exactly once.
+          python -B -m unittest tests.test_discover tests.test_legado_weekly tests.test_public_feeds tests.test_export_check -v
       - name: Run staged weekly collection with sanitized progress
         id: weekly-run
         env:

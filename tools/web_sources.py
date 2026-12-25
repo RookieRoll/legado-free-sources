@@ -132,13 +132,21 @@ def _atomic_write_json(path: Path, value) -> None:
     os.replace(tmp, path)
 
 
+FEED_WORKERS = 4
+
+
 def collect(group, base_dir=".", *, client=None, limiter=None,
-            breaker=None, failure_threshold=3, failure_cooldown=60.0):
-    """Fetch a feed group's list/directory from the network on every run.
+            breaker=None, failure_threshold=3, failure_cooldown=60.0,
+            feed_workers=None, slots=None):
+    """Fetch a feed group's list/directory on every run.
 
     List entries are the upstream source-of-truth and are never reused from a
     previous week's cache without a fresh request.  Rule-level pre-screen
     results are cached separately in verify_new()/attempts.jsonl.
+
+    Independent feeds are fetched with a small bounded worker pool sharing the
+    same HttpClient host limiter/circuit breaker; results are always merged in
+    the original feed order so audit rows and records stay deterministic.
     """
     cache_dir = Path(base_dir) / "cache" / "web"
     cache_dir.mkdir(exist_ok=True, parents=True)
@@ -150,6 +158,13 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
                             limiter=limiter, circuit_breaker=breaker,
                             failure_threshold=failure_threshold,
                             failure_cooldown=failure_cooldown)
+        # Production/default client path may use bounded feed concurrency.
+        default_workers = FEED_WORKERS
+    else:
+        # Custom/fake clients stay serial unless concurrency is requested
+        # explicitly; production HttpClient instances opt in below.
+        default_workers = FEED_WORKERS if isinstance(client, HttpClient) else 1
+    workers = max(1, int(feed_workers)) if feed_workers is not None else max(1, default_workers)
     requests_before = getattr(client, "request_count", 0)
     records, audit = [], []
     directory = _miao_directory(client) if group == "miao" else None
@@ -177,19 +192,23 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
             "elapsed_sec": round(time.monotonic() - started, 3),
         }
     links = directory["links"] if group == "miao" else dict.fromkeys(FEEDS, "")
+    items = list(links.items())
     failure_counts = {}
-    for feed_index, (url, heading) in enumerate(links.items(), 1):
+
+    def fetch_one(feed_index: int, url: str, heading: str):
         safe_url = redact_url(url)
         safe_title = redact_text_urls(heading)
-        if "漫画" in heading or flagged(heading):
-            audit.append(dict(
-                url=safe_url, title=safe_title, status="excluded", error_type="",
-                count=0, outcome="excluded",
-                retrieved_at=datetime.now(timezone.utc).isoformat(),
-                truncated=False, size=0,
-            ))
-            continue
         ts = datetime.now(timezone.utc).isoformat()
+        if "漫画" in heading or flagged(heading):
+            return {
+                "kind": "excluded", "url": url,
+                "audit": dict(
+                    url=safe_url, title=safe_title, status="excluded", error_type="",
+                    count=0, outcome="excluded", retrieved_at=ts,
+                    truncated=False, size=0,
+                ),
+                "rows": None,
+            }
         outcome = ""
         error_type = ""
         rows = []
@@ -197,60 +216,97 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
         truncated = False
         size = 0
         try:
-            res = client.fetch(url)
+            try:
+                if slots is not None:
+                    with slots:
+                        res = client.fetch(url)
+                else:
+                    res = client.fetch(url)
+            except Exception as exc:
+                res = None
+                outcome = "request_failed"
+                error_type = type(exc).__name__
+            if res is not None:
+                status = getattr(res, "status", None)
+                error_type = getattr(res, "error_type", "") or ""
+                truncated = bool(getattr(res, "truncated", False))
+                body = getattr(res, "body", b"") or b""
+                size = len(body)
+                if not getattr(res, "ok", True):
+                    outcome = "request_failed"
+                    if not error_type:
+                        error_type = "request_failed"
+                elif truncated:
+                    outcome = "truncated"
+                    error_type = error_type or "truncated"
+                elif size > MAX_FEED_BYTES:
+                    outcome = "truncated"
+                    error_type = "PayloadTooLarge"
+                else:
+                    try:
+                        parsed_rows = unpack(body)
+                    except PayloadTooLarge as exc:
+                        outcome = "truncated"
+                        error_type = type(exc).__name__
+                    except (UnicodeError, OSError, EOFError) as exc:
+                        outcome = "decode_error"
+                        error_type = type(exc).__name__
+                    except (ValueError, TypeError) as exc:
+                        outcome = "parse_error"
+                        error_type = type(exc).__name__
+                    else:
+                        if not isinstance(parsed_rows, list):
+                            outcome = "invalid_shape"
+                            error_type = "invalid_shape"
+                        else:
+                            rows = parsed_rows
+                            outcome = "empty" if not rows else "ok"
         except Exception as exc:
+            # Isolate one feed's unexpected failure without echoing its URL.
             res = None
             outcome = "request_failed"
             error_type = type(exc).__name__
-        if res is not None:
-            status = getattr(res, "status", None)
-            error_type = getattr(res, "error_type", "") or ""
-            truncated = bool(getattr(res, "truncated", False))
-            body = getattr(res, "body", b"") or b""
-            size = len(body)
-            if not getattr(res, "ok", True):
-                outcome = "request_failed"
-                if not error_type:
-                    error_type = "request_failed"
-            elif truncated:
-                outcome = "truncated"
-                error_type = error_type or "truncated"
-            elif size > MAX_FEED_BYTES:
-                outcome = "truncated"
-                error_type = "PayloadTooLarge"
-            else:
-                try:
-                    parsed_rows = unpack(body)
-                except PayloadTooLarge as exc:
-                    outcome = "truncated"
-                    error_type = type(exc).__name__
-                except (UnicodeError, OSError, EOFError) as exc:
-                    outcome = "decode_error"
-                    error_type = type(exc).__name__
-                except (ValueError, TypeError) as exc:
-                    outcome = "parse_error"
-                    error_type = type(exc).__name__
-                else:
-                    if not isinstance(parsed_rows, list):
-                        outcome = "invalid_shape"
-                        error_type = "invalid_shape"
-                    else:
-                        rows = parsed_rows
-                        outcome = "empty" if not rows else "ok"
-        if outcome in _FEED_FAILURE_OUTCOMES:
             rows = []
-            failure_counts[outcome] = failure_counts.get(outcome, 0) + 1
+            status = None
+            truncated = False
+            size = 0
         accepted = [source for source in rows if isinstance(source, dict)] \
             if outcome not in _FEED_FAILURE_OUTCOMES else []
-        audit.append(dict(url=safe_url, title=safe_title, status=status,
-                          error_type=error_type,
-                          count=len(accepted), outcome=outcome, retrieved_at=ts,
-                          truncated=truncated, size=size))
-        # Never print dynamic feed URLs (miao directory URLs may carry tokens).
-        print("feed", feed_index, outcome, len(accepted), flush=True)
+        return {
+            "kind": "feed", "url": url,
+            "audit": dict(url=safe_url, title=safe_title, status=status,
+                          error_type=error_type, count=len(accepted),
+                          outcome=outcome, retrieved_at=ts,
+                          truncated=truncated, size=size),
+            "rows": rows,
+        }
+
+    task_futures = []
+    if workers > 1 and len(items) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(items))) as pool:
+            task_futures = [
+                pool.submit(fetch_one, idx, url, heading)
+                for idx, (url, heading) in enumerate(items, 1)
+            ]
+            ordered = [fut.result() for fut in task_futures]
+    else:
+        ordered = [
+            fetch_one(idx, url, heading)
+            for idx, (url, heading) in enumerate(items, 1)
+        ]
+    for feed_index, (item, (url, _heading)) in enumerate(zip(ordered, items), 1):
+        row = item["audit"]
+        audit.append(row)
+        outcome = row["outcome"]
         if outcome in _FEED_FAILURE_OUTCOMES:
+            failure_counts[outcome] = failure_counts.get(outcome, 0) + 1
+        # Never print dynamic feed URLs (miao directory URLs may carry tokens).
+        print("feed", feed_index, outcome, row.get("count", 0), flush=True)
+        if outcome in _FEED_FAILURE_OUTCOMES or outcome == "excluded":
             continue
-        for idx, source in enumerate(rows):
+        ts = row["retrieved_at"]
+        safe_url = row["url"]
+        for idx, source in enumerate(item.get("rows") or []):
             if not isinstance(source, dict):
                 continue
             cid = "web_" + hashlib.sha256(f"{url}:{idx}".encode()).hexdigest()[:16]
@@ -293,19 +349,23 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
 
 
 def collect_all(base_dir=".", groups=("web", "miao"), workers=2,
-                failure_threshold=3, failure_cooldown=60.0):
+                failure_threshold=3, failure_cooldown=60.0, feed_workers=None):
     """Collect independent public-feed channels with bounded parallelism and shared host limits."""
     groups = tuple(groups)
     limiter = HostRateLimiter(1.0)
     breaker = HostCircuitBreaker(failure_threshold, failure_cooldown)
     started = time.monotonic()
     results = {}
+    collect_kwargs = dict(
+        limiter=limiter, breaker=breaker,
+        failure_threshold=failure_threshold,
+        failure_cooldown=failure_cooldown,
+    )
+    if feed_workers is not None:
+        collect_kwargs["feed_workers"] = feed_workers
     with ThreadPoolExecutor(max_workers=max(1, min(int(workers), len(groups) or 1))) as pool:
         futures = {
-            pool.submit(collect, group, base_dir,
-                        limiter=limiter, breaker=breaker,
-                        failure_threshold=failure_threshold,
-                        failure_cooldown=failure_cooldown): group
+            pool.submit(collect, group, base_dir, **collect_kwargs): group
             for group in groups
         }
         for future, group in futures.items():
@@ -628,6 +688,8 @@ if __name__ == "__main__":
     parser.add_argument("--cache-max-age-hours", type=float,
                         default=DEFAULT_CACHE_MAX_AGE_HOURS)
     parser.add_argument("--channel-workers", type=int, default=2)
+    parser.add_argument("--feed-workers", type=int, default=None,
+                        help="bounded concurrent feeds per channel (default 4 for production client)")
     parser.add_argument("--failure-threshold", type=int, default=3)
     parser.add_argument("--failure-cooldown", type=float, default=60.0)
     parser.add_argument("--merge", nargs="+", metavar="REVIEWED_ID")
@@ -641,6 +703,7 @@ if __name__ == "__main__":
             Path("."), workers=args.channel_workers,
             failure_threshold=args.failure_threshold,
             failure_cooldown=args.failure_cooldown,
+            feed_workers=args.feed_workers,
         )
         verify_new(
             reuse=args.reuse_cache,

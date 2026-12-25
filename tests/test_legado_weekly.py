@@ -604,6 +604,35 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
             self.run_cache(root, changed, refresh=False, max_age=24.0, config=config)
             self.assertEqual(len(_FakePipelineVerifier.calls), 9)
 
+    def test_cache_hit_does_not_extend_ttl_and_expiry_still_reverifies(self):
+        _FakePipelineVerifier.calls = []
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pipeline, "Verifier", _FakePipelineVerifier):
+            root = Path(td)
+            pending = [
+                sample_pending("c1", sample_source("One", "https://one.example"), "one.example"),
+            ]
+            self.run_cache(root, pending, refresh=True, max_age=24.0)
+            self.assertEqual(len(_FakePipelineVerifier.calls), 1)
+            cache_path = root / "cache/verification/results.json"
+            cache = json.loads(cache_path.read_text("utf-8"))
+            original_stamp = time.time() - 23 * 3600
+            cache["c1"]["verified_at_epoch"] = original_stamp
+            cache_path.write_text(json.dumps(cache), encoding="utf-8")
+
+            hit = self.run_cache(root, pending, refresh=False, max_age=24.0)
+            self.assertEqual(hit["cached_reused"], 1)
+            self.assertEqual(len(_FakePipelineVerifier.calls), 1)
+            after_hit = json.loads(cache_path.read_text("utf-8"))
+            self.assertEqual(after_hit["c1"]["verified_at_epoch"], original_stamp)
+
+            cache = json.loads(cache_path.read_text("utf-8"))
+            cache["c1"]["verified_at_epoch"] = time.time() - 25 * 3600
+            cache_path.write_text(json.dumps(cache), encoding="utf-8")
+            expired = self.run_cache(root, pending, refresh=False, max_age=24.0)
+            self.assertEqual(expired["cached_reused"], 0)
+            self.assertEqual(len(_FakePipelineVerifier.calls), 2)
+
     def test_transient_network_and_host_deferred_results_are_not_cached(self):
         class SequencedPipelineVerifier:
             calls = []
@@ -2352,6 +2381,175 @@ class WeeklyOrchestratorTests(unittest.TestCase):
             self.assertIn("SEARCH_QUERIES_FAILED", text)
             self.assertNotIn("secret.example", text)
             self.assertNotIn("leak", text)
+
+
+class BoundedPerformanceTests(unittest.TestCase):
+    def test_discover_bounded_concurrency_preserves_order_coverage_and_isolates_failures(self):
+        items = [
+            {"full_name": f"owner/repo-{index}", "html_url": f"https://github.com/owner/repo-{index}",
+             "description": "legado 书源", "default_branch": "main", "size": 100 + index,
+             "stargazers_count": 100 - index, "pushed_at": "2026-12-20T00:00:00Z",
+             "updated_at": "2026-12-20T00:00:00Z", "topics": ["legado"]}
+            for index in range(6)
+        ]
+        lock = threading.Lock()
+        active = [0]
+        peak = [0]
+        seen_limiters = []
+        seen_breakers = []
+        seen_nested = []
+        calls = []
+
+        def fake_search(path, queries, refresh=False, sleep_sec=7.0):
+            return {"mode": "repositories", "queries": {
+                q: {"q": q, "ok": True, "status": 200, "items": items if i == 0 else []}
+                for i, q in enumerate(queries)
+            }}
+
+        def fake_scan(root_p, repo_meta, extracted_by_key=None, refresh=False, log=None):
+            fn = repo_meta["full_name"]
+            runtime = discover_mod._current_runtime()
+            with lock:
+                calls.append(fn)
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+                seen_limiters.append(runtime.get("limiter"))
+                seen_breakers.append(runtime.get("breaker"))
+                seen_nested.append(runtime.get("nested_workers"))
+            time.sleep(0.03)
+            with lock:
+                active[0] -= 1
+            if fn.endswith("repo-2"):
+                raise RuntimeError("SIMULATED_SENSITIVE_EXCEPTION_TEXT")
+            fspec = {
+                "repo": fn, "file": "sources.json", "url": f"https://raw.example/{fn}",
+                "retrieved_at": discover_mod.utc_now(), "license": "MIT",
+                "sources": [sample_source(name=fn, url=f"https://{fn.split('/')[1]}.example")],
+                "dedup_new": True, "scan_method": "codeload_tarball",
+            }
+            if extracted_by_key is not None:
+                extracted_by_key[(fn, "sources.json")] = fspec
+            now = discover_mod.utc_now()
+            return {
+                "repo": fn, "status": "sources_found", "method": "codeload_tarball",
+                "scanned_at": now, "retrieved_at": now,
+                "files_with_sources": [{"path": "sources.json", "count": 1,
+                                        "url": fspec["url"], "retrieved_at": now}],
+                "sources_total": 1, "files_ok": 1, "entries": [], "skipped": {},
+            }
+
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(discover_mod, "github_search", side_effect=fake_search), \
+             mock.patch.object(discover_mod, "scan_repo_tarball", side_effect=fake_scan), \
+             contextlib.redirect_stdout(io.StringIO()):
+            root = Path(td)
+            limiter = discover_mod.HostRateLimiter(0.0)
+            breaker = discover_mod.HostCircuitBreaker(2, 60.0)
+            manifest = discover_mod.discover(
+                str(root), refresh=False, incremental=False, scan_workers=3,
+                limiter=limiter, breaker=breaker, search_sleep=0.0,
+            )
+            extracted = json.loads(
+                (root / "cache/discovery/extracted_sources.json").read_text("utf-8")
+            )
+            scan_cache_exists = [
+                discover_mod._scan_cache_path(root, f"owner/repo-{index}").is_file()
+                for index in range(6)
+            ]
+        self.assertGreater(peak[0], 1)
+        self.assertLessEqual(peak[0], 3)
+        self.assertEqual(len(set(id(x) for x in seen_limiters)), 1)
+        self.assertEqual(len(set(id(x) for x in seen_breakers)), 1)
+        self.assertIs(seen_limiters[0], limiter)
+        self.assertIs(seen_breakers[0], breaker)
+        self.assertEqual(seen_nested, [1] * 6)
+        self.assertEqual(len(calls), 6)
+        expected_order = [item["full_name"] for item in items]
+        self.assertEqual([r["repo"] for r in manifest["repositories"]], expected_order)
+        by_repo = {r["repo"]: r for r in manifest["repositories"]}
+        self.assertEqual(by_repo["owner/repo-2"]["disposition"], "failed")
+        self.assertEqual(by_repo["owner/repo-2"]["disposition_reason"], "scan_worker_exception")
+        self.assertNotIn("SIMULATED_SENSITIVE_EXCEPTION_TEXT", json.dumps(manifest))
+        for index in (0, 1, 3, 4, 5):
+            self.assertEqual(by_repo[f"owner/repo-{index}"]["disposition"], "sources_found")
+        self.assertEqual(
+            [f["repo"] for f in extracted["files"]],
+            [f"owner/repo-{index}" for index in (0, 1, 3, 4, 5)],
+        )
+        self.assertEqual(scan_cache_exists, [True] * 6)
+
+    def test_open_circuit_breaker_defers_without_network_and_collect_bounds_orders_feeds(self):
+        breaker = discover_mod.HostCircuitBreaker(1, 60.0)
+        breaker.record_failure("https://api.github.com/repos/blocked/example")
+        deferred = discover_mod.http_request(
+            "https://api.github.com/repos/blocked/example", breaker=breaker,
+        )
+        self.assertFalse(deferred["ok"])
+        self.assertEqual(deferred["error_type"], "host_deferred")
+        self.assertEqual(deferred["attempts"], 0)
+
+        urls = [f"https://feed{i}.example/list.json" for i in range(1, 9)]
+        lock = threading.Lock()
+        active = [0]
+        peak = [0]
+
+        class BoundedClient:
+            def __init__(self):
+                self.request_count = 0
+
+            def fetch(self, url):
+                with lock:
+                    self.request_count += 1
+                    active[0] += 1
+                    peak[0] = max(peak[0], active[0])
+                time.sleep(0.03)
+                with lock:
+                    active[0] -= 1
+                if url == urls[1]:
+                    raise RuntimeError("secret-feed-url-token")
+                if url == urls[2]:
+                    return _FakeResponse(ok=False, status=500, error_type="http_error")
+                return _FakeResponse(
+                    ok=True, status=200,
+                    body=json.dumps([sample_source(
+                        "源" + url.rsplit("/", 2)[1], "https://" + url.split("//", 1)[1].split(".")[0] + ".example"
+                    )], ensure_ascii=False).encode("utf-8"),
+                )
+
+        class _FakeResponse:
+            def __init__(self, ok=True, status=200, body=b"", error_type="", truncated=False):
+                self.ok = ok
+                self.status = status
+                self.body = body
+                self.error_type = error_type
+                self.truncated = truncated
+
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(web_sources, "FEEDS", urls), \
+             contextlib.redirect_stdout(io.StringIO()):
+            root = Path(td)
+            client = BoundedClient()
+            result = web_sources.collect(
+                "web", root, client=client, feed_workers=4,
+                slots=threading.BoundedSemaphore(2),
+            )
+            audit = json.loads((root / "cache/web/web-feeds.json").read_text("utf-8"))
+            records = json.loads((root / "cache/web/web-records.json").read_text("utf-8"))
+        self.assertGreater(peak[0], 1)
+        self.assertLessEqual(peak[0], 2)
+        self.assertEqual([row["url"] for row in audit], urls)
+        # A raised exception and an ok=False response are isolated per feed as
+        # request_failed without stopping or reordering other feeds.
+        self.assertEqual(audit[1]["outcome"], "request_failed")
+        self.assertEqual(audit[2]["outcome"], "request_failed")
+        self.assertEqual(audit[1]["error_type"], "RuntimeError")
+        self.assertEqual([r["source_url"] for r in records],
+                         [urls[i] for i in (0, 3, 4, 5, 6, 7)])
+        self.assertEqual(result["requests"], 8)
+        self.assertEqual(result["failed_feeds"], 2)
+        self.assertEqual(result["records"], 6)
+        self.assertNotIn("secret-feed-url-token", json.dumps(result))
+        self.assertNotIn("secret-feed-url-token", json.dumps(audit))
 
 
 if __name__ == "__main__":
