@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -1035,11 +1036,14 @@ def stage_shard_artifacts(
     plan_batches = {batch["batch_id"]: batch for batch in plan["batches"]}
     staged_docs: list[dict[str, Any]] = []
     staged_batches: list[str] = []
+    missing_shards: list[str] = []
     missing_batches: list[str] = []
     for sid, assigned in expected_map.items():
         shard_dir = artifacts_dir / sid
         if not shard_dir.is_dir():
-            raise ValueError("SHARD_ARTIFACT_MISSING: " + sid)
+            missing_shards.append(sid)
+            missing_batches.extend(assigned)
+            continue
         doc_paths = sorted(shard_dir.rglob("full-shard.json"))
         if len(doc_paths) != 1 or not doc_paths[0].is_file():
             raise ValueError("SHARD_DOCUMENT_MISSING_OR_AMBIGUOUS: " + sid)
@@ -1113,20 +1117,54 @@ def stage_shard_artifacts(
             )
             staged_batches.append(bid)
             staged_resume_batches.append(bid)
-    validation = validate_shard_documents(
-        plan, staged_docs,
-        expected_shards=expected_shards,
-        context=context,
-        context_sha256=context_sha256 if context_sha256 is not None else hashlib.sha256(_json_bytes(context)).hexdigest(),
-        expected_apk_manifest_sha256=expected_apk_manifest_sha256,
-    )
+    validation_kwargs = {
+        "expected_shards": expected_shards,
+        "context": context,
+        "context_sha256": (
+            context_sha256 if context_sha256 is not None
+            else hashlib.sha256(_json_bytes(context)).hexdigest()
+        ),
+        "expected_apk_manifest_sha256": expected_apk_manifest_sha256,
+    }
+    if missing_shards:
+        try:
+            validation = validate_shard_documents(
+                plan, staged_docs, **validation_kwargs,
+            )
+        except ValueError as exc:
+            prefix = "SHARD_VERIFICATION_FAILED: "
+            message = str(exc)
+            codes = message[len(prefix):].split(",") if message.startswith(prefix) else []
+            if not codes or any(
+                code not in {"SHARDS_MISSING", "SHARD_BATCHES_MISSING"}
+                for code in codes
+            ):
+                raise
+            validation = {
+                "ok": False,
+                "errors": codes,
+                "expected_shards": [item["shard_id"] for item in expected_shards],
+                "verified_shards": [doc.get("shard_id") for doc in staged_docs],
+                "missing_shards": missing_shards,
+                "missing_batches": missing_batches,
+                "duplicate_batches": [],
+                "unexpected_shards": [],
+                "all_ok": False,
+            }
+    else:
+        validation = validate_shard_documents(
+            plan, staged_docs, **validation_kwargs,
+        )
+    ok = validation.get("ok") is True
     return {
         "schema_version": 1,
         "kind": "legado-full-shard-staging",
-        "ok": True,
+        "ok": ok,
+        "complete": ok,
         "staged_shards": [item["shard_id"] for item in staged_docs],
         "staged_batches": staged_batches,
         "staged_resume_batches": staged_resume_batches,
+        "missing_shards": missing_shards,
         "missing_batches": missing_batches,
         "validation": validation,
     }
@@ -2239,6 +2277,9 @@ def download_shard_artifacts(
             raise ValueError("SHARD_DOWNLOAD_DESTINATION_NOT_EMPTY")
     else:
         destination.mkdir(parents=True)
+    specs["downloaded"] = []
+    specs["failed_shards"] = []
+    specs["failures"] = []
     for item in specs["downloads"]:
         target = destination / item["directory"]
         if target.exists():
@@ -2249,19 +2290,30 @@ def download_shard_artifacts(
             "--name", item["artifact_name"],
             "--dir", str(target),
         ]
+        failure = None
         try:
             completed = command_runner(
                 command, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", check=False,
             )
-        except OSError as exc:
-            raise ValueError("SHARD_DOWNLOAD_COMMAND_FAILED: " + item["shard_id"]) from exc
-        if completed.returncode != 0:
-            raise ValueError("SHARD_DOWNLOAD_FAILED: " + item["shard_id"])
-        if not target.is_dir() or not any(target.iterdir()):
-            raise ValueError("SHARD_DOWNLOAD_EMPTY_ARTIFACT: " + item["shard_id"])
+        except OSError:
+            failure = "SHARD_DOWNLOAD_COMMAND_FAILED"
+        else:
+            if completed.returncode != 0:
+                failure = "SHARD_DOWNLOAD_FAILED"
+            elif not target.is_dir() or not any(target.iterdir()):
+                failure = "SHARD_DOWNLOAD_EMPTY_ARTIFACT"
+        if failure:
+            # Never stage partial files from an interrupted/failed download.
+            shutil.rmtree(target, ignore_errors=True)
+            specs["failed_shards"].append(item["shard_id"])
+            specs["failures"].append({"shard_id": item["shard_id"], "error": failure})
+            continue
+        specs["downloaded"].append(item["shard_id"])
     specs["destination"] = str(destination)
-    specs["downloaded"] = [item["shard_id"] for item in specs["downloads"]]
+    specs["missing_shards"] = list(specs["failed_shards"])
+    specs["ok"] = not specs["failures"]
+    specs["complete"] = not specs["failures"]
     return specs
 
 def main(argv: list[str] | None = None) -> int:

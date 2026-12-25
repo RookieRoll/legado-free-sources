@@ -457,6 +457,11 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertIn("--destination \"$RUNNER_TEMP/shards\"", agg_job)
         self.assertIn("legado_full.py stage-shards", agg_job)
         self.assertIn("--resume-batch-dir pilot-output/resume-batches/full-batches", agg_job)
+        self.assertIn("VERIFY_RC=0", agg_job)
+        self.assertIn("|| VERIFY_RC=$?", agg_job)
+        self.assertIn("AGGREGATE_RC=0", agg_job)
+        self.assertIn("|| AGGREGATE_RC=$?", agg_job)
+        self.assertIn("SHARD_VERIFICATION_OR_AGGREGATION_FAILED", agg_job)
         self.assertIn("--shards-manifest pilot-output/full-shards.json", agg_job)
         self.assertIn("--frozen-shards pilot-output/full-shards.json", agg_job)
         self.assertIn("--apk-manifest-sha256", agg_job)
@@ -1118,7 +1123,8 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
                 "plan_sha256": plan_sha, "context_sha256": context_sha,
                 "snapshot_sha256": context["snapshot_sha256"],
                 "upstream_commit": self.UPSTREAM, "git_commit": self.GIT,
-                "run_id": self.RUN_ID, "run_attempt": self.RUN_ATTEMPT,
+                "run_id": context.get("run_id", self.RUN_ID),
+                "run_attempt": context.get("run_attempt", self.RUN_ATTEMPT),
                 "timed_out": False, "isolation_ok": True, "apk_verified": True,
                 "apk_manifest_sha256": self.APK_SHA,
             }
@@ -1550,26 +1556,41 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
             def failing_runner(command, **kwargs):
                 return subprocess.CompletedProcess(command, 1, "", "")
 
-            with self.assertRaisesRegex(ValueError, "SHARD_DOWNLOAD_FAILED"):
-                legado_full.download_shard_artifacts(
-                    plan, snapshot, sha, self.UPSTREAM,
-                    json.loads(frozen_03.read_text("utf-8")),
-                    run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
-                    artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
-                    destination=tmp / "downloads-fail", command_runner=failing_runner,
-                )
+            # Failed or empty artifact downloads are recorded per shard, the
+            # rest are collected, and partial files are removed before staging.
+            failing_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM,
+                json.loads(frozen_03.read_text("utf-8")),
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=tmp / "downloads-fail", command_runner=failing_runner,
+            )
+            self.assertFalse(failing_report["ok"])
+            self.assertEqual(failing_report["downloaded"], [])
+            self.assertEqual(failing_report["failed_shards"], ["shard_03"])
+            self.assertEqual(
+                failing_report["failures"],
+                [{"shard_id": "shard_03", "error": "SHARD_DOWNLOAD_FAILED"}],
+            )
+            self.assertFalse((tmp / "downloads-fail" / "shard_03").exists())
+
             def empty_runner(command, **kwargs):
                 Path(command[command.index("--dir") + 1]).mkdir(parents=True)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            with self.assertRaisesRegex(ValueError, "SHARD_DOWNLOAD_EMPTY_ARTIFACT"):
-                legado_full.download_shard_artifacts(
-                    plan, snapshot, sha, self.UPSTREAM,
-                    json.loads(frozen_03.read_text("utf-8")),
-                    run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
-                    artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
-                    destination=tmp / "downloads-empty", command_runner=empty_runner,
-                )
+            empty_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM,
+                json.loads(frozen_03.read_text("utf-8")),
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=tmp / "downloads-empty", command_runner=empty_runner,
+            )
+            self.assertFalse(empty_report["ok"])
+            self.assertEqual(
+                empty_report["failures"],
+                [{"shard_id": "shard_03", "error": "SHARD_DOWNLOAD_EMPTY_ARTIFACT"}],
+            )
+            self.assertFalse((tmp / "downloads-empty" / "shard_03").exists())
             for bad_name, bad_kwargs in (
                 ("bad-run", {"run_id": "0", "attempt": self.RUN_ATTEMPT, "suffix": "-daily"}),
                 ("bad-attempt", {"run_id": self.RUN_ID, "attempt": "0", "suffix": "-daily"}),
@@ -1996,6 +2017,288 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
                     legado_full.adopt_legacy_fixed_resume_plan(
                         snapshot, sha, self.UPSTREAM, case, self.GIT, tmp / f"bad-{index}.json"
                     )
+
+    def test_middle_shard_download_failure_collects_other_batches_then_resume_only_missing(self):
+        snapshot = tf.synthetic_snapshot()
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        plan = legado_full.build_full_plan(
+            snapshot, sha, "20261224", 1, batch_mode="balanced",
+        )
+        batch_ids = [batch["batch_id"] for batch in plan["batches"]]
+        self.assertEqual(len(batch_ids), 6)
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            snap_path = tmp / "snapshot.json"
+            snap_path.write_bytes(legado_full._json_bytes(snapshot))
+            plan_path = tmp / "full-plan.json"
+            plan_path.write_bytes(legado_full._json_bytes(plan))
+
+            def freeze(run_attempt, out):
+                proc = self._cli(
+                    "freeze-context", "--plan", plan_path, "--snapshot", snap_path,
+                    "--upstream-commit", self.UPSTREAM, "--git-commit", self.GIT,
+                    "--run-id", self.RUN_ID, "--run-attempt", run_attempt,
+                    "--collection", "base", "--output", out,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(out.read_text("utf-8"))
+
+            # Prior interrupted run has batch_001 verified.
+            prior = tmp / "prior-run1"
+            (prior / "full-batches").mkdir(parents=True)
+            (prior / "full-plan.json").write_bytes(plan_path.read_bytes())
+            prior_context = freeze("1", tmp / "context1.json")
+            (prior / "full-freeze-context.json").write_bytes(
+                legado_full._json_bytes(prior_context)
+            )
+            first_batch = plan["batches"][0]
+            summary, gate = self._batch_pair(plan, first_batch)
+            (prior / "full-batches" / f"full-batch-{first_batch['batch_id']}.json").write_bytes(
+                legado_full._json_bytes(summary)
+            )
+            (prior / "full-batches" / f"full-batch-{first_batch['batch_id']}.gate.json").write_bytes(
+                legado_full._json_bytes(gate)
+            )
+
+            # Resume run 2: missing batches span all five shards.
+            run2_context_path = tmp / "context2.json"
+            run2_context = freeze("2", run2_context_path)
+            self.assertEqual(run2_context["run_attempt"], "2")
+            run2_norm = tmp / "run2-normalized"
+            proc = self._cli(
+                "prepare-shard-resume", "--plan", plan_path, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--context", run2_context_path,
+                "--resume-dir", prior, "--normalized-dir", run2_norm,
+                "--check-batch-dir", tmp / "run2-check",
+                "--expected-git-commit", self.GIT,
+                "--output", tmp / "run2-resume.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            run2_resume = json.loads((tmp / "run2-resume.json").read_text("utf-8"))
+            self.assertEqual(run2_resume["resumed_batches"], [batch_ids[0]])
+            self.assertEqual(run2_resume["missing_batches"], batch_ids[1:])
+            frozen2 = tmp / "frozen2.json"
+            proc = self._cli(
+                "shards", "--plan", plan_path, "--snapshot", snap_path,
+                "--max-shards", "5", "--select", ",".join(batch_ids[1:]),
+                "--output", frozen2,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            frozen2_doc = json.loads(frozen2.read_text("utf-8"))
+            self.assertIn("shard_03", [s["shard_id"] for s in frozen2_doc["shards"]])
+
+            # Fixture remote artifacts for run 2; shard_03 download fails in
+            # the middle and leaves a partial file that must never be staged.
+            remote2 = tmp / "remote2"
+            self._write_shard_artifacts(remote2, plan, run2_context, frozen2_doc)
+
+            def partial_fail_runner(command, **kwargs):
+                name = command[command.index("--name") + 1]
+                shard_id = name[len("legado-full-shard-"):].split(f"-{self.RUN_ID}-", 1)[0]
+                target = Path(command[command.index("--dir") + 1])
+                if shard_id == "shard_03":
+                    target.mkdir(parents=True, exist_ok=True)
+                    (target / "full-shard.json").write_text(
+                        '{"partial": true}\n', encoding="utf-8"
+                    )
+                    return subprocess.CompletedProcess(command, 1, "", "")
+                shutil.copytree(remote2 / shard_id, target)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            run2_downloads = tmp / "run2-downloads"
+            download_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, frozen2_doc,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=run2_downloads, command_runner=partial_fail_runner,
+            )
+            self.assertFalse(download_report["ok"])
+            self.assertEqual(download_report["failed_shards"], ["shard_03"])
+            self.assertEqual(
+                sorted(download_report["downloaded"]),
+                ["shard_01", "shard_02", "shard_04", "shard_05"],
+            )
+            self.assertFalse((run2_downloads / "shard_03").exists())
+
+            # Real aggregate-job stage/verify/aggregate commands on the partial
+            # download: old resume batch and four complete new shard batches are
+            # preserved, while missing batch_003 forces gate failure.
+            run2_out = tmp / "run2-pilot-output"
+            (run2_out / "resume-batches").mkdir(parents=True)
+            shutil.copytree(run2_norm / "full-batches", run2_out / "resume-batches" / "full-batches")
+            (run2_out / "full-plan.json").write_bytes(plan_path.read_bytes())
+            (run2_out / "full-freeze-context.json").write_bytes(run2_context_path.read_bytes())
+            (run2_out / "full-shards.json").write_bytes(frozen2.read_bytes())
+            (run2_out / "full-validation-context.json").write_bytes(
+                (run2_norm / "full-validation-context.json").read_bytes()
+            )
+            proc = self._cli(
+                "stage-shards", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--context", run2_out / "full-freeze-context.json",
+                "--frozen-shards", run2_out / "full-shards.json",
+                "--artifacts-dir", run2_downloads,
+                "--shard-docs-dir", run2_out / "shard-docs",
+                "--batch-dir", run2_out / "full-batches",
+                "--apk-manifest-sha256", self.APK_SHA,
+                "--resume-batch-dir", run2_out / "resume-batches" / "full-batches",
+                "--output", run2_out / "shard-staging.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            staging = json.loads((run2_out / "shard-staging.json").read_text("utf-8"))
+            self.assertFalse(staging["ok"])
+            self.assertFalse(staging["complete"])
+            self.assertEqual(staging["missing_shards"], ["shard_03"])
+            self.assertEqual(staging["missing_batches"], [batch_ids[2]])
+            self.assertEqual(staging["staged_resume_batches"], [batch_ids[0]])
+            self.assertEqual(
+                sorted(staging["staged_batches"]),
+                sorted([batch_ids[0], batch_ids[1], batch_ids[3], batch_ids[4], batch_ids[5]]),
+            )
+            staged_files = sorted(
+                p.name for p in (run2_out / "full-batches").iterdir()
+            )
+            for bid in ("batch_001", "batch_002", "batch_004", "batch_005", "batch_006"):
+                self.assertIn(f"full-batch-{bid}.json", staged_files)
+                self.assertIn(f"full-batch-{bid}.gate.json", staged_files)
+            self.assertFalse((run2_out / "full-batches" / "full-batch-batch_003.json").exists())
+            proc = self._cli(
+                "verify-shards", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path,
+                "--shards-dir", run2_out / "shard-docs",
+                "--context", run2_out / "full-freeze-context.json",
+                "--shards-manifest", run2_out / "full-shards.json",
+                "--max-shards", "5", "--apk-manifest-sha256", self.APK_SHA,
+                "--output", run2_out / "shard-verification.json",
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            proc = self._cli(
+                "aggregate", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--batch-dir", run2_out / "full-batches",
+                "--shards-dir", run2_out / "shard-docs",
+                "--context", run2_out / "full-freeze-context.json",
+                "--shards-manifest", run2_out / "full-shards.json",
+                "--max-shards", "5", "--apk-manifest-sha256", self.APK_SHA,
+                "--output", run2_out / "full-results.json",
+                "--gate-output", run2_out / "full-gate.json",
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse((run2_out / "full-results.json").exists())
+            failed_gate = json.loads((run2_out / "full-gate.json").read_text("utf-8"))
+            self.assertFalse(failed_gate["ok"])
+            self.assertEqual(failed_gate["phase"], "full")
+            self.assertTrue(any("SHARDS_MISSING" in err for err in failed_gate["errors"]))
+
+            # Next resume consumes the actual failed run output (not a hand-made
+            # final artifact) and selects only the missing batch_003 shard.
+            run3_context_path = tmp / "context3.json"
+            freeze("3", run3_context_path)
+            run3_norm = tmp / "run3-normalized"
+            proc = self._cli(
+                "prepare-shard-resume", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--context", run3_context_path,
+                "--resume-dir", run2_out,
+                "--normalized-dir", run3_norm,
+                "--check-batch-dir", tmp / "run3-check",
+                "--expected-git-commit", self.GIT,
+                "--output", tmp / "run3-resume.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            run3_resume = json.loads((tmp / "run3-resume.json").read_text("utf-8"))
+            self.assertEqual(run3_resume["missing_batches"], [batch_ids[2]])
+            self.assertEqual(
+                sorted(run3_resume["resumed_batches"]),
+                sorted([batch_ids[0], batch_ids[1], batch_ids[3], batch_ids[4], batch_ids[5]]),
+            )
+            frozen3 = tmp / "frozen3.json"
+            proc = self._cli(
+                "shards", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path, "--max-shards", "5",
+                "--select", ",".join(run3_resume["missing_batches"]),
+                "--output", frozen3,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            frozen3_doc = json.loads(frozen3.read_text("utf-8"))
+            self.assertEqual(
+                [s["shard_id"] for s in frozen3_doc["shards"]], ["shard_03"]
+            )
+            remote3 = tmp / "remote3"
+            run3_context = json.loads(run3_context_path.read_text("utf-8"))
+            self._write_shard_artifacts(remote3, plan, run3_context, frozen3_doc)
+
+            def success_copy_runner(command, **kwargs):
+                name = command[command.index("--name") + 1]
+                shard_id = name[len("legado-full-shard-"):].split(f"-{self.RUN_ID}-", 1)[0]
+                shutil.copytree(remote3 / shard_id, Path(command[command.index("--dir") + 1]))
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            run3_downloads = tmp / "run3-downloads"
+            run3_download = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, frozen3_doc,
+                run_id=self.RUN_ID, run_attempt="3",
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=run3_downloads, command_runner=success_copy_runner,
+            )
+            self.assertTrue(run3_download["ok"])
+            self.assertEqual(run3_download["downloaded"], ["shard_03"])
+            self.assertEqual(run3_download["failed_shards"], [])
+            self.assertEqual([p.name for p in run3_downloads.iterdir()], ["shard_03"])
+
+            run3_out = tmp / "run3-pilot-output"
+            proc = self._cli(
+                "stage-shards", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--context", run3_context_path,
+                "--frozen-shards", frozen3,
+                "--artifacts-dir", run3_downloads,
+                "--shard-docs-dir", run3_out / "shard-docs",
+                "--batch-dir", run3_out / "full-batches",
+                "--apk-manifest-sha256", self.APK_SHA,
+                "--resume-batch-dir", run3_norm / "full-batches",
+                "--output", run3_out / "shard-staging.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            run3_staging = json.loads((run3_out / "shard-staging.json").read_text("utf-8"))
+            self.assertTrue(run3_staging["ok"], run3_staging)
+            self.assertEqual(run3_staging["missing_batches"], [])
+            self.assertEqual(run3_staging["staged_resume_batches"], run3_resume["resumed_batches"])
+            proc = self._cli(
+                "verify-shards", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path,
+                "--shards-dir", run3_out / "shard-docs",
+                "--context", run3_context_path,
+                "--shards-manifest", frozen3, "--max-shards", "5",
+                "--apk-manifest-sha256", self.APK_SHA,
+                "--output", run3_out / "shard-verification.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            proc = self._cli(
+                "aggregate", "--plan", run2_out / "full-plan.json",
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--batch-dir", run3_out / "full-batches",
+                "--shards-dir", run3_out / "shard-docs",
+                "--context", run3_context_path,
+                "--shards-manifest", frozen3, "--max-shards", "5",
+                "--apk-manifest-sha256", self.APK_SHA,
+                "--output", run3_out / "full-results.json",
+                "--gate-output", run3_out / "full-gate.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            gate3 = json.loads((run3_out / "full-gate.json").read_text("utf-8"))
+            self.assertTrue(gate3["ok"], gate3)
+            results3 = json.loads((run3_out / "full-results.json").read_text("utf-8"))
+            self.assertEqual(results3["batch_count"], 6)
+            self.assertEqual(
+                sorted(batch["batch_id"] for batch in results3["batches"]), batch_ids
+            )
+            joined = "\n".join(
+                p.read_text("utf-8", errors="replace")
+                for p in run3_out.rglob("*.json")
+            )
+            for forbidden in ("http://", "https://", "bookSourceUrl", "fixture"):
+                self.assertNotIn(forbidden, joined)
 
     def test_publish_gate_proof_binds_expected_run_commit_plan_and_shared_apk(self):
         with tempfile.TemporaryDirectory() as td:

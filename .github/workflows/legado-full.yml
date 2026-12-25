@@ -1374,6 +1374,7 @@ jobs:
             --apk-manifest-sha256 "$APK_MANIFEST_SHA256" \
             "${RESUME_STAGE_ARGS[@]}" \
             --output pilot-output/shard-staging.json
+          VERIFY_RC=0
           python -B tools/legado_full.py verify-shards \
             --plan pilot-output/full-plan.json \
             --snapshot "$FULL_SNAPSHOT" \
@@ -1382,7 +1383,8 @@ jobs:
             --shards-manifest pilot-output/full-shards.json \
             --max-shards 5 \
             --apk-manifest-sha256 "$APK_MANIFEST_SHA256" \
-            --output pilot-output/shard-verification.json
+            --output pilot-output/shard-verification.json || VERIFY_RC=$?
+          AGGREGATE_RC=0
           python -B tools/legado_full.py aggregate \
             --plan pilot-output/full-plan.json \
             --snapshot "$FULL_SNAPSHOT" \
@@ -1394,7 +1396,11 @@ jobs:
             --max-shards 5 \
             --apk-manifest-sha256 "$APK_MANIFEST_SHA256" \
             --output pilot-output/full-results.json \
-            --gate-output pilot-output/full-gate.json
+            --gate-output pilot-output/full-gate.json || AGGREGATE_RC=$?
+          if [ "$VERIFY_RC" -ne 0 ] || [ "$AGGREGATE_RC" -ne 0 ]; then
+            echo "SHARD_VERIFICATION_OR_AGGREGATION_FAILED" >&2
+            exit 1
+          fi
           python -B tools/legado_full.py merge \
             --snapshot "$FULL_SNAPSHOT" \
             --results pilot-output/full-results.json \
