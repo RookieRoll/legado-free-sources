@@ -468,6 +468,44 @@ class CandidateExtensionTests(unittest.TestCase):
                     manifest_path, results_path, gate_path,
                 )
 
+    def test_validate_candidate_package_normalizes_legacy_missing_snapshot_mode_in_memory(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ws = fixture_workspace(tmp)
+            source_dir, _, _, _, _, _, _ = build_daily_source(ws, tmp)
+            package, snapshot, manifest, results, gate = make_single_run_package(
+                ws, tmp, "legacy-mode", source_dir, kind="daily",
+            )
+            legacy_manifest = copy.deepcopy(manifest)
+            legacy_manifest.pop("snapshot_mode")
+            write_json(package["manifest"], legacy_manifest)
+            original_bytes = Path(package["manifest"]).read_bytes()
+            validated = candidates.validate_candidate_package(
+                ws / auto.FULL_SNAPSHOT,
+                package["source_export"],
+                package["source_meta"],
+                "daily",
+                package["manifest"],
+                package["results"],
+                package["gate"],
+            )
+            self.assertEqual(validated["snapshot_mode"], "extended")
+            self.assertEqual(validated["manifest"]["snapshot_mode"], "extended")
+            self.assertEqual(Path(package["manifest"]).read_bytes(), original_bytes)
+            bad = copy.deepcopy(legacy_manifest)
+            bad["snapshot_mode"] = "tampered"
+            write_json(package["manifest"], bad)
+            with self.assertRaisesRegex(ValueError, "CANDIDATE_MANIFEST_UNKNOWN_SNAPSHOT_MODE"):
+                candidates.validate_candidate_package(
+                    ws / auto.FULL_SNAPSHOT,
+                    package["source_export"],
+                    package["source_meta"],
+                    "daily",
+                    package["manifest"],
+                    package["results"],
+                    package["gate"],
+                )
+
     def test_only_reading_pass_candidates_are_accepted_and_failures_dropped_in_single_run(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

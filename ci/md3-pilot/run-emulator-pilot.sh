@@ -18,7 +18,10 @@ FULL_PLAN_SHA256="${FULL_PLAN_SHA256:-}"
 FULL_CONTEXT_SHA256="${FULL_CONTEXT_SHA256:-}"
 FULL_APK_MANIFEST_SHA256="${FULL_APK_MANIFEST_SHA256:-}"
 FULL_SNAPSHOT_REL="${FULL_SNAPSHOT:-dist/refresh-20261220/legado-free-text-sources.json}"
-SNAPSHOT_FILE="$GITHUB_WORKSPACE/$FULL_SNAPSHOT_REL"
+case "$FULL_SNAPSHOT_REL" in
+  /*|[A-Za-z]:/*) SNAPSHOT_FILE="$FULL_SNAPSHOT_REL" ;;
+  *) SNAPSHOT_FILE="$GITHUB_WORKSPACE/$FULL_SNAPSHOT_REL" ;;
+esac
 UPSTREAM_COMMIT="${UPSTREAM_COMMIT:-}"
 FULL_RESUME_DIR="${FULL_RESUME_DIR:-}"
 FULL_JOB_STARTED_EPOCH="${FULL_JOB_STARTED_EPOCH:-$(date +%s)}"
@@ -486,6 +489,20 @@ PY
       --output "$OUT/full-resume.json" >/dev/null; then
       echo "Resume artifact verification failed; refusing sampling." >&2
       exit 1
+    fi
+    if [ "$FULL_SHARD_MODE" = "1" ] && [ -n "$FULL_BATCHES" ]; then
+      # A shard keeps only the verified resumed batches it owns; remaining
+      # owned batches are executed, unowned resume evidence is not staged.
+      python3 - "$OUT/full-batches" "$FULL_BATCHES" <<'PRUNE'
+import pathlib, sys
+batch_dir = pathlib.Path(sys.argv[1])
+owned = {item.strip() for item in sys.argv[2].split(",") if item.strip()}
+for path in batch_dir.glob("full-batch-*.json"):
+    bid = path.name[len("full-batch-"):]
+    bid = bid[:-len(".gate.json")] if bid.endswith(".gate.json") else bid[:-len(".json")]
+    if bid not in owned:
+        path.unlink()
+PRUNE
     fi
   fi
   if [ -n "$FULL_BATCHES" ]; then

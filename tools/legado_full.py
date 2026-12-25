@@ -51,6 +51,7 @@ GROUP_REACHABLE = "网络可达"
 GROUP_ABNORMAL = "网络异常"
 UNJUDGED = "未判定"
 BATCH_ID_RE = re.compile(r"^batch_[0-9]{3}$")
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 NETWORK_ERROR_CLASSIFICATIONS = {
     "TIMEOUT", "DNS_ERROR", "TLS_ERROR", "CONNECT_ERROR", "NETWORK_ERROR",
 }
@@ -499,12 +500,18 @@ def _context_errors(context: Any, plan: dict[str, Any], snapshot_sha256: str,
     return errors
 
 
-def build_shards(plan: dict[str, Any], max_shards: int = DEFAULT_MAX_SHARDS) -> list[dict[str, Any]]:
-    """Deterministically balance batches across at most max_shards shards."""
+def build_shards(plan: dict[str, Any], max_shards: int = DEFAULT_MAX_SHARDS,
+                 select: str = "") -> list[dict[str, Any]]:
+    """Deterministically balance batches across at most max_shards shards.
+
+    select restricts execution to the exact validated batch_id set while
+    preserving the ownership mapping of the full balanced matrix.
+    """
     _validate_plan_shape(plan)
     batches = plan.get("batches") or []
     if not batches:
         return []
+    selected_ids = set(batch_list(plan, select)) if select else None
     limit = max(1, int(max_shards))
     shard_count = min(limit, len(batches))
     loads = [0] * shard_count
@@ -521,6 +528,10 @@ def build_shards(plan: dict[str, Any], max_shards: int = DEFAULT_MAX_SHARDS) -> 
     shards = []
     for index, items in enumerate(assigned, 1):
         items.sort(key=lambda b: plan_order[b["batch_id"]])
+        if selected_ids is not None:
+            items = [b for b in items if b["batch_id"] in selected_ids]
+        if not items:
+            continue
         shards.append({
             "shard_id": f"shard_{index:02d}",
             "batches": [b["batch_id"] for b in items],
@@ -544,7 +555,11 @@ def validate_shard_documents(
     plan_sha = plan_sha256 or hashlib.sha256(_json_bytes(plan)).hexdigest()
     expected = expected_shards if expected_shards is not None else build_shards(plan)
     expected_map = {item["shard_id"]: list(item["batches"]) for item in expected}
-    expected_batches = [b["batch_id"] for b in plan.get("batches", [])]
+    expected_union = {bid for item in expected for bid in item["batches"]}
+    expected_batches = [
+        b["batch_id"] for b in plan.get("batches", [])
+        if b["batch_id"] in expected_union
+    ]
     if shard_documents is None:
         raise ValueError("SHARDS_MISSING")
     if isinstance(shard_documents, dict):
@@ -553,7 +568,11 @@ def validate_shard_documents(
         docs = list(shard_documents)
     else:
         raise ValueError("SHARDS_INVALID")
+    enforce_context_sha = context_sha256 is not None
+    if context_sha256 is None and context is not None:
+        context_sha256 = hashlib.sha256(_json_bytes(context)).hexdigest()
     by_id: dict[str, dict[str, Any]] = {}
+    doc_apk_digests: list[str] = []
     errors: list[str] = []
     for doc in docs:
         if not isinstance(doc, dict):
@@ -577,10 +596,13 @@ def validate_shard_documents(
             errors.append("SHARD_ISOLATION_FAILED")
         if doc.get("apk_verified") is not True:
             errors.append("SHARD_APK_NOT_VERIFIED")
-        if doc.get("apk_manifest_sha256") in (None, "", "unknown"):
+        apk_digest = doc.get("apk_manifest_sha256")
+        if not isinstance(apk_digest, str) or not DIGEST_RE.fullmatch(apk_digest):
             errors.append("SHARD_APK_MANIFEST_MISSING")
+        else:
+            doc_apk_digests.append(apk_digest)
         if (expected_apk_manifest_sha256 is not None
-                and doc.get("apk_manifest_sha256") != expected_apk_manifest_sha256):
+                and apk_digest != expected_apk_manifest_sha256):
             errors.append("SHARD_APK_MANIFEST_MISMATCH")
         if doc.get("plan_sha256") != plan_sha:
             errors.append("SHARD_PLAN_MISMATCH")
@@ -595,7 +617,7 @@ def validate_shard_documents(
                 errors.append("SHARD_RUN_ID_MISMATCH")
             if str(doc.get("run_attempt") or "") != str(context.get("run_attempt") or ""):
                 errors.append("SHARD_RUN_ATTEMPT_MISMATCH")
-        if context_sha256 is not None and doc.get("context_sha256") != context_sha256:
+        if enforce_context_sha and doc.get("context_sha256") != context_sha256:
             errors.append("SHARD_CONTEXT_SHA_MISMATCH")
         assigned = doc.get("assigned_batches")
         verified = doc.get("verified_batches")
@@ -605,6 +627,11 @@ def validate_shard_documents(
             errors.append("SHARD_VERIFIED_BATCHES_INCOMPLETE")
         if doc.get("errors"):
             errors.append("SHARD_ERRORS_PRESENT")
+    if len(set(doc_apk_digests)) > 1:
+        errors.append("SHARD_APK_MANIFEST_MISMATCH")
+    if expected_apk_manifest_sha256 is None and doc_apk_digests:
+        if len(set(doc_apk_digests)) == 1 and len(doc_apk_digests) == len(by_id):
+            expected_apk_manifest_sha256 = doc_apk_digests[0]
     missing_shards = [sid for sid in expected_map if sid not in by_id]
     missing_batches: list[str] = []
     duplicate_batches: list[str] = []
@@ -884,6 +911,196 @@ def _failed_gate(
     }
 
 
+def _expected_frozen_shards(plan: dict[str, Any], frozen_shards: Any) -> list[dict[str, Any]]:
+    plan_sha = hashlib.sha256(_json_bytes(plan)).hexdigest()
+    if not isinstance(frozen_shards, dict):
+        raise ValueError("FROZEN_SHARDS_INVALID")
+    if frozen_shards.get("schema_version") != 1 or frozen_shards.get("kind") != "legado-full-shards":
+        raise ValueError("FROZEN_SHARDS_INVALID")
+    if frozen_shards.get("plan_sha256") != plan_sha:
+        raise ValueError("FROZEN_SHARDS_PLAN_MISMATCH")
+    max_shards = frozen_shards.get("max_shards")
+    if not isinstance(max_shards, int) or isinstance(max_shards, bool) or not 1 <= max_shards <= DEFAULT_MAX_SHARDS:
+        raise ValueError("FROZEN_SHARDS_INVALID")
+    listed = frozen_shards.get("shards")
+    computed = build_shards(plan, max_shards)
+    if not isinstance(listed, list) or not listed:
+        raise ValueError("FROZEN_SHARDS_MATRIX_MISMATCH")
+    if listed == computed:
+        return computed
+    selected = frozen_shards.get("selected_batches")
+    if not isinstance(selected, list) or not selected:
+        raise ValueError("FROZEN_SHARDS_MATRIX_MISMATCH")
+    if len(selected) != len(set(selected)):
+        raise ValueError("FROZEN_SHARDS_MATRIX_MISMATCH")
+    plan_ids = [batch["batch_id"] for batch in plan["batches"]]
+    if any(bid not in plan_ids for bid in selected) or selected != [bid for bid in plan_ids if bid in set(selected)]:
+        raise ValueError("FROZEN_SHARDS_MATRIX_MISMATCH")
+    selected_set = set(selected)
+    timeout_by_id = {batch["batch_id"]: int(batch["timeout_seconds"]) for batch in plan["batches"]}
+    expected_filtered = []
+    for item in computed:
+        batches = [bid for bid in item["batches"] if bid in selected_set]
+        if not batches:
+            continue
+        expected_filtered.append({
+            "shard_id": item["shard_id"],
+            "batches": batches,
+            "batch_timeout_sum_seconds": sum(timeout_by_id[bid] for bid in batches),
+        })
+    if listed != expected_filtered:
+        raise ValueError("FROZEN_SHARDS_MATRIX_MISMATCH")
+    return expected_filtered
+
+
+def _stage_shard_batch_pair(
+    plan: dict[str, Any],
+    batch: dict[str, Any],
+    summary_path: Path,
+    gate_path: Path,
+    upstream_commit: str,
+    dest_batch_dir: Path,
+) -> None:
+    batch_id = batch["batch_id"]
+    if not summary_path.is_file() or not gate_path.is_file():
+        raise ValueError(f"SHARD_BATCH_PROOF_INCOMPLETE: {batch_id}")
+    try:
+        summary = json.loads(summary_path.read_text("utf-8"))
+        gate = json.loads(gate_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"SHARD_BATCH_INVALID: {batch_id}") from exc
+    clean, _errors = _verify_and_sanitize_batch(plan, batch, summary, upstream_commit)
+    if clean is None or clean.get("batch_id") != batch_id:
+        raise ValueError(f"SHARD_BATCH_INVALID: {batch_id}")
+    if not isinstance(gate, dict) or set(gate) != set(RESUME_GATE_KEYS):
+        raise ValueError(f"SHARD_BATCH_GATE_INVALID: {batch_id}")
+    verification = md3_pilot.verify_samples(
+        clean,
+        batch_plan_for(plan, batch_id),
+        upstream_commit,
+        expected_samples=len(batch["samples"]),
+        max_samples=MAX_BATCH_SIZE,
+        batch_id=batch_id,
+    )
+    if verification.get("ok") is not True or verification.get("errors"):
+        raise ValueError(f"SHARD_BATCH_VERIFY_FAILED: {batch_id}")
+    fresh_gate = {key: verification.get(key) for key in RESUME_GATE_KEYS}
+    if gate != fresh_gate:
+        raise ValueError(f"SHARD_BATCH_GATE_MISMATCH: {batch_id}")
+    summary_out = dest_batch_dir / f"full-batch-{batch_id}.json"
+    gate_out = dest_batch_dir / f"full-batch-{batch_id}.gate.json"
+    if summary_out.exists() or gate_out.exists():
+        raise ValueError(f"SHARD_BATCH_DUPLICATE: {batch_id}")
+    _write_json_atomic(summary_out, clean, private=True)
+    _write_json_atomic(gate_out, fresh_gate, private=True)
+
+
+def stage_shard_artifacts(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    context: dict[str, Any],
+    frozen_shards: dict[str, Any],
+    artifacts_dir: Path,
+    shard_docs_dir: Path,
+    batch_dir: Path,
+    *,
+    expected_apk_manifest_sha256: str | None = None,
+    context_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Bind frozen matrix shard directories, declarations, batches and gates."""
+    verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    context_errors = _context_errors(context, plan, snapshot_sha256, upstream_commit)
+    if context_errors:
+        raise ValueError("SHARD_STAGE_CONTEXT_INVALID: " + ",".join(context_errors))
+    expected_shards = _expected_frozen_shards(plan, frozen_shards)
+    expected_map = {item["shard_id"]: list(item["batches"]) for item in expected_shards}
+    artifacts_dir = Path(artifacts_dir)
+    if not artifacts_dir.is_dir():
+        raise ValueError("SHARD_ARTIFACTS_DIR_MISSING")
+    entries = sorted(p.name for p in artifacts_dir.iterdir())
+    unexpected_dirs = [name for name in entries if name not in expected_map or not (artifacts_dir / name).is_dir()]
+    if unexpected_dirs:
+        raise ValueError("SHARD_ARTIFACT_UNEXPECTED: " + ",".join(unexpected_dirs))
+    shard_docs_dir.mkdir(parents=True, exist_ok=True)
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    plan_batches = {batch["batch_id"]: batch for batch in plan["batches"]}
+    staged_docs: list[dict[str, Any]] = []
+    staged_batches: list[str] = []
+    missing_batches: list[str] = []
+    for sid, assigned in expected_map.items():
+        shard_dir = artifacts_dir / sid
+        if not shard_dir.is_dir():
+            raise ValueError("SHARD_ARTIFACT_MISSING: " + sid)
+        doc_paths = sorted(shard_dir.rglob("full-shard.json"))
+        if len(doc_paths) != 1 or not doc_paths[0].is_file():
+            raise ValueError("SHARD_DOCUMENT_MISSING_OR_AMBIGUOUS: " + sid)
+        try:
+            document = json.loads(doc_paths[0].read_text("utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("SHARD_DOCUMENT_INVALID: " + sid) from exc
+        if not isinstance(document, dict) or document.get("shard_id") != sid:
+            raise ValueError("SHARD_ARTIFACT_OWNER_MISMATCH: " + sid)
+        if document.get("assigned_batches") != assigned:
+            raise ValueError("SHARD_ARTIFACT_ASSIGNED_MISMATCH: " + sid)
+        actual_files: dict[str, dict[str, Path]] = {
+            bid: {"summary": [], "gate": []} for bid in assigned  # type: ignore[dict-item]
+        }
+        for path in sorted(shard_dir.rglob("*")):
+            if not path.is_file() or not path.name.startswith("full-batch-"):
+                continue
+            if path.name.endswith(".gate.json"):
+                bid = path.name[len("full-batch-"):-len(".gate.json")]
+                kind = "gate"
+            elif path.name.endswith(".json"):
+                bid = path.name[len("full-batch-"):-len(".json")]
+                kind = "summary"
+            else:
+                continue
+            if bid not in assigned:
+                raise ValueError("SHARD_ARTIFACT_UNOWNED_BATCH: " + path.name)
+            actual_files[bid][kind].append(path)
+        staged_for_shard: list[str] = []
+        for bid in assigned:
+            summaries = actual_files[bid]["summary"]
+            gates = actual_files[bid]["gate"]
+            if not summaries and not gates:
+                missing_batches.append(bid)
+                continue
+            if len(summaries) != 1 or len(gates) != 1:
+                raise ValueError("SHARD_BATCH_PROOF_INCOMPLETE: " + bid)
+            _stage_shard_batch_pair(
+                plan, plan_batches[bid], summaries[0], gates[0],
+                upstream_commit, batch_dir,
+            )
+            staged_batches.append(bid)
+            staged_for_shard.append(bid)
+        if document.get("verified_batches") != staged_for_shard:
+            raise ValueError("SHARD_ARTIFACT_VERIFIED_MISMATCH: " + sid)
+        out_doc = shard_docs_dir / f"full-shard-{sid}.json"
+        if out_doc.exists():
+            raise ValueError("SHARD_DOCUMENT_DUPLICATE: " + sid)
+        _write_json_atomic(out_doc, document)
+        staged_docs.append(document)
+    validation = validate_shard_documents(
+        plan, staged_docs,
+        expected_shards=expected_shards,
+        context=context,
+        context_sha256=context_sha256 if context_sha256 is not None else hashlib.sha256(_json_bytes(context)).hexdigest(),
+        expected_apk_manifest_sha256=expected_apk_manifest_sha256,
+    )
+    return {
+        "schema_version": 1,
+        "kind": "legado-full-shard-staging",
+        "ok": True,
+        "staged_shards": [item["shard_id"] for item in staged_docs],
+        "staged_batches": staged_batches,
+        "missing_batches": missing_batches,
+        "validation": validation,
+    }
+
+
 def aggregate_full_results(
     plan: dict[str, Any],
     snapshot: list[Any],
@@ -895,6 +1112,7 @@ def aggregate_full_results(
     context: dict[str, Any] | None = None,
     expected_shards: list[dict[str, Any]] | None = None,
     expected_apk_manifest_sha256: str | None = None,
+    context_sha256: str | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     errors: list[str] = []
     try:
@@ -910,6 +1128,7 @@ def aggregate_full_results(
             shard_gate = validate_shard_documents(
                 plan, shard_documents, expected_shards=expected_shards, context=context,
                 expected_apk_manifest_sha256=expected_apk_manifest_sha256,
+                context_sha256=context_sha256,
             )
         except (ValueError, TypeError, KeyError) as exc:
             return None, _failed_gate([str(exc)[:200]], [], [])
@@ -1636,6 +1855,118 @@ def resume_verified_batches(
     }
 
 
+def _find_resume_shard_file(root: Path, name: str) -> Path:
+    matches = sorted(path for path in root.rglob(name) if path.is_file())
+    if len(matches) != 1:
+        raise ValueError(f"RESUME_SHARD_FILE_MISSING_OR_AMBIGUOUS: {name}")
+    return matches[0]
+
+
+def prepare_sharded_resume(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    current_context: dict[str, Any],
+    resume_dir: Path,
+    normalized_dir: Path,
+    check_batch_dir: Path,
+    expected_git_commit: str,
+) -> dict[str, Any]:
+    """Verify trusted prior sharded plan/context and adapt verified batches.
+
+    Only missing batches remain to be executed.  The prior balanced plan must
+    equal the freshly frozen plan, and the prior freeze context must bind the
+    same snapshot, upstream, git commit, plan digest, seed/batch settings and
+    collection.  Only run_id/run_attempt/frozen_at may differ for this attempt.
+    """
+    verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    resume_dir = Path(resume_dir)
+    if not resume_dir.is_dir():
+        raise ValueError("RESUME_SHARD_DIR_MISSING")
+    prior_plan_path = _find_resume_shard_file(resume_dir, "full-plan.json")
+    prior_context_path = _find_resume_shard_file(resume_dir, "full-freeze-context.json")
+    try:
+        prior_plan = json.loads(prior_plan_path.read_text("utf-8"))
+        prior_context = json.loads(prior_context_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("RESUME_SHARD_PLAN_OR_CONTEXT_INVALID") from exc
+    verify_plan_against_snapshot(prior_plan, snapshot, snapshot_sha256)
+    if prior_plan != plan:
+        raise ValueError("RESUME_SHARD_PLAN_MISMATCH")
+    if prior_plan.get("batch_mode") != "balanced" or plan.get("batch_mode") != "balanced":
+        raise ValueError("RESUME_SHARD_PLAN_NOT_BALANCED")
+    context_errors = _context_errors(prior_context, prior_plan, snapshot_sha256, upstream_commit)
+    if context_errors:
+        raise ValueError("RESUME_SHARD_CONTEXT_INVALID: " + ",".join(context_errors))
+    bindings = (
+        "snapshot_sha256", "upstream_commit", "git_commit", "plan_sha256",
+        "seed", "batch_size", "batch_mode", "batch_ids", "collection",
+    )
+    for key in bindings:
+        if prior_context.get(key) != current_context.get(key):
+            raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: " + key)
+    legacy_context = {
+        "schema_version": 1,
+        "kind": "legado-full-context",
+        "git_commit": current_context["git_commit"],
+        "upstream_commit": upstream_commit,
+        "snapshot_sha256": snapshot_sha256,
+        "seed": plan["seed"],
+        "batch_size": plan["batch_size"],
+        "batch_ids": [batch["batch_id"] for batch in plan["batches"]],
+    }
+    source_batches = resume_dir / "full-batches"
+    if source_batches.is_dir():
+        batch_files = sorted(p for p in source_batches.iterdir() if p.is_file())
+    else:
+        batch_files = sorted(
+            p for p in resume_dir.rglob("full-batch-*.json") if p.is_file()
+        )
+    if not batch_files:
+        raise ValueError("RESUME_SHARD_BATCHES_MISSING")
+    normalized_dir = Path(normalized_dir)
+    source_dir = normalized_dir / "source"
+    source_batch_dir = source_dir / "full-batches"
+    source_batch_dir.mkdir(parents=True, exist_ok=True)
+    normalized_dir.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(source_dir / "full-plan.json", prior_plan)
+    _write_json_atomic(source_dir / "full-validation-context.json", legacy_context)
+    seen_names: set[str] = set()
+    expected_names = {
+        f"full-batch-{batch['batch_id']}{suffix}"
+        for batch in plan["batches"]
+        for suffix in (".json", ".gate.json")
+    }
+    for path in batch_files:
+        if path.name not in expected_names:
+            raise ValueError("RESUME_SHARD_BATCH_UNEXPECTED: " + path.name)
+        if path.name in seen_names:
+            raise ValueError("RESUME_SHARD_BATCH_AMBIGUOUS: " + path.name)
+        seen_names.add(path.name)
+        (source_batch_dir / path.name).write_bytes(path.read_bytes())
+    expected_git = expected_git_commit or current_context.get("git_commit") or ""
+    if not expected_git:
+        raise ValueError("RESUME_SHARD_EXPECTED_GIT_MISSING")
+    check_batch_dir = Path(check_batch_dir)
+    report = resume_verified_batches(
+        plan, snapshot, snapshot_sha256, upstream_commit,
+        source_dir, check_batch_dir, expected_git_commit=expected_git,
+    )
+    # Script-compatible normalized dir: plan + legacy context + clean batches.
+    _write_json_atomic(normalized_dir / "full-plan.json", plan)
+    _write_json_atomic(normalized_dir / "full-validation-context.json", legacy_context)
+    resume_batches = normalized_dir / "full-batches"
+    resume_batches.mkdir(parents=True, exist_ok=True)
+    for child in check_batch_dir.iterdir():
+        if child.is_file() and child.name in expected_names:
+            (resume_batches / child.name).write_bytes(child.read_bytes())
+    report["schema_version"] = 1
+    report["kind"] = "legado-full-shard-resume"
+    report["resumed_only"] = True
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1699,7 +2030,20 @@ def main(argv: list[str] | None = None) -> int:
     agg_parser.add_argument("--shards-dir", type=Path)
     agg_parser.add_argument("--context", type=Path)
     agg_parser.add_argument("--max-shards", type=int, default=DEFAULT_MAX_SHARDS)
+    agg_parser.add_argument("--shards-manifest", type=Path)
     agg_parser.add_argument("--apk-manifest-sha256", default="")
+    stage_parser = sub.add_parser("stage-shards", help="stage frozen-matrix shard dirs, declarations and batch gates")
+    stage_parser.add_argument("--plan", type=Path, required=True)
+    stage_parser.add_argument("--snapshot", type=Path, required=True)
+    stage_parser.add_argument("--upstream-commit", required=True)
+    stage_parser.add_argument("--context", type=Path, required=True)
+    stage_parser.add_argument("--frozen-shards", type=Path, required=True)
+    stage_parser.add_argument("--artifacts-dir", type=Path, required=True)
+    stage_parser.add_argument("--shard-docs-dir", type=Path, required=True)
+    stage_parser.add_argument("--batch-dir", type=Path, required=True)
+    stage_parser.add_argument("--apk-manifest-sha256", default="")
+    stage_parser.add_argument("--grid-output", type=Path)
+    stage_parser.add_argument("--output", type=Path)
 
     freeze_parser = sub.add_parser("freeze-context", help="freeze plan/snapshot/code/upstream/run bindings")
     freeze_parser.add_argument("--plan", type=Path, required=True)
@@ -1717,6 +2061,8 @@ def main(argv: list[str] | None = None) -> int:
     shards_parser.add_argument("--plan", type=Path, required=True)
     shards_parser.add_argument("--snapshot", type=Path, required=True)
     shards_parser.add_argument("--max-shards", type=int, default=DEFAULT_MAX_SHARDS)
+    shards_parser.add_argument("--select", default="",
+                               help="optional comma-separated exact batch subset")
     shards_parser.add_argument("--output", type=Path, required=True)
     shards_parser.add_argument("--github-output", type=Path)
 
@@ -1725,6 +2071,7 @@ def main(argv: list[str] | None = None) -> int:
     verify_shards_parser.add_argument("--snapshot", type=Path, required=True)
     verify_shards_parser.add_argument("--shards-dir", type=Path, required=True)
     verify_shards_parser.add_argument("--context", type=Path)
+    verify_shards_parser.add_argument("--shards-manifest", type=Path)
     verify_shards_parser.add_argument("--max-shards", type=int, default=DEFAULT_MAX_SHARDS)
     verify_shards_parser.add_argument("--apk-manifest-sha256", default="")
     verify_shards_parser.add_argument("--output", type=Path)
@@ -1750,6 +2097,20 @@ def main(argv: list[str] | None = None) -> int:
     resume_parser.add_argument("--target-batch-dir", type=Path, required=True)
     resume_parser.add_argument("--expected-git-commit", default="")
     resume_parser.add_argument("--output", type=Path)
+
+    resume_shard_parser = sub.add_parser(
+        "prepare-shard-resume",
+        help="verify prior sharded plan/context and adapt verified batches for missing-only rerun",
+    )
+    resume_shard_parser.add_argument("--plan", type=Path, required=True)
+    resume_shard_parser.add_argument("--snapshot", type=Path, required=True)
+    resume_shard_parser.add_argument("--upstream-commit", required=True)
+    resume_shard_parser.add_argument("--context", type=Path, required=True)
+    resume_shard_parser.add_argument("--resume-dir", type=Path, required=True)
+    resume_shard_parser.add_argument("--normalized-dir", type=Path, required=True)
+    resume_shard_parser.add_argument("--check-batch-dir", type=Path, required=True)
+    resume_shard_parser.add_argument("--expected-git-commit", default="")
+    resume_shard_parser.add_argument("--output", type=Path)
 
     merge_parser = sub.add_parser("merge", help="merge verified results into local import JSON and report")
     merge_parser.add_argument("--snapshot", type=Path, required=True)
@@ -1876,7 +2237,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "shards":
             plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
-            shard_list = build_shards(plan, args.max_shards)
+            shard_list = build_shards(plan, args.max_shards, select=args.select)
             document = {
                 "schema_version": 1,
                 "kind": "legado-full-shards",
@@ -1884,6 +2245,8 @@ def main(argv: list[str] | None = None) -> int:
                 "max_shards": args.max_shards,
                 "shards": shard_list,
             }
+            if args.select:
+                document["selected_batches"] = batch_list(plan, args.select)
             _write_json_atomic(args.output, document)
             if args.github_output:
                 include = [
@@ -1903,8 +2266,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify-shards":
             plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
             context = None
+            context_sha256 = None
             if args.context is not None:
-                context = json.loads(args.context.read_text("utf-8"))
+                context_raw = args.context.read_bytes()
+                context = json.loads(context_raw.decode("utf-8"))
+                context_sha256 = hashlib.sha256(context_raw).hexdigest()
             docs = []
             for path in sorted(Path(args.shards_dir).glob("full-shard-*.json")):
                 try:
@@ -1915,23 +2281,46 @@ def main(argv: list[str] | None = None) -> int:
                 context_errors = _context_errors(context, plan, sha)
                 if context_errors:
                     raise ValueError("SHARD_VERIFICATION_FAILED: " + ",".join(context_errors))
+            expected_shards = build_shards(plan, args.max_shards)
+            if args.shards_manifest is not None:
+                frozen = json.loads(args.shards_manifest.read_text("utf-8"))
+                expected_shards = _expected_frozen_shards(plan, frozen)
             result = validate_shard_documents(
                 plan, docs,
-                expected_shards=build_shards(plan, args.max_shards),
+                expected_shards=expected_shards,
                 context=context,
+                context_sha256=context_sha256,
                 expected_apk_manifest_sha256=args.apk_manifest_sha256 or None,
             )
             if args.output:
                 _write_json_atomic(args.output, result)
             print(json.dumps(result, ensure_ascii=False))
             return 0
+        if args.command == "stage-shards":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            context_raw = args.context.read_bytes()
+            context = json.loads(context_raw.decode("utf-8"))
+            frozen_shards = json.loads(args.frozen_shards.read_text("utf-8"))
+            report = stage_shard_artifacts(
+                plan, snapshot, sha, args.upstream_commit, context, frozen_shards,
+                args.artifacts_dir, args.shard_docs_dir, args.batch_dir,
+                expected_apk_manifest_sha256=args.apk_manifest_sha256 or None,
+                context_sha256=hashlib.sha256(context_raw).hexdigest(),
+            )
+            if args.output:
+                _write_json_atomic(args.output, report)
+            print(json.dumps(report, ensure_ascii=False))
+            return 0
         if args.command == "aggregate":
             plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
             summaries = _load_batch_summaries(plan, args.batch_dir)
             shard_docs = None
             context = None
+            context_sha256 = None
             if args.context is not None:
-                context = json.loads(args.context.read_text("utf-8"))
+                context_raw = args.context.read_bytes()
+                context = json.loads(context_raw.decode("utf-8"))
+                context_sha256 = hashlib.sha256(context_raw).hexdigest()
             if args.shards_dir is not None:
                 shard_docs = []
                 for path in sorted(Path(args.shards_dir).glob("full-shard-*.json")):
@@ -1939,11 +2328,18 @@ def main(argv: list[str] | None = None) -> int:
                         shard_docs.append(json.loads(path.read_text("utf-8")))
                     except (OSError, json.JSONDecodeError):
                         shard_docs.append({"shard_id": None, "__invalid__": True})
+            expected_shards = None
+            if context is not None:
+                expected_shards = build_shards(plan, args.max_shards)
+                if args.shards_manifest is not None:
+                    frozen = json.loads(args.shards_manifest.read_text("utf-8"))
+                    expected_shards = _expected_frozen_shards(plan, frozen)
             document, gate = aggregate_full_results(
                 plan, snapshot, sha, args.upstream_commit, summaries,
                 shard_documents=shard_docs, context=context,
-                expected_shards=build_shards(plan, args.max_shards) if context is not None else None,
+                expected_shards=expected_shards,
                 expected_apk_manifest_sha256=args.apk_manifest_sha256 or None,
+                context_sha256=context_sha256,
             )
             _write_json_atomic(args.gate_output, gate)
             if document is None or not gate.get("ok"):
@@ -1980,6 +2376,18 @@ def main(argv: list[str] | None = None) -> int:
                 args.resume_dir,
                 args.target_batch_dir,
                 expected_git_commit=args.expected_git_commit,
+            )
+            if args.output:
+                _write_json_atomic(args.output, report)
+            print(json.dumps(report, ensure_ascii=False))
+            return 0
+        if args.command == "prepare-shard-resume":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            context = json.loads(args.context.read_text("utf-8"))
+            report = prepare_sharded_resume(
+                plan, snapshot, sha, args.upstream_commit, context,
+                args.resume_dir, args.normalized_dir, args.check_batch_dir,
+                args.expected_git_commit,
             )
             if args.output:
                 _write_json_atomic(args.output, report)

@@ -43,6 +43,7 @@ ISOLATIONS: dict[str, dict[str, Any]] = {
 }
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 _RUN_ID_RE = re.compile(r"^[1-9][0-9]*$")
 _ARTIFACT_ROLES = ("candidate", "full", "both")
 
@@ -63,6 +64,7 @@ SOURCE_PACKAGE_KEYS = {"kind", "source_count", "rows_new_to_combined"}
 CANDIDATE_MANIFEST_KEYS = {
     "schema_version",
     "kind",
+    "snapshot_mode",
     "base_snapshot_sha256",
     "base_total_sources",
     "source_export_sha256",
@@ -76,7 +78,12 @@ CANDIDATE_MANIFEST_KEYS = {
     "total_sources",
     "filter_pipeline",
 }
+CANDIDATE_MANIFEST_MODES = ("extended", "candidates_only")
 CANDIDATE_ENTRY_KEYS = {"candidate_id", "candidate_index", "entry", "mode", "origins"}
+CANDIDATE_ENTRY_KEYS_BY_MODE = {
+    "extended": CANDIDATE_ENTRY_KEYS,
+    "candidates_only": CANDIDATE_ENTRY_KEYS | {"global_snapshot_index"},
+}
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -467,10 +474,21 @@ def _validate_source_summary(
         raise ValueError("RESUME_CANDIDATE_SOURCE_INVALID")
 
 
-def _validate_candidate_manifest(manifest: Any) -> None:
+def _validate_candidate_manifest(manifest: Any) -> dict[str, Any]:
+    """Strictly validate one candidate manifest and normalize legacy mode.
+
+    Older manifests produced before split validation have no snapshot_mode
+    field.  They are normalized to "extended" in memory only; the original
+    artifact bytes and their recorded digest are never modified.
+    """
     if not isinstance(manifest, dict):
         raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
-    keys = set(manifest)
+    normalized = dict(manifest)
+    mode = normalized.get("snapshot_mode", "extended")
+    if mode not in CANDIDATE_MANIFEST_MODES:
+        raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
+    normalized["snapshot_mode"] = mode
+    keys = set(normalized)
     extra = keys - CANDIDATE_MANIFEST_KEYS
     if extra:
         raise ValueError(
@@ -481,13 +499,27 @@ def _validate_candidate_manifest(manifest: Any) -> None:
         raise ValueError(
             "RESUME_CANDIDATE_MANIFEST_INVALID: " + ",".join(sorted(missing))
         )
-    candidates = manifest.get("candidates")
-    if not isinstance(candidates, list):
+    base_total = normalized.get("base_total_sources")
+    candidate_count = normalized.get("candidate_count")
+    total_sources = normalized.get("total_sources")
+    if (
+        not isinstance(base_total, int) or isinstance(base_total, bool) or base_total < 0
+        or not isinstance(candidate_count, int) or isinstance(candidate_count, bool)
+        or candidate_count < 0
+        or not isinstance(total_sources, int) or isinstance(total_sources, bool)
+    ):
         raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
-    for candidate in candidates:
+    candidates = normalized.get("candidates")
+    if not isinstance(candidates, list) or len(candidates) != candidate_count:
+        raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
+    expected_total = candidate_count if mode == "candidates_only" else base_total + candidate_count
+    if total_sources != expected_total:
+        raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
+    entry_keys = CANDIDATE_ENTRY_KEYS_BY_MODE[mode]
+    for offset, candidate in enumerate(candidates):
         if (
             not isinstance(candidate, dict)
-            or set(candidate) != CANDIDATE_ENTRY_KEYS
+            or set(candidate) != entry_keys
             or not isinstance(candidate.get("candidate_id"), str)
             or not candidate["candidate_id"]
             or not isinstance(candidate.get("candidate_index"), int)
@@ -499,7 +531,17 @@ def _validate_candidate_manifest(manifest: Any) -> None:
             or not all(isinstance(origin, dict) for origin in candidate["origins"])
         ):
             raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
-    rejected = manifest.get("rejected_reasons")
+        expected_local = offset if mode == "candidates_only" else base_total + offset
+        if candidate["candidate_index"] != expected_local:
+            raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
+        if mode == "candidates_only":
+            global_index = candidate.get("global_snapshot_index")
+            if (
+                not isinstance(global_index, int) or isinstance(global_index, bool)
+                or global_index != base_total + offset
+            ):
+                raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
+    rejected = normalized.get("rejected_reasons")
     if (
         not isinstance(rejected, dict)
         or any(
@@ -507,9 +549,10 @@ def _validate_candidate_manifest(manifest: Any) -> None:
             or isinstance(value, bool) or value < 0
             for key, value in rejected.items()
         )
-        or manifest.get("rejected_count") != sum(rejected.values())
+        or normalized.get("rejected_count") != sum(rejected.values())
     ):
         raise ValueError("RESUME_CANDIDATE_MANIFEST_INVALID")
+    return normalized
 
 
 def reuse_candidate_sources(
@@ -542,7 +585,7 @@ def reuse_candidate_sources(
     source_summary = _read_json(source_summary_path, "RESUME_CANDIDATE_SOURCE_INVALID")
     preview_manifest = _read_json(preview_manifest_path, "RESUME_CANDIDATE_MANIFEST_INVALID")
     _validate_source_summary(source_summary, export_bytes, meta_bytes, export, meta_doc)
-    _validate_candidate_manifest(preview_manifest)
+    preview_manifest = _validate_candidate_manifest(preview_manifest)
 
     base_bytes = base_snapshot_path.read_bytes()
     base_sha = _sha256_bytes(base_bytes)
@@ -563,7 +606,8 @@ def reuse_candidate_sources(
         raise ValueError("RESUME_CANDIDATE_SOURCE_COUNT_MISMATCH")
 
     rebuilt_snapshot, rebuilt_manifest = legado_candidates.prepare_candidate_extension(
-        base_snapshot_path, export_path, meta_path, kind
+        base_snapshot_path, export_path, meta_path, kind,
+        candidates_only=(preview_manifest["snapshot_mode"] == "candidates_only"),
     )
     if rebuilt_manifest != preview_manifest:
         raise ValueError("RESUME_CANDIDATE_MANIFEST_MISMATCH")

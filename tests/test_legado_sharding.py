@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import shutil
@@ -21,6 +22,11 @@ import md3_apk_cache as apk_cache  # noqa: E402
 import web_sources  # noqa: E402
 from legado_audit import pipeline  # noqa: E402
 from legado_audit.verifier import VerifyConfig  # noqa: E402
+
+try:  # unittest discover -s tests imports top-level modules
+    import test_legado_full as tf  # type: ignore
+except ImportError:  # pragma: no cover
+    from tests import test_legado_full as tf  # type: ignore
 
 FIX = ROOT / "tests/fixtures"
 SNAPSHOT = FIX / "legado-211-baseline.json"
@@ -395,6 +401,58 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertIn('"kind": "legado-full-shard"', script)
         self.assertIn("SHARD_APK_NOT_VERIFIED", script)
         self.assertIn("FULL_APK_MANIFEST_SHA256", script)
+        # Candidate snapshots use a workspace-relative path; the script accepts
+        # both absolute and workspace-relative arguments without double-joining.
+        self.assertNotIn("$RUNNER_TEMP/candidate-snapshot.json", full_text)
+        self.assertIn("SNAPSHOT=\"pilot-output/candidate-snapshot.json\"", full_text)
+        self.assertIn("CANDIDATE_SNAPSHOT_DIGEST_MISMATCH", full_text)
+        self.assertIn('case "$FULL_SNAPSHOT_REL" in', script)
+        self.assertIn("/*|[A-Za-z]:/*)", script)
+        # Raw snapshot rules are never upload paths in any full-workflow job.
+        for upload_block in full_text.split("uses: actions/upload-artifact@")[1:]:
+            paths = upload_block.split("path: |", 1)[1].split("if-no-files-found", 1)[0]
+            self.assertNotIn("candidate-snapshot", paths)
+            self.assertNotIn("legado-free-text-sources.json", paths)
+        # Production prepares exactly one shared APK pair in parallel with
+        # collection and passes the same artifact/key/manifest digest to both
+        # base and candidate validation groups; trial stays self-prepared.
+        trial_text = (ROOT / ".github/workflows/legado-automation-trial.yml").read_text("utf-8")
+        self.assertNotIn("apk_pair_artifact", trial_text)
+        apk_job = auto_text.split("  apk-prepare:\n", 1)[1].split("  weekly-incremental:\n", 1)[0]
+        self.assertIn("needs: plan", apk_job)
+        self.assertIn("vars.LEGADO_SHARDING_ENABLED != '0'", apk_job)
+        self.assertEqual(apk_job.count("name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}"), 1)
+        self.assertIn("apk_manifest_sha256: ${{ steps.manifest-sha.outputs.sha256 }}", apk_job)
+        self.assertIn("apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}", full_job)
+        self.assertIn("apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}", full_job)
+        self.assertIn("apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}", candidate_job)
+        self.assertIn("apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}", candidate_job)
+        self.assertIn("if: vars.LEGADO_SHARDING_ENABLED != '0' && inputs.apk_pair_artifact == ''", full_text)
+        self.assertIn("APK_PAIR_MANIFEST_DIGEST_MISMATCH", shard_job)
+        self.assertIn("APK_PAIR_MANIFEST_DIGEST_MISMATCH", agg_job)
+        # Resume parameters are guarded first in sharded plan; batch_ids select
+        # an exact validated set; prior balanced plan/freeze context are checked.
+        shard_plan = full_text.split("  shard-plan:\n", 1)[1].split("  apk-prepare:\n", 1)[0]
+        self.assertLess(shard_plan.index("id: resume-input-guard"),
+                        shard_plan.index("actions/checkout@"))
+        self.assertIn("Verify trusted prior full run metadata before any sharded resume download", shard_plan)
+        self.assertIn("Download prior sharded full artifact after metadata verification", shard_plan)
+        self.assertIn("prepare-shard-resume", shard_plan)
+        self.assertIn("--select \"$FULL_BATCHES\"", shard_plan)
+        self.assertIn("FULL_RESUME_DIR", shard_job)
+        self.assertIn("shard_01", agg_job)
+        self.assertIn("shard_05", agg_job)
+        self.assertIn("legado_full.py stage-shards", agg_job)
+        self.assertIn("--shards-manifest pilot-output/full-shards.json", agg_job)
+        self.assertIn("--frozen-shards pilot-output/full-shards.json", agg_job)
+        self.assertIn("--apk-manifest-sha256", agg_job)
+        # Zero candidate count is never inferred from a failed parse.
+        count_step = auto_text.split("Read daily candidate count for split validation", 1)[1].split(
+            "Upload one combined daily candidate source", 1
+        )[0]
+        self.assertNotIn("except Exception", count_step)
+        self.assertIn("DAILY_CANDIDATE_COUNT_INVALID", count_step)
+        self.assertIn("DAILY_CANDIDATE_COUNT_MISMATCH", count_step)
 
 
 class ApkPairManifestTests(unittest.TestCase):
@@ -725,6 +783,328 @@ class WeeklyShardTests(unittest.TestCase):
             self.assertNotIn("PRIVATE", vtext)
             self.assertNotIn('"temp"', vtext)
             self.assertIn("final_url_sha256", vtext)
+
+
+class ShardStagingResumeAndGateProofTests(unittest.TestCase):
+    UPSTREAM = tf.COMMIT
+    GIT = "b" * 40
+    RUN_ID = "51633962742"
+    RUN_ATTEMPT = "2"
+    APK_SHA = "d" * 64
+
+    def _plan_context(self):
+        snapshot = tf.synthetic_snapshot()
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        plan = legado_full.build_full_plan(
+            snapshot, sha, "20261224", 2, batch_mode="balanced",
+        )
+        context = legado_full.freeze_full_context(
+            plan, sha, self.UPSTREAM, self.GIT,
+            run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+            collection="base", frozen_at="2026-12-25T00:00:00Z",
+        )
+        return snapshot, sha, plan, context
+
+    def _batch_pair(self, plan, batch):
+        batch_id = batch["batch_id"]
+        summary = tf.batch_summary(plan, batch_id)
+        verification = legado_full.md3_pilot.verify_samples(
+            summary, legado_full.batch_plan_for(plan, batch_id),
+            self.UPSTREAM, expected_samples=len(batch["samples"]),
+            max_samples=legado_full.MAX_BATCH_SIZE, batch_id=batch_id,
+        )
+        self.assertTrue(verification["ok"], verification)
+        return summary, verification
+
+    def _write_shard_artifacts(self, root, plan, context, frozen, *,
+                               tamper=None, selected_ids=None):
+        context_sha = hashlib.sha256(legado_full._json_bytes(context)).hexdigest()
+        plan_sha = hashlib.sha256(legado_full._json_bytes(plan)).hexdigest()
+        root.mkdir(parents=True, exist_ok=True)
+        for item in frozen["shards"]:
+            sid = item["shard_id"]
+            batches = item["batches"]
+            if selected_ids is not None and sid not in selected_ids:
+                continue
+            shard_dir = root / sid / "pilot-output"
+            batch_dir = shard_dir / "full-batches"
+            batch_dir.mkdir(parents=True, exist_ok=True)
+            doc = {
+                "schema_version": 1, "kind": legado_full.FULL_SHARD_KIND,
+                "shard_id": sid, "status": "ok", "errors": [],
+                "assigned_batches": list(batches), "verified_batches": list(batches),
+                "plan_sha256": plan_sha, "context_sha256": context_sha,
+                "snapshot_sha256": context["snapshot_sha256"],
+                "upstream_commit": self.UPSTREAM, "git_commit": self.GIT,
+                "run_id": self.RUN_ID, "run_attempt": self.RUN_ATTEMPT,
+                "timed_out": False, "isolation_ok": True, "apk_verified": True,
+                "apk_manifest_sha256": self.APK_SHA,
+            }
+            batch_map = {b["batch_id"]: b for b in plan["batches"]}
+            for bid in batches:
+                summary, gate = self._batch_pair(plan, batch_map[bid])
+                (batch_dir / f"full-batch-{bid}.json").write_text(
+                    json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8", newline="\n",
+                )
+                (batch_dir / f"full-batch-{bid}.gate.json").write_text(
+                    json.dumps(gate, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8", newline="\n",
+                )
+            if tamper is not None:
+                tamper(sid, doc, batch_dir)
+            (shard_dir / "full-shard.json").write_text(
+                json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+
+    def _frozen(self, plan):
+        return {
+            "schema_version": 1, "kind": "legado-full-shards",
+            "plan_sha256": hashlib.sha256(legado_full._json_bytes(plan)).hexdigest(),
+            "max_shards": 5,
+            "shards": legado_full.build_shards(plan, 5),
+        }
+
+    def test_stage_shard_artifacts_binds_frozen_matrix_batches_gates_and_context_digest(self):
+        snapshot, sha, plan, context = self._plan_context()
+        frozen = self._frozen(plan)
+        context_sha = hashlib.sha256(legado_full._json_bytes(context)).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            root = tmp / "artifacts"
+            self._write_shard_artifacts(root, plan, context, frozen)
+            report = legado_full.stage_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, context, frozen,
+                root, tmp / "docs", tmp / "batches",
+                expected_apk_manifest_sha256=self.APK_SHA,
+                context_sha256=context_sha,
+            )
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["missing_batches"], [])
+            self.assertEqual(sorted(report["staged_batches"]),
+                             sorted(b["batch_id"] for b in plan["batches"]))
+
+            def expect(code, *, tamper=None, frozen_mut=None, apk=None,
+                       context_sha_arg=context_sha, root_mut=None):
+                case = tmp / f"case-{abs(hash((code, str(tamper)))) % 100000}"
+                art = case / "artifacts"
+                self._write_shard_artifacts(art, plan, context, frozen, tamper=tamper)
+                if root_mut is not None:
+                    root_mut(art)
+                frozen_doc = copy.deepcopy(frozen)
+                if frozen_mut is not None:
+                    frozen_mut(frozen_doc)
+                with self.assertRaisesRegex(ValueError, code):
+                    legado_full.stage_shard_artifacts(
+                        plan, snapshot, sha, self.UPSTREAM, context, frozen_doc,
+                        art, case / "docs", case / "batches",
+                        expected_apk_manifest_sha256=apk or self.APK_SHA,
+                        context_sha256=context_sha_arg,
+                    )
+
+            expect("SHARD_BATCH_GATE_MISMATCH", tamper=lambda sid, doc, b:
+                   (b / f"full-batch-{doc['assigned_batches'][0]}.gate.json").write_text(
+                       json.dumps(dict(json.loads(
+                           (b / f"full-batch-{doc['assigned_batches'][0]}.gate.json").read_text("utf-8")
+                       ), sample_total=999), ensure_ascii=False) + "\n", encoding="utf-8"))
+            expect("SHARD_BATCH_PROOF_INCOMPLETE", tamper=lambda sid, doc, b:
+                   (b / f"full-batch-{doc['assigned_batches'][0]}.gate.json").unlink())
+            expect("SHARD_ARTIFACT_VERIFIED_MISMATCH", tamper=lambda sid, doc, b:
+                   doc.__setitem__("verified_batches", []))
+            expect("SHARD_ARTIFACT_OWNER_MISMATCH", tamper=lambda sid, doc, b:
+                   doc.__setitem__("shard_id", "shard_99"))
+            expect("SHARD_APK_MANIFEST_MISMATCH", apk="e" * 64)
+            expect("SHARD_CONTEXT_SHA_MISMATCH", context_sha_arg="0" * 64)
+            expect("FROZEN_SHARDS_MATRIX_MISMATCH", frozen_mut=lambda d:
+                   d["shards"][0]["batches"].append("batch_999"))
+            expect("SHARD_ARTIFACT_UNEXPECTED", root_mut=lambda art:
+                   (art / "shard_99").mkdir())
+
+            # Batch files cannot be duplicated across shard directories and
+            # claims cannot list batches they do not own.
+            def duplicate_batch(art):
+                sources = sorted(art.glob("shard_*/pilot-output/full-batches/full-batch-*.json"))
+                first = sources[0]
+                shard_dirs = sorted(art.glob("shard_*"))
+                target = shard_dirs[-1] / "pilot-output" / "full-batches"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / first.name).write_bytes(first.read_bytes())
+            expect("SHARD_ARTIFACT_UNOWNED_BATCH|SHARD_BATCH_DUPLICATE", root_mut=duplicate_batch)
+
+    def test_sharded_resume_verifies_balanced_plan_freeze_context_and_adapts_batches(self):
+        snapshot, sha, plan, context = self._plan_context()
+        prior_context = legado_full.freeze_full_context(
+            plan, sha, self.UPSTREAM, self.GIT,
+            run_id="123", run_attempt="1", collection="base",
+            frozen_at="2026-12-24T00:00:00Z",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            resume_dir = tmp / "resume-full" / "pilot-output"
+            batch_dir = resume_dir / "full-batches"
+            batch_dir.mkdir(parents=True)
+            first = plan["batches"][0]
+            summary, gate = self._batch_pair(plan, first)
+            (batch_dir / f"full-batch-{first['batch_id']}.json").write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+            (batch_dir / f"full-batch-{first['batch_id']}.gate.json").write_text(
+                json.dumps(gate, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+            (resume_dir / "full-plan.json").write_bytes(legado_full._json_bytes(plan))
+            (resume_dir / "full-freeze-context.json").write_bytes(
+                legado_full._json_bytes(prior_context)
+            )
+            report = legado_full.prepare_sharded_resume(
+                plan, snapshot, sha, self.UPSTREAM, context,
+                tmp / "resume-full", tmp / "normalized", tmp / "check",
+                expected_git_commit=self.GIT,
+            )
+            self.assertEqual(report["resumed_batches"], [first["batch_id"]])
+            self.assertEqual(report["missing_batches"],
+                             [b["batch_id"] for b in plan["batches"][1:]])
+            adapted = json.loads((tmp / "normalized" / "full-validation-context.json").read_text("utf-8"))
+            self.assertEqual(adapted["kind"], "legado-full-context")
+            self.assertEqual(adapted["git_commit"], self.GIT)
+            self.assertTrue((tmp / "normalized" / "full-batches" /
+                             f"full-batch-{first['batch_id']}.json").is_file())
+
+            bad_git = tmp / "bad-git"
+            shutil.copytree(tmp / "resume-full", bad_git)
+            bad_context = json.loads((bad_git / "pilot-output" / "full-freeze-context.json").read_text("utf-8"))
+            bad_context["git_commit"] = "c" * 40
+            (bad_git / "pilot-output" / "full-freeze-context.json").write_bytes(
+                legado_full._json_bytes(bad_context)
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_CONTEXT_MISMATCH"):
+                legado_full.prepare_sharded_resume(
+                    plan, snapshot, sha, self.UPSTREAM, context,
+                    bad_git, tmp / "bad-norm", tmp / "bad-check",
+                    expected_git_commit=self.GIT,
+                )
+
+            other_plan = legado_full.build_full_plan(
+                snapshot, sha, "20261224", 3, batch_mode="balanced",
+            )
+            other_ctx = legado_full.freeze_full_context(
+                other_plan, sha, self.UPSTREAM, self.GIT,
+                run_id="123", run_attempt="1", collection="base",
+                frozen_at="2026-12-24T00:00:00Z",
+            )
+            bad_plan = tmp / "bad-plan"
+            (bad_plan / "full-batches").mkdir(parents=True)
+            (bad_plan / "full-plan.json").write_bytes(legado_full._json_bytes(other_plan))
+            (bad_plan / "full-freeze-context.json").write_bytes(legado_full._json_bytes(other_ctx))
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_PLAN_MISMATCH"):
+                legado_full.prepare_sharded_resume(
+                    plan, snapshot, sha, self.UPSTREAM, context,
+                    bad_plan, tmp / "bad-plan-norm", tmp / "bad-plan-check",
+                    expected_git_commit=self.GIT,
+                )
+
+            tampered = tmp / "tampered-gate"
+            shutil.copytree(tmp / "resume-full", tampered)
+            gate_path = (tampered / "pilot-output" / "full-batches" /
+                         f"full-batch-{first['batch_id']}.gate.json")
+            gate_doc = json.loads(gate_path.read_text("utf-8"))
+            gate_doc["sample_total"] = 999
+            gate_path.write_bytes(legado_full._json_bytes(gate_doc))
+            with self.assertRaisesRegex(ValueError, "RESUME_BATCH_GATE_MISMATCH"):
+                legado_full.prepare_sharded_resume(
+                    plan, snapshot, sha, self.UPSTREAM, context,
+                    tampered, tmp / "tamper-norm", tmp / "tamper-check",
+                    expected_git_commit=self.GIT,
+                )
+
+    def test_publish_gate_proof_binds_expected_run_commit_plan_and_shared_apk(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ws = fixture_workspace(tmp)
+            base = json.loads((ws / auto.FULL_SNAPSHOT).read_text("utf-8"))
+            base_sha = hashlib.sha256((ws / auto.FULL_SNAPSHOT).read_bytes()).hexdigest()
+            base_results, base_gate = auto._synthetic_full_results(base, base_sha)
+            split = SplitCandidateValidationTests()
+            package, candidate_snapshot, manifest = split._package(ws, tmp)
+            candidate_sha = hashlib.sha256(candidates._json_bytes(candidate_snapshot)).hexdigest()
+            candidate_results = json.loads(Path(package["results"]).read_text("utf-8"))
+            candidate_gate = json.loads(Path(package["gate"]).read_text("utf-8"))
+            common = {
+                "git_commit": self.GIT, "upstream_commit": self.UPSTREAM,
+                "run_id": self.RUN_ID, "run_attempt": self.RUN_ATTEMPT,
+                "frozen_at": "2026-12-25T00:00:00Z",
+            }
+            base_gate["context"] = dict(common, collection="base", snapshot_sha256=base_sha, plan_sha256="e" * 64)
+            base_gate["shards"] = {
+                "all_ok": True, "verified_batches": ["batch_001"], "missing_shards": [],
+                "missing_batches": [], "duplicate_batches": [], "unexpected_shards": [],
+                "apk_verified": True, "isolation_ok": True, "timed_out": False,
+                "plan_sha256": "e" * 64, "context_sha256": "1" * 64,
+                "apk_manifest_sha256": self.APK_SHA,
+            }
+            candidate_gate["context"] = dict(common, collection="candidates",
+                                             snapshot_sha256=candidate_sha, plan_sha256="f" * 64)
+            candidate_gate["shards"] = dict(base_gate["shards"], plan_sha256="f" * 64)
+            base_dir = tmp / "base-run"
+            write_json(base_dir / "results.json", base_results)
+            write_json(base_dir / "gate.json", base_gate)
+            write_json(Path(package["results"]), candidate_results)
+            write_json(Path(package["gate"]), candidate_gate)
+
+            out = tmp / "prepared-ok"
+            pub = auto.prepare_publish_candidate(
+                ws, base_dir / "results.json", base_dir / "gate.json", out,
+                expected_base_sha=base_sha, candidate_packages=[package],
+                expected_git_commit=self.GIT, expected_run_id=self.RUN_ID,
+                expected_run_attempt=self.RUN_ATTEMPT,
+            )
+            self.assertEqual(pub["candidate_summary"]["mode"], "split_base_plus_candidates")
+
+            def expect_publish(code, *, base_mut=None, cand_mut=None,
+                               expected_git=self.GIT, expected_run=self.RUN_ID,
+                               expected_attempt=self.RUN_ATTEMPT):
+                case = tmp / f"gate-case-{abs(hash((code, str(base_mut), str(cand_mut)))) % 99999}"
+                if case.exists():
+                    shutil.rmtree(case)
+                case.mkdir()
+                bgate = copy.deepcopy(base_gate)
+                cgate = copy.deepcopy(candidate_gate)
+                if base_mut is not None:
+                    base_mut(bgate)
+                if cand_mut is not None:
+                    cand_mut(cgate)
+                write_json(case / "base-gate.json", bgate)
+                write_json(case / "cand-gate.json", cgate)
+                with self.assertRaisesRegex(ValueError, code):
+                    auto.prepare_publish_candidate(
+                        ws, base_dir / "results.json", case / "base-gate.json",
+                        case / "out", expected_base_sha=base_sha,
+                        candidate_packages=[dict(package, gate=case / "cand-gate.json")],
+                        expected_git_commit=expected_git,
+                        expected_run_id=expected_run,
+                        expected_run_attempt=expected_attempt,
+                    )
+
+            expect_publish("CANDIDATE_GATE_CONTEXT_GIT_COMMIT_MISMATCH",
+                           expected_git="c" * 40)
+            expect_publish("CANDIDATE_GATE_CONTEXT_RUN_ID_MISMATCH",
+                           expected_run="12")
+            expect_publish("CANDIDATE_GATE_CONTEXT_RUN_ATTEMPT_MISMATCH",
+                           expected_attempt="3")
+            expect_publish("CANDIDATE_GATE_CONTEXT_MISSING",
+                           cand_mut=lambda g: g.pop("context"))
+            expect_publish("FULL_GATE_CONTEXT_MISSING",
+                           base_mut=lambda g: g.pop("context"))
+            expect_publish("FULL_GATE_CONTEXT_COLLECTION_MISMATCH",
+                           base_mut=lambda g: g["context"].__setitem__("collection", "candidates"))
+            expect_publish("CANDIDATE_GATE_CONTEXT_COLLECTION_MISMATCH",
+                           cand_mut=lambda g: g["context"].__setitem__("collection", "base"))
+            expect_publish("CANDIDATE_SHARD_APK_MANIFEST_MISMATCH",
+                           cand_mut=lambda g: g["shards"].__setitem__("apk_manifest_sha256", "e" * 64))
+            expect_publish("FULL_GATE_SHARD_PLAN_MISMATCH",
+                           base_mut=lambda g: g["shards"].__setitem__("plan_sha256", "a" * 64))
 
 
 if __name__ == "__main__":

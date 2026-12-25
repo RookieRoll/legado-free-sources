@@ -11,6 +11,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -601,6 +602,74 @@ def _count_reasons(rows: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+_GATE_CONTEXT_KEYS = {
+    "collection", "git_commit", "upstream_commit", "snapshot_sha256",
+    "plan_sha256", "run_id", "run_attempt", "frozen_at",
+}
+_CANDIDATE_MANIFEST_MODES = ("extended", "candidates_only")
+
+
+def _validate_candidate_gate_proof(
+    gate: dict[str, Any],
+    candidate_sha: str,
+    results_doc: dict[str, Any],
+    snapshot_mode: str,
+    *,
+    expected_git_commit: str = "",
+    expected_run_id: str = "",
+    expected_run_attempt: str = "",
+) -> None:
+    has_shards = "shards" in gate
+    has_context = "context" in gate and gate.get("context") is not None
+    if not has_shards and not has_context:
+        # Legal legacy single-job gate (pre-sharding) carries neither proof.
+        return
+    if not has_context:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_MISSING")
+    if not has_shards:
+        raise ValueError("CANDIDATE_GATE_SHARDS_MISSING")
+    context = gate.get("context")
+    if not isinstance(context, dict) or set(context) != _GATE_CONTEXT_KEYS:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_INVALID")
+    expected_collection = "candidates" if snapshot_mode == "candidates_only" else "base"
+    if context.get("collection") != expected_collection:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_COLLECTION_MISMATCH")
+    if context.get("snapshot_sha256") != candidate_sha:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_SNAPSHOT_MISMATCH")
+    if context.get("upstream_commit") != results_doc.get("upstream_commit"):
+        raise ValueError("CANDIDATE_GATE_CONTEXT_UPSTREAM_MISMATCH")
+    if not isinstance(context.get("git_commit"), str) or not _SHA40_RE.fullmatch(context["git_commit"]):
+        raise ValueError("CANDIDATE_GATE_CONTEXT_GIT_COMMIT_MISMATCH")
+    if expected_git_commit and context.get("git_commit") != expected_git_commit:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_GIT_COMMIT_MISMATCH")
+    run_id = str(context.get("run_id") or "")
+    run_attempt = str(context.get("run_attempt") or "")
+    if not run_id.isdigit() or not run_attempt.isdigit() or int(run_attempt) < 1:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_RUN_ID_MISMATCH")
+    if expected_run_id and run_id != str(expected_run_id):
+        raise ValueError("CANDIDATE_GATE_CONTEXT_RUN_ID_MISMATCH")
+    if expected_run_attempt and run_attempt != str(expected_run_attempt):
+        raise ValueError("CANDIDATE_GATE_CONTEXT_RUN_ATTEMPT_MISMATCH")
+    plan_sha = context.get("plan_sha256")
+    if not isinstance(plan_sha, str) or not _DIGEST_RE.fullmatch(plan_sha):
+        raise ValueError("CANDIDATE_GATE_CONTEXT_PLAN_MISMATCH")
+    if not isinstance(context.get("frozen_at"), str) or not context["frozen_at"]:
+        raise ValueError("CANDIDATE_GATE_CONTEXT_INVALID")
+    shards = gate.get("shards")
+    if not isinstance(shards, dict):
+        raise ValueError("CANDIDATE_GATE_SHARDS_FAILED")
+    if shards.get("plan_sha256") != plan_sha:
+        raise ValueError("CANDIDATE_GATE_SHARD_PLAN_MISMATCH")
+    context_sha = shards.get("context_sha256")
+    if not isinstance(context_sha, str) or not _DIGEST_RE.fullmatch(context_sha):
+        raise ValueError("CANDIDATE_GATE_SHARD_CONTEXT_MISMATCH")
+    apk_sha = shards.get("apk_manifest_sha256")
+    if not isinstance(apk_sha, str) or not _DIGEST_RE.fullmatch(apk_sha):
+        raise ValueError("CANDIDATE_GATE_SHARD_APK_MISMATCH")
+
+
 def validate_candidate_package(
     base_snapshot_path: Path,
     source_export_path: Path,
@@ -609,19 +678,29 @@ def validate_candidate_package(
     manifest_path: Path,
     results_path: Path,
     gate_path: Path,
+    *,
+    expected_git_commit: str = "",
+    expected_run_id: str = "",
+    expected_run_attempt: str = "",
 ) -> dict[str, Any]:
     """Bind one official-engine validation result back to its recomputed rules.
 
     In the daily single-run flow the result/gate snapshot is base + selected
     candidates, tested once.  The return value separates existing base entries
     from new candidate entries so publish keeps every base row (including old
-    anomalies) and only appends reading-PASS candidates.
+    anomalies) and only appends reading-PASS candidates.  Legacy manifests
+    without snapshot_mode are normalized to extended in memory only.
     """
     if kind not in CANDIDATE_KINDS:
         raise ValueError("unsupported candidate kind")
-    manifest = json.loads(Path(manifest_path).read_text("utf-8"))
-    snapshot_mode = manifest.get("snapshot_mode", "extended")
-    if snapshot_mode not in ("extended", "candidates_only"):
+    raw_manifest = json.loads(Path(manifest_path).read_text("utf-8"))
+    if not isinstance(raw_manifest, dict):
+        raise ValueError("CANDIDATE_MANIFEST_UNKNOWN_SNAPSHOT_MODE")
+    manifest = copy.deepcopy(raw_manifest)
+    if "snapshot_mode" not in manifest:
+        manifest["snapshot_mode"] = "extended"
+    snapshot_mode = manifest.get("snapshot_mode")
+    if snapshot_mode not in _CANDIDATE_MANIFEST_MODES:
         raise ValueError("CANDIDATE_MANIFEST_UNKNOWN_SNAPSHOT_MODE")
     candidate_snapshot, recomputed = prepare_candidate_extension(
         base_snapshot_path, source_export_path, source_meta_path, kind,
@@ -641,6 +720,8 @@ def validate_candidate_package(
     ):
         if manifest.get(field) != recomputed.get(field):
             raise ValueError(f"CANDIDATE_MANIFEST_MISMATCH: {field}")
+    if set(manifest) != set(recomputed):
+        raise ValueError("CANDIDATE_MANIFEST_MISMATCH: keys")
     candidate_raw = _json_bytes(candidate_snapshot)
     candidate_sha = _sha256_bytes(candidate_raw)
     if candidate_sha != recomputed["snapshot_sha256"]:
@@ -665,6 +746,12 @@ def validate_candidate_package(
     shard_errors = legado_full.shard_gate_errors(gate)
     if shard_errors:
         raise ValueError("CANDIDATE_GATE_SHARDS_FAILED: " + ",".join(shard_errors))
+    _validate_candidate_gate_proof(
+        gate, candidate_sha, results_doc, snapshot_mode,
+        expected_git_commit=expected_git_commit,
+        expected_run_id=expected_run_id,
+        expected_run_attempt=expected_run_attempt,
+    )
     by_index = {entry["snapshot_index"]: entry for entry in results_doc["results"]}
     if snapshot_mode == "candidates_only":
         base_len = 0
@@ -712,6 +799,7 @@ def validate_candidate_package(
         "candidate_sha256": candidate_sha,
         "base_len": base_len,
         "base_entries": base_entries,
+        "gate": copy.deepcopy(gate),
         "results_doc": copy.deepcopy(results_doc),
         "tested_existing_count": base_len,
         "tested_candidate_count": len(recomputed["candidates"]),

@@ -386,6 +386,98 @@ class CandidateResumeValidationTests(unittest.TestCase):
                 p / "daily-candidate-manifest.json",
                 lambda d: d["candidates"][0].__setitem__("candidate_id", "tampered"),
             ))
+            # Legacy manifests without snapshot_mode normalize to extended in
+            # memory only; the original manifest bytes/digest stay unchanged.
+            legacy = tmp / "legacy-manifest"
+            shutil.copytree(prior, legacy)
+            manifest_path = legacy / "daily-candidate-manifest.json"
+            doc = json.loads(manifest_path.read_text("utf-8"))
+            doc.pop("snapshot_mode")
+            manifest_path.write_bytes(candidates._json_bytes(doc))
+            original_digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+            legacy_out = tmp / "legacy-out"
+            legacy_report = resume.reuse_candidate_sources(
+                legacy, ROOT, SNAPSHOT, "daily", legacy_out,
+                require_history_recovery=True,
+            )
+            self.assertTrue(legacy_report["reused"])
+            self.assertEqual(legacy_report["preview_manifest_sha256"], original_digest)
+            self.assertEqual(manifest_path.read_bytes(), candidates._json_bytes(doc))
+            rebuilt_legacy = json.loads((legacy_out / "daily-candidate-manifest.json").read_text("utf-8"))
+            self.assertEqual(rebuilt_legacy["snapshot_mode"], "extended")
+            self.assertEqual(rebuilt_legacy, dict(doc, snapshot_mode="extended"))
+
+            # Unknown snapshot_mode is rejected rather than defaulted.
+            unknown = tmp / "unknown-mode"
+            shutil.copytree(prior, unknown)
+            edit_json(unknown / "daily-candidate-manifest.json",
+                      lambda d: d.__setitem__("snapshot_mode", "unknown"))
+            with self.assertRaisesRegex(ValueError, "RESUME_CANDIDATE_MANIFEST_INVALID"):
+                resume.reuse_candidate_sources(
+                    unknown, ROOT, SNAPSHOT, "daily", tmp / "unknown-out",
+                    require_history_recovery=True,
+                )
+
+    def test_candidates_only_rebuild_is_strict_by_mode_and_local_global_indices(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            prior, _ = self.make_prior(tmp)
+            # Rebuild the same trusted source as candidates_only with local
+            # indices 0..M-1 and global_snapshot_index = base_count + local.
+            mode_dir = tmp / "mode-prior"
+            mode_dir.mkdir()
+            for name in ("export.json", "meta.json", "daily-candidate-source.json",
+                         "history-recovery.json"):
+                (mode_dir / name).write_bytes((prior / name).read_bytes())
+            snapshot, manifest = candidates.prepare_candidate_extension(
+                SNAPSHOT, mode_dir / "export.json", mode_dir / "meta.json",
+                "daily", candidates_only=True,
+            )
+            (mode_dir / "daily-candidate-manifest.json").write_bytes(
+                candidates._json_bytes(manifest)
+            )
+            out = tmp / "mode-out"
+            report = resume.reuse_candidate_sources(
+                mode_dir, ROOT, SNAPSHOT, "daily", out,
+                require_history_recovery=True,
+            )
+            self.assertTrue(report["reused"])
+            self.assertEqual(report["candidate_count"], len(snapshot))
+            self.assertEqual(report["total_sources"], len(snapshot))
+            rebuilt = json.loads((out / "daily-candidate-manifest.json").read_text("utf-8"))
+            self.assertEqual(rebuilt["snapshot_mode"], "candidates_only")
+            self.assertEqual([c["candidate_index"] for c in rebuilt["candidates"]],
+                             list(range(len(snapshot))))
+            base_count = len(json.loads(SNAPSHOT.read_text("utf-8")))
+            self.assertEqual(
+                [c["global_snapshot_index"] for c in rebuilt["candidates"]],
+                [base_count + i for i in range(len(snapshot))],
+            )
+
+            def edit_mode_manifest(fn):
+                bad = tmp / "mode-bad"
+                if bad.exists():
+                    shutil.rmtree(bad)
+                shutil.copytree(mode_dir, bad)
+                path = bad / "daily-candidate-manifest.json"
+                doc = json.loads(path.read_text("utf-8"))
+                fn(doc)
+                path.write_bytes(candidates._json_bytes(doc))
+                return bad
+
+            for label, fn in (
+                ("index", lambda d: d["candidates"][0].__setitem__("candidate_index", 1)),
+                ("global", lambda d: d["candidates"][0].__setitem__("global_snapshot_index", 0)),
+                ("extra", lambda d: d.__setitem__("extra", True)),
+                ("missing-mode", lambda d: d.pop("snapshot_mode")),
+            ):
+                bad = edit_mode_manifest(fn)
+                expected = "RESUME_CANDIDATE_MANIFEST_INVALID" if label in ("index", "global") else "RESUME_CANDIDATE_MANIFEST"
+                with self.assertRaisesRegex(ValueError, expected):
+                    resume.reuse_candidate_sources(
+                        bad, ROOT, SNAPSHOT, "daily", tmp / f"bad-out-{label}",
+                        require_history_recovery=True,
+                    )
 
 
 def _bash_path(path: Path) -> str:

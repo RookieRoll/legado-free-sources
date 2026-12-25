@@ -266,11 +266,22 @@ def _auto_tag_invariants(items: list[Any]) -> None:
             raise ValueError(f"duplicate automatic network tag at snapshot index: {index}")
 
 
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+_GATE_CONTEXT_KEYS = {
+    "collection", "git_commit", "upstream_commit", "snapshot_sha256",
+    "plan_sha256", "run_id", "run_attempt", "frozen_at",
+}
+
+
 def _validate_base_gate_and_results(
     base_sha: str,
     snapshot: list[Any],
     results_path: Path,
     gate_path: Path,
+    expected_git_commit: str = "",
+    expected_run_id: str = "",
+    expected_run_attempt: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if not Path(gate_path).is_file():
         raise ValueError("FULL_GATE_MISSING")
@@ -291,24 +302,57 @@ def _validate_base_gate_and_results(
     shard_errors = legado_full.shard_gate_errors(gate)
     if shard_errors:
         raise ValueError("FULL_GATE_SHARDS_FAILED: " + ",".join(shard_errors))
+    has_shards = "shards" in gate
+    has_context = "context" in gate and gate.get("context") is not None
+    if has_shards and not has_context:
+        raise ValueError("FULL_GATE_CONTEXT_MISSING")
+    if has_context and not has_shards:
+        raise ValueError("FULL_GATE_SHARDS_MISSING")
     context = gate.get("context")
     if context is not None:
-        allowed_context = {
-            "collection", "git_commit", "upstream_commit", "snapshot_sha256",
-            "plan_sha256", "run_id", "run_attempt", "frozen_at",
-        }
-        if not isinstance(context, dict) or set(context) - allowed_context:
+        if not isinstance(context, dict) or set(context) - _GATE_CONTEXT_KEYS:
             raise ValueError("FULL_GATE_CONTEXT_INVALID")
+        if has_context and set(context) != _GATE_CONTEXT_KEYS:
+            raise ValueError("FULL_GATE_CONTEXT_INVALID")
+        if has_context and context.get("collection") != "base":
+            raise ValueError("FULL_GATE_CONTEXT_COLLECTION_MISMATCH")
         if context.get("snapshot_sha256") != base_sha:
             raise ValueError("FULL_GATE_CONTEXT_SNAPSHOT_MISMATCH")
         if context.get("upstream_commit") != results.get("upstream_commit"):
             raise ValueError("FULL_GATE_CONTEXT_UPSTREAM_MISMATCH")
+        if has_context and not (
+            isinstance(context.get("git_commit"), str)
+            and _SHA40_RE.fullmatch(context["git_commit"])
+        ):
+            raise ValueError("FULL_GATE_CONTEXT_GIT_COMMIT_MISMATCH")
         if expected_git_commit and context.get("git_commit") != expected_git_commit:
             raise ValueError("FULL_GATE_CONTEXT_GIT_COMMIT_MISMATCH")
+        if has_context:
+            run_id = str(context.get("run_id") or "")
+            run_attempt = str(context.get("run_attempt") or "")
+            if not run_id.isdigit() or not run_attempt.isdigit() or int(run_attempt) < 1:
+                raise ValueError("FULL_GATE_CONTEXT_RUN_ID_MISMATCH")
+            plan_sha = context.get("plan_sha256")
+            if not isinstance(plan_sha, str) or not _DIGEST_RE.fullmatch(plan_sha):
+                raise ValueError("FULL_GATE_CONTEXT_PLAN_MISMATCH")
+            if not isinstance(context.get("frozen_at"), str) or not context["frozen_at"]:
+                raise ValueError("FULL_GATE_CONTEXT_INVALID")
         if expected_run_id and str(context.get("run_id") or "") != str(expected_run_id):
             raise ValueError("FULL_GATE_CONTEXT_RUN_ID_MISMATCH")
         if expected_run_attempt and str(context.get("run_attempt") or "") != str(expected_run_attempt):
             raise ValueError("FULL_GATE_CONTEXT_RUN_ATTEMPT_MISMATCH")
+        if has_shards:
+            shards = gate.get("shards")
+            if not isinstance(shards, dict):
+                raise ValueError("FULL_GATE_SHARDS_FAILED")
+            if shards.get("plan_sha256") != context.get("plan_sha256"):
+                raise ValueError("FULL_GATE_SHARD_PLAN_MISMATCH")
+            context_sha = shards.get("context_sha256")
+            if not isinstance(context_sha, str) or not _DIGEST_RE.fullmatch(context_sha):
+                raise ValueError("FULL_GATE_SHARD_CONTEXT_MISMATCH")
+            apk_sha = shards.get("apk_manifest_sha256")
+            if not isinstance(apk_sha, str) or not _DIGEST_RE.fullmatch(apk_sha):
+                raise ValueError("FULL_GATE_SHARD_APK_MISMATCH")
     for field in (
         "total_sources",
         "eligible_sources",
@@ -379,13 +423,34 @@ def prepare_publish_candidate(
             Path(package["manifest"]),
             Path(package["results"]),
             Path(package["gate"]),
+            expected_git_commit=expected_git_commit,
+            expected_run_id=expected_run_id,
+            expected_run_attempt=expected_run_attempt,
         )
         if validated.get("snapshot_mode") == "candidates_only":
             if results_path is None or gate_path is None:
                 raise ValueError("SPLIT_BASE_RESULTS_OR_GATE_MISSING")
             base_results, base_gate = _validate_base_gate_and_results(
-                base_sha, snapshot, results_path, gate_path
+                base_sha, snapshot, results_path, gate_path,
+                expected_git_commit=expected_git_commit,
+                expected_run_id=expected_run_id,
+                expected_run_attempt=expected_run_attempt,
             )
+            candidate_gate = validated.get("gate")
+            base_has_shard_proof = (
+                "shards" in base_gate or base_gate.get("context") is not None
+            )
+            candidate_has_shard_proof = (
+                isinstance(candidate_gate, dict)
+                and ("shards" in candidate_gate or candidate_gate.get("context") is not None)
+            )
+            if base_has_shard_proof or candidate_has_shard_proof:
+                if not (base_has_shard_proof and candidate_has_shard_proof):
+                    raise ValueError("CANDIDATE_SHARD_PROOF_PAIR_INCOMPLETE")
+                base_apk = (base_gate.get("shards") or {}).get("apk_manifest_sha256")
+                candidate_apk = (candidate_gate.get("shards") or {}).get("apk_manifest_sha256")
+                if not base_apk or base_apk != candidate_apk:
+                    raise ValueError("CANDIDATE_SHARD_APK_MANIFEST_MISMATCH")
             final_snapshot, final_results, candidate_summary = legado_candidates.combine_candidate_results(
                 snapshot, base_results, [validated]
             )
@@ -412,7 +477,12 @@ def prepare_publish_candidate(
     else:
         if results_path is None or gate_path is None:
             raise ValueError("FULL_RESULTS_OR_GATE_MISSING")
-        results, _base_gate = _validate_base_gate_and_results(base_sha, snapshot, results_path, gate_path)
+        results, _base_gate = _validate_base_gate_and_results(
+            base_sha, snapshot, results_path, gate_path,
+            expected_git_commit=expected_git_commit,
+            expected_run_id=expected_run_id,
+            expected_run_attempt=expected_run_attempt,
+        )
         merged, report = legado_full.merge_results(snapshot, base_sha, results)
         if len(merged) != len(snapshot):
             raise ValueError("FULL_MERGE_CHANGED_SOURCE_COUNT")

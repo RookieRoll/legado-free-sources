@@ -109,6 +109,147 @@ jobs:
           path: automation-output/automation-plan.json
           retention-days: 1
 
+  apk-prepare:
+    name: Prepare one verified APK pair for base and candidate validation groups
+    needs: plan
+    if: |
+      always() &&
+      needs.plan.outputs.has_full == 'true' &&
+      vars.LEGADO_SHARDING_ENABLED != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    outputs:
+      apk_key: ${{ steps.apk-key.outputs.key }}
+      apk_manifest_sha256: ${{ steps.manifest-sha.outputs.sha256 }}
+    steps:
+      - name: Check out source catalogue
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Check out pinned LegadoTeam/legado upstream
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: LegadoTeam/legado
+          ref: 8cd66ced42bb8452ae811859b49bcd8c62be4049
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Install pinned Android SDK packages
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+      - name: Verify pinned upstream and stage pilot test
+        run: |
+          set -euo pipefail
+          UPSTREAM="$GITHUB_WORKSPACE/upstream"
+          test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+          git -C "$UPSTREAM" apply --check "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          git -C "$UPSTREAM" apply "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
+          mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
+          cp ci/md3-pilot/LegadoPilotInstrumentedTest.kt \
+            "$UPSTREAM/app/src/androidTest/java/io/legado/app/LegadoPilotInstrumentedTest.kt"
+      - name: Compute debug APK pair cache key
+        id: apk-key
+        run: |
+          set -euo pipefail
+          KEY=$(python -B tools/md3_apk_cache.py key \
+            --repo "$GITHUB_WORKSPACE" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --jdk 21 \
+            --android-platform android-36 \
+            --android-build-tools 36.0.0 \
+            --gradle-tasks ":app:assembleAppDebug :app:assembleAppDebugAndroidTest" \
+            --gradle-args "--init-script .github/scripts/source-browser-test.init.gradle --no-daemon --no-configuration-cache")
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+      - name: Restore cached debug APK pair
+        id: apk-restore
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+      - name: Validate cached debug APK pair
+        id: apk-cache
+        env:
+          CACHE_HIT: ${{ steps.apk-restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          python -B tools/md3_apk_cache.py resolve \
+            --cache-hit "$CACHE_HIT" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Build app debug and instrumentation APKs once
+        if: steps.apk-cache.outputs.valid != 'true'
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleAppDebug :app:assembleAppDebugAndroidTest \
+            --init-script .github/scripts/source-browser-test.init.gradle \
+            --no-daemon \
+            --no-configuration-cache
+      - name: Stage signed pair with digest manifest
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-output
+          python -B tools/md3_apk_cache.py stage \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
+            --manifest "$GITHUB_WORKSPACE/pilot-output/apk-pair-manifest.json" \
+            --key "${{ steps.apk-key.outputs.key }}" \
+            --upstream-commit "$UPSTREAM_COMMIT"
+      - name: Save debug APK pair cache
+        if: success() && steps.apk-cache.outputs.valid != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+          key: ${{ steps.apk-key.outputs.key }}
+      - name: Compute shared APK pair manifest digest
+        id: manifest-sha
+        run: |
+          set -euo pipefail
+          SHA=$(python - <<'PY'
+          import hashlib, pathlib
+          print(hashlib.sha256(pathlib.Path("pilot-output/apk-pair-manifest.json").read_bytes()).hexdigest())
+          PY
+          )
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+      - name: Upload one shared verified APK pair artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pilot-apk-cache/app-debug.apk
+            pilot-apk-cache/app-debug-androidTest.apk
+            pilot-output/apk-pair-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
   weekly-incremental:
     name: Saturday multi-channel incremental search (read-only)
     needs: plan
@@ -430,10 +571,16 @@ jobs:
           COUNT=$(python - <<'PY'
           import json, pathlib
           path = pathlib.Path("automation-output/daily-candidate-manifest.json")
-          try:
-              print(int(json.loads(path.read_text(encoding="utf-8")).get("candidate_count", 0)))
-          except Exception:
-              print(0)
+          data = json.loads(path.read_text(encoding="utf-8"))
+          if not isinstance(data, dict):
+              raise SystemExit("DAILY_CANDIDATE_MANIFEST_INVALID")
+          count = data.get("candidate_count")
+          candidates = data.get("candidates")
+          if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+              raise SystemExit("DAILY_CANDIDATE_COUNT_INVALID")
+          if not isinstance(candidates, list) or len(candidates) != count:
+              raise SystemExit("DAILY_CANDIDATE_COUNT_MISMATCH")
+          print(count)
           PY
           )
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
@@ -453,6 +600,7 @@ jobs:
     name: Daily base full validation starts immediately in parallel with weekly/monthly preparation (read-only)
     needs:
       - plan
+      - apk-prepare
     if: |
       always() &&
       vars.LEGADO_SHARDING_ENABLED != '0' &&
@@ -465,6 +613,9 @@ jobs:
       candidate_kind: daily
       snapshot_mode: extended
       artifact_suffix: -daily
+      apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}
+      apk_key: ${{ needs.apk-prepare.outputs.apk_key }}
+      apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}
       resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
       resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
 
@@ -473,6 +624,7 @@ jobs:
     needs:
       - plan
       - prepare-daily-candidates
+      - apk-prepare
     if: |
       always() &&
       vars.LEGADO_SHARDING_ENABLED != '0' &&
@@ -488,6 +640,9 @@ jobs:
       candidate_kind: daily
       snapshot_mode: candidates_only
       artifact_suffix: -daily-candidates
+      apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}
+      apk_key: ${{ needs.apk-prepare.outputs.apk_key }}
+      apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}
       resume_run_id: ''
       resume_artifact: ''
 
