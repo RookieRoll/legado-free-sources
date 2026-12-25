@@ -2047,7 +2047,9 @@ class FullShellIntegrationTests(unittest.TestCase):
                 [BASH, "-lc", command], cwd=str(workspace), env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=240,
+                # Measured 301.5s for the ten-batch real-snapshot run on the
+                # Windows Git-Bash fake-adb host; keep a hang guard with margin.
+                timeout=600,
             )
             files = {}
             for path in output.rglob("*"):

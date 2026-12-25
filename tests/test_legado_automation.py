@@ -707,8 +707,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("verify-full-artifacts", publish)
         self.assertIn("git status --porcelain=v1 -uall", publish)
         # One daily engine call: weekly/monthly sources are merged before the
-        # single reusable full-validation call, with no parallel duplicate runs.
-        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 2)
+        # single reusable full-validation call, with no parallel duplicate runs;
+        # the third call is the legacy single-run rollback when sharding is off.
+        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 3)
         self.assertNotIn("weekly-candidate-validation", automation)
         self.assertNotIn("monthly-history-validation", automation)
         self.assertIn("prepare-daily-candidates", automation)
@@ -788,7 +789,10 @@ class WorkflowContractTests(unittest.TestCase):
         # Both reusable-workflow callers grant the callee's actions: read for
         # same-run artifact access, without expanding top-level or write jobs.
         expected_action_jobs = {
-            "automation": {"full-validation", "daily-candidates-validation", "prepare-daily-candidates"},
+            "automation": {
+                "full-validation", "daily-candidates-validation",
+                "legacy-full-validation", "prepare-daily-candidates",
+            },
             "trial": {"full-validation", "prepare-candidates"},
         }
         for path, label in (
@@ -1006,8 +1010,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("needs.monthly-history.result == 'success'", monthly_download)
         self.assertIn("WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}", prepare)
         # Base validation starts immediately; candidate-only validation is a
-        # second reusable call after same-day merge/dedupe.  Publish stays unique.
-        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 2)
+        # second reusable call after same-day merge/dedupe. The third call is
+        # the legacy extended-snapshot rollback including candidates. Publish
+        # stays unique.
+        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 3)
         publish = job_block(automation, "publish")
         self.assertIn("github.event_name == 'schedule'", publish)
         self.assertNotIn("resume_artifact", publish)

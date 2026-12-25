@@ -455,6 +455,7 @@ jobs:
       - plan
     if: |
       always() &&
+      vars.LEGADO_SHARDING_ENABLED != '0' &&
       needs.plan.outputs.has_full == 'true'
     permissions:
       actions: read
@@ -474,6 +475,7 @@ jobs:
       - prepare-daily-candidates
     if: |
       always() &&
+      vars.LEGADO_SHARDING_ENABLED != '0' &&
       needs.plan.outputs.has_full == 'true' &&
       needs.prepare-daily-candidates.result == 'success' &&
       needs.prepare-daily-candidates.outputs.candidate_count != '0'
@@ -489,6 +491,28 @@ jobs:
       resume_run_id: ''
       resume_artifact: ''
 
+  legacy-full-validation:
+    name: Legacy single extended full validation rollback when sharding disabled (read-only)
+    needs:
+      - plan
+      - prepare-daily-candidates
+    if: |
+      always() &&
+      vars.LEGADO_SHARDING_ENABLED == '0' &&
+      needs.plan.outputs.has_full == 'true' &&
+      needs.prepare-daily-candidates.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/legado-full.yml
+    with:
+      candidate_artifact: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+      candidate_kind: daily
+      snapshot_mode: extended
+      artifact_suffix: -daily
+      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
+      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
+
   publish:
     name: Publish verified files to default branch (minimal write permission)
     needs:
@@ -496,6 +520,7 @@ jobs:
       - prepare-daily-candidates
       - full-validation
       - daily-candidates-validation
+      - legacy-full-validation
       - weekly-incremental
       - monthly-history
     if: |
@@ -504,8 +529,12 @@ jobs:
       github.event_name == 'schedule' &&
       needs.plan.result == 'success' &&
       needs.prepare-daily-candidates.result == 'success' &&
-      needs.full-validation.result == 'success' &&
-      (needs.daily-candidates-validation.result == 'success' || needs.daily-candidates-validation.result == 'skipped') &&
+      (
+        (vars.LEGADO_SHARDING_ENABLED == '0' && needs['legacy-full-validation'].result == 'success') ||
+        (vars.LEGADO_SHARDING_ENABLED != '0' &&
+         needs.full-validation.result == 'success' &&
+         (needs.daily-candidates-validation.result == 'success' || needs.daily-candidates-validation.result == 'skipped'))
+      ) &&
       (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
       (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
     permissions:
@@ -536,7 +565,7 @@ jobs:
           name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily
           path: ${{ runner.temp }}/full-download
       - name: Download sanitized candidate-only validation results
-        if: needs.prepare-daily-candidates.outputs.candidate_count != '0'
+        if: needs.prepare-daily-candidates.outputs.candidate_count != '0' && vars.LEGADO_SHARDING_ENABLED != '0'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily-candidates
@@ -570,7 +599,25 @@ jobs:
           done
           if [ -z "${CANDIDATE_COUNT:-}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: CANDIDATE_COUNT" >&2; exit 1; fi
           rm -rf "$RUNNER_TEMP/publish-prepared"
-          if [ "$CANDIDATE_COUNT" = "0" ]; then
+          if [ "${{ vars.LEGADO_SHARDING_ENABLED }}" = "0" ]; then
+            # Rollback path: one legacy extended run already contains base plus
+            # the selected candidates; keep the pre-sharding single-package call.
+            LEGACY_MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
+            if [ -z "$LEGACY_MANIFEST" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: LEGACY_MANIFEST" >&2; exit 1; fi
+            python -B tools/legado_automation.py publish-prepare \
+              --base-dir . \
+              --out-dir "$RUNNER_TEMP/publish-prepared" \
+              --expected-base-sha "$BASE_FILE_SHA" \
+              --expected-run-id "${{ github.run_id }}" \
+              --expected-run-attempt "${{ github.run_attempt }}" \
+              --expected-git-commit "$GIT_SHA" \
+              --candidate-results "$RESULTS" \
+              --candidate-gate "$GATE" \
+              --candidate-manifest "$LEGACY_MANIFEST" \
+              --candidate-source-export "$EXPORT" \
+              --candidate-source-meta "$META" \
+              --candidate-kind daily
+          elif [ "$CANDIDATE_COUNT" = "0" ]; then
             python -B tools/legado_automation.py publish-prepare \
               --base-dir . \
               --out-dir "$RUNNER_TEMP/publish-prepared" \

@@ -341,8 +341,21 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertIn("candidate_count != '0'", candidate_job)
         self.assertIn("snapshot_mode: candidates_only", candidate_job)
         self.assertIn("artifact_suffix: -daily-candidates", candidate_job)
+        legacy_job = auto_text.split("  legacy-full-validation:\n", 1)[1].split(
+            "  publish:\n", 1
+        )[0]
+        self.assertIn("vars.LEGADO_SHARDING_ENABLED == '0'", legacy_job)
+        self.assertIn("needs:\n      - plan\n      - prepare-daily-candidates", legacy_job)
+        self.assertIn("needs.prepare-daily-candidates.result == 'success'", legacy_job)
+        self.assertIn("snapshot_mode: extended", legacy_job)
+        self.assertIn("candidate_artifact: legado-daily-candidates", legacy_job)
+        self.assertIn("artifact_suffix: -daily\n", legacy_job)
+        self.assertIn("vars.LEGADO_SHARDING_ENABLED != '0'", full_job)
+        self.assertIn("vars.LEGADO_SHARDING_ENABLED != '0'", candidate_job)
         publish = auto_text.split("  publish:\n", 1)[1]
         self.assertIn("daily-candidates-validation.result == 'success'", publish)
+        self.assertIn("legacy-full-validation'].result == 'success'", publish)
+        self.assertIn("LEGACY_MANIFEST", publish)
         self.assertIn("CANDIDATE_COUNT", publish)
         self.assertIn("--candidate-results \"$CAND_RESULTS\"", publish)
         self.assertIn("--candidate-kind daily", publish)
