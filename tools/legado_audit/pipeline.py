@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from .cache import (
     CACHE_SCHEMA_VERSION, DEFAULT_CACHE_MAX_AGE_HOURS, cache_entry_fresh,
-    rule_digest, sanitize_cached_result, source_digest,
+    is_transient_failure, rule_digest, sanitize_cached_result, source_digest,
 )
 from .rules import detect_js_unsupported
 from .sites import (
@@ -673,10 +673,17 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
             res["_verify_config_sha256"] = config_sig
             res["verified_at_epoch"] = time.time()
             res["cache_reused"] = False
+            transient = is_transient_failure(res)
             with lock:
-                cache[cid] = sanitize_cached_result(res)
+                if transient:
+                    # A network failure / circuit-breaker deferral must not
+                    # suppress a retry on the next run; drop any stale entry.
+                    if cache.pop(cid, None) is not None:
+                        cache_dirty[0] = True
+                else:
+                    cache[cid] = sanitize_cached_result(res)
+                    cache_dirty[0] = True
                 results[cid] = res
-                cache_dirty[0] = True
                 save_cache()
             local.append(res)
         return local

@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlsplit
 
@@ -22,7 +23,7 @@ import legado_weekly as weekly  # noqa: E402
 import web_sources  # noqa: E402
 from legado_audit import pipeline  # noqa: E402
 from legado_audit.cache import (  # noqa: E402
-    cache_entry_fresh, rule_digest, sanitize_cached_result,
+    cache_entry_fresh, is_transient_failure, rule_digest, sanitize_cached_result,
 )
 from legado_audit.verifier import (  # noqa: E402
     HostCircuitBreaker, HostRateLimiter, HttpClient, VerifyConfig,
@@ -61,6 +62,48 @@ def sample_pending(cid="c1", source=None, site="newbook.org"):
         "retrieved_at": "2026-12-25T00:00:00Z",
     }
     return rec
+
+
+def feed_response(rows=None, *, html=None, status=200, ok=True, error_type=""):
+    if html is not None:
+        text = html
+        body = html.encode("utf-8")
+    else:
+        body = json.dumps(rows if rows is not None else [], ensure_ascii=False).encode("utf-8")
+        text = body.decode("utf-8")
+    return SimpleNamespace(ok=ok, status=status, truncated=False, body=body,
+                           text=text, error_type=error_type)
+
+
+def miao_index_html(links):
+    parts = []
+    for idx, url in enumerate(links, 1):
+        parts.append(f'<h1>基准文库{idx}</h1>'
+                     f'<a href="yuedu://booksource/importonline?src={url}">导入</a>')
+    return "".join(parts)
+
+
+class FeedFakeClient:
+    def __init__(self, handler):
+        self.handler = handler
+        self.request_count = 0
+        self.calls = []
+
+    def fetch(self, url, *args, **kwargs):
+        self.request_count += 1
+        self.calls.append(url)
+        return self.handler(url, self.request_count)
+
+
+def prepare_web_verify_root(root: Path) -> None:
+    (root / "dist").mkdir(parents=True, exist_ok=True)
+    (root / "tools").mkdir(parents=True, exist_ok=True)
+    (root / "tools/excluded_sites.txt").write_text("", encoding="utf-8")
+    write_json(root / "dist/legado-free-text-sources.meta.json", {"items": []})
+    cache_dir = root / "cache/web"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    write_json(cache_dir / "web-feeds.json", [])
+    write_json(cache_dir / "miao-feeds.json", [])
 
 
 def sample_evidence():
@@ -414,6 +457,64 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
             self.run_cache(root, changed, refresh=False, max_age=24.0, config=config)
             self.assertEqual(len(_FakePipelineVerifier.calls), 9)
 
+    def test_transient_network_and_host_deferred_results_are_not_cached(self):
+        class SequencedPipelineVerifier:
+            calls = []
+            outcomes = ["host_deferred", "network", "passed"]
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls.append(source_id)
+                mode = type(self).outcomes.pop(0) if type(self).outcomes else "passed"
+                base = {
+                    "candidate_id": source_id, "name": source.get("bookSourceName"),
+                    "bookSourceUrl": source.get("bookSourceUrl"),
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "access_path": None, "steps": {}, "evidence": {},
+                    "http_stats": {"requests": 0, "errors": 1},
+                }
+                if mode == "host_deferred":
+                    return dict(base, status="failed", category="network",
+                                reason_code="host_deferred",
+                                reason="host temporarily deferred after consecutive network failures")
+                if mode == "network":
+                    return dict(base, status="failed", category="network",
+                                reason_code="timeout", reason="timed out")
+                return dict(base, status="passed", category="ok", reason_code="passed",
+                            reason="ok", access_path="search",
+                            evidence={"access_path": "search", "samples": []},
+                            http_stats={"requests": 1, "errors": 0})
+
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pipeline, "Verifier", SequencedPipelineVerifier):
+            root = Path(td)
+            pending = [
+                sample_pending("c1", sample_source("One", "https://one.org"), "one.org"),
+            ]
+            SequencedPipelineVerifier.calls = []
+            SequencedPipelineVerifier.outcomes = ["host_deferred", "network", "passed"]
+            first = self.run_cache(root, pending, refresh=False, max_age=192.0)
+            self.assertEqual(SequencedPipelineVerifier.calls, ["c1"])
+            self.assertEqual(first["cached_reused"], 0)
+            cache_path = root / "cache/verification/results.json"
+            self.assertFalse(cache_path.exists() and "c1" in json.loads(
+                cache_path.read_text("utf-8")
+            ))
+
+            # Next run must retry (no cached transient failure), then again.
+            second = self.run_cache(root, pending, refresh=False, max_age=192.0)
+            self.assertEqual(SequencedPipelineVerifier.calls, ["c1", "c1"])
+            self.assertEqual(second["cached_reused"], 0)
+            third = self.run_cache(root, pending, refresh=False, max_age=192.0)
+            self.assertEqual(SequencedPipelineVerifier.calls, ["c1", "c1", "c1"])
+            self.assertEqual(third["results"]["c1"]["status"], "passed")
+            fourth = self.run_cache(root, pending, refresh=False, max_age=192.0)
+            self.assertEqual(SequencedPipelineVerifier.calls, ["c1", "c1", "c1"])
+            self.assertEqual(fourth["cached_reused"], 1)
+
     def test_sanitize_cached_result_strips_raw_payload_and_digest_ignores_cosmetics(self):
         clean = sanitize_cached_result({
             "status": "passed", "evidence": {"book_title": "T", "text": "X", "body": "Y",
@@ -467,6 +568,26 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
                                              "cookies": ["x"], "loginUrl": "https://x"},
         })
         self.assertEqual(sensitive["evidence"], {"book_title": "T"})
+        # At 168h (<192h TTL), rule-level pass/parse failures can be reused, but
+        # transient network/host_deferred failures must always be rejected.
+        transient = dict(entry, status="failed", category="network",
+                         reason_code="host_deferred",
+                         verified_at_epoch=100.0)
+        self.assertTrue(is_transient_failure(transient))
+        self.assertFalse(cache_entry_fresh(
+            transient, rule_sha256=rule_digest(sample_source()), config_sha256="cfg",
+            max_age_seconds=192 * 3600, now_epoch=100.0 + 168 * 3600))
+        network_only = dict(transient, reason_code="timeout")
+        self.assertFalse(cache_entry_fresh(
+            network_only, rule_sha256=rule_digest(sample_source()), config_sha256="cfg",
+            max_age_seconds=192 * 3600, now_epoch=100.0 + 168 * 3600))
+        permanent = dict(entry, status="failed", category="parse",
+                         reason_code="content_too_short",
+                         verified_at_epoch=100.0)
+        self.assertFalse(is_transient_failure(permanent))
+        self.assertTrue(cache_entry_fresh(
+            permanent, rule_sha256=rule_digest(sample_source()), config_sha256="cfg",
+            max_age_seconds=192 * 3600, now_epoch=100.0 + 168 * 3600))
 
 
 class _FakeWebVerifier:
@@ -489,76 +610,220 @@ class _FakeWebVerifier:
 
 
 class WebChannelTests(unittest.TestCase):
-    def test_feed_cache_ttl_config_tamper_missing_integrity_zero_request_warm(self):
+    def test_collect_always_refreshes_lists_and_168h_changes_reuse_only_unchanged_rules(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            cache_dir = root / "cache/web"
-            cache_dir.mkdir(parents=True)
+            prepare_web_verify_root(root)
+            source_a = sample_source("源A", "https://web-a.org")
+            source_b = sample_source("源B", "https://web-b.org")
+            source_b_changed = sample_source(
+                "源B", "https://web-b.org", searchUrl="/changed?q={{key}}"
+            )
+            source_c = sample_source("源C", "https://web-c.org")
+            miao_a = sample_source("妙A", "https://miao-a.org")
+            miao_b = sample_source("妙B", "https://miao-b.org")
+            web_url = web_sources.FEEDS[0]
+            miao_a_url = "https://miao1.org/a.json"
+            miao_b_url = "https://miao2.org/b.json"
+            phase = [1]
+
+            def web_handler(url, _call):
+                if url != web_url:
+                    return feed_response([])
+                rows = ([source_a, source_b] if phase[0] == 1
+                        else [source_a, source_b_changed, source_c])
+                return feed_response(rows)
+
+            def miao_handler(url, _call):
+                if url == web_sources.MIAO_INDEX_URL:
+                    links = [miao_a_url] if phase[0] == 1 else [miao_a_url, miao_b_url]
+                    return feed_response(html=miao_index_html(links))
+                if url == miao_a_url:
+                    return feed_response([miao_a])
+                if url == miao_b_url:
+                    return feed_response([miao_b])
+                return feed_response([])
+
+            web_client = FeedFakeClient(web_handler)
+            miao_client = FeedFakeClient(miao_handler)
+            web_first = web_sources.collect("web", root, client=web_client)
+            miao_first = web_sources.collect("miao", root, client=miao_client)
+            self.assertFalse(web_first["cached"])
+            self.assertTrue(web_first["list_refreshed"])
+            self.assertEqual(web_first["requests"], len(web_sources.FEEDS))
+            self.assertEqual(miao_first["requests"], 2)  # directory + one feed
+            self.assertEqual(web_first["records"], 2)
+            self.assertEqual(miao_first["records"], 1)
+
+            _FakeWebVerifier.calls = []
+            with mock.patch.object(web_sources, "Verifier", _FakeWebVerifier):
+                cold = web_sources.verify_new(
+                    reuse=False, base_dir=str(root), cache_max_age_hours=192.0, workers=4
+                )
+                self.assertEqual(len(_FakeWebVerifier.calls), 3)
+                self.assertEqual(cold["statistics"]["cache_reused"], 0)
+                self.assertEqual(cold["statistics"]["verified_this_run"], 3)
+                self.assertEqual(cold["statistics"]["requests"], 3)
+
+                # Age every cached rule result to exactly 168h; 192h TTL still
+                # permits unchanged rules to be reused.
+                saved = root / "cache/web/attempts.jsonl"
+                rows = [json.loads(line) for line in saved.read_text("utf-8").splitlines()]
+                for row in rows:
+                    for entry in row.values():
+                        entry["verified_at_epoch"] = time.time() - 168 * 3600
+                saved.write_text(
+                    "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+                    encoding="utf-8",
+                )
+
+                # 168h later: both lists/directory are requested again; the same
+                # feed URL has added+changed rules and miao added a new link.
+                phase[0] = 2
+                web_second = web_sources.collect(
+                    "web", root, client=FeedFakeClient(web_handler)
+                )
+                miao_second = web_sources.collect(
+                    "miao", root, client=FeedFakeClient(miao_handler)
+                )
+                self.assertFalse(web_second["cached"])
+                self.assertFalse(miao_second["cached"])
+                self.assertEqual(web_second["requests"], len(web_sources.FEEDS))
+                self.assertEqual(miao_second["requests"], 3)  # directory + two feeds
+                self.assertEqual(web_second["records"], 3)
+                self.assertEqual(miao_second["records"], 2)
+                web_records = json.loads(
+                    (root / "cache/web/web-records.json").read_text("utf-8")
+                )
+                self.assertEqual(len(web_records), 3)
+                self.assertEqual(web_records[1]["source"]["searchUrl"], "/changed?q={{key}}")
+                self.assertEqual(web_records[2]["source"]["bookSourceUrl"], "https://web-c.org")
+                miao_records = json.loads(
+                    (root / "cache/web/miao-records.json").read_text("utf-8")
+                )
+                self.assertEqual([r["source"]["bookSourceUrl"] for r in miao_records],
+                                 ["https://miao-a.org", "https://miao-b.org"])
+
+                warm = web_sources.verify_new(
+                    reuse=True, base_dir=str(root), cache_max_age_hours=192.0, workers=4
+                )
+                # A and miao-A unchanged -> reused; B changed, C added, miao-B
+                # added by directory change -> 3 real verifications.
+                self.assertEqual(len(_FakeWebVerifier.calls), 6)
+                self.assertEqual(warm["statistics"]["cache_reused"], 2)
+                self.assertEqual(warm["statistics"]["verified_this_run"], 3)
+                self.assertEqual(warm["statistics"]["requests"], 3)
+                self.assertEqual(warm["statistics"]["raw"], 5)
+
+    def test_collect_retries_failed_or_deferred_feed_next_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
             url = web_sources.FEEDS[0]
-            now_dt = datetime.now(timezone.utc)
-            ts = now_dt.isoformat()
-            feeds = [{"url": item, "title": "", "status": 200,
-                      "count": 1 if item == url else 0,
-                      "retrieved_at": ts, "truncated": False,
-                      "size": 10 if item == url else 0}
-                     for item in web_sources.FEEDS]
-            cid = "web_" + hashlib.sha256(f"{url}:0".encode()).hexdigest()[:16]
-            parsed = urlsplit(url)
-            records = [{"candidate_id": cid, "source": sample_source(),
-                        "repo": parsed.hostname, "source_url": url, "file": parsed.path,
-                        "raw_index": 0, "retrieved_at": ts, "dedup_new": True}]
-            web_sources.write_feed_cache(cache_dir, "web", feeds, records,
-                                         written_at_epoch=now_dt.timestamp())
-            feeds_path = cache_dir / "web-feeds.json"
-            records_path = cache_dir / "web-records.json"
-            self.assertTrue(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
-            self.assertFalse(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 0.0, now_epoch=now_dt.timestamp()))
+            source = sample_source("恢复源", "https://recover.org")
+            outcomes = [
+                feed_response(ok=False, status=503, error_type="http_error"),
+                feed_response(ok=False, status=None, error_type="host_deferred"),
+                feed_response([source]),
+            ]
 
-            # TTL expiry is anchored by the cache metadata write time.
-            old_epoch = now_dt.timestamp() - 30 * 3600
-            web_sources.write_feed_cache(cache_dir, "web", feeds, records,
-                                         written_at_epoch=old_epoch)
-            self.assertFalse(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
+            def handler(call_url, _call):
+                if call_url == url:
+                    return outcomes.pop(0)
+                return feed_response([])
 
-            web_sources.write_feed_cache(cache_dir, "web", feeds, records,
-                                         written_at_epoch=now_dt.timestamp())
-            # Missing cache file invalidates.
-            original_records = records_path.read_text("utf-8")
-            records_path.unlink()
-            self.assertFalse(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
-            records_path.write_text(original_records, encoding="utf-8")
-            # Config/rule list change invalidates via digest.
-            with mock.patch.object(web_sources, "FEEDS",
-                                   web_sources.FEEDS + ["https://new.example/feed"]):
-                self.assertFalse(web_sources._feed_cache_fresh(
-                    feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
-            # Tampered records/count/provenance invalidates.
-            tampered = json.loads(original_records)
-            tampered[0]["candidate_id"] = "web_" + "0" * 16
-            records_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
-            self.assertFalse(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
-            records_path.write_text(original_records, encoding="utf-8")
-            meta_path = cache_dir / "web-cache-meta.json"
-            meta = json.loads(meta_path.read_text("utf-8"))
-            meta_path.unlink()
-            self.assertFalse(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
-            meta_path.write_text(json.dumps(meta), encoding="utf-8")
-            self.assertTrue(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
-            # A non-200 feed entry is not reusable across runs: the next run retries.
-            failed_feeds = [dict(item) for item in feeds]
-            failed_feeds[0].update(status=503, count=0)
-            meta_path.write_text(json.dumps(meta), encoding="utf-8")
-            write_json(feeds_path, failed_feeds)
-            write_json(records_path, [])
-            self.assertFalse(web_sources._feed_cache_fresh(
-                feeds_path, records_path, 24.0, now_epoch=now_dt.timestamp()))
+            client = FeedFakeClient(handler)
+            audits = []
+            for _ in range(3):
+                before = len(client.calls)
+                result = web_sources.collect("web", root, client=client)
+                self.assertFalse(result["cached"])
+                self.assertTrue(result["list_refreshed"])
+                self.assertEqual(result["requests"], len(web_sources.FEEDS))
+                self.assertEqual(client.calls[before], url)
+                audits.append(json.loads(
+                    (root / "cache/web/web-feeds.json").read_text("utf-8")
+                ))
+            first = next(item for item in audits[0] if item["url"] == url)
+            second = next(item for item in audits[1] if item["url"] == url)
+            third = next(item for item in audits[2] if item["url"] == url)
+            self.assertEqual((first["status"], first["count"]), (503, 0))
+            self.assertEqual((second["status"], second["error_type"], second["count"]),
+                             (None, "host_deferred", 0))
+            self.assertEqual((third["status"], third["count"]), (200, 1))
+            records = json.loads(
+                (root / "cache/web/web-records.json").read_text("utf-8")
+            )
+            self.assertEqual([r["source"]["bookSourceUrl"] for r in records],
+                             ["https://recover.org"])
+            self.assertEqual(client.request_count, 3 * len(web_sources.FEEDS))
+
+    def test_transient_verification_failure_not_cached_and_retried_to_pass(self):
+        class SequencedWebVerifier:
+            calls = []
+            outcomes = ["host_deferred", "passed"]
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls.append(source_id)
+                self.http.request_count = getattr(self.http, "request_count", 0) + 1
+                mode = type(self).outcomes.pop(0) if type(self).outcomes else "passed"
+                if mode == "host_deferred":
+                    return {
+                        "status": "failed", "category": "network",
+                        "reason_code": "host_deferred",
+                        "reason": "host temporarily deferred after consecutive network failures",
+                        "access_path": None, "steps": {}, "evidence": {},
+                        "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                        "http_stats": {"requests": 0, "errors": 1},
+                    }
+                return {
+                    "status": "passed", "category": "ok", "reason_code": "passed",
+                    "reason": "ok", "access_path": "search",
+                    "evidence": sample_evidence() | {"text": "PRIVATE_BODY"},
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "http_stats": {"requests": 1, "errors": 0},
+                }
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            prepare_web_verify_root(root)
+            cache_dir = root / "cache/web"
+            record = {"candidate_id": "web_1",
+                      "source": sample_source("新站", "https://newbook.org"),
+                      "repo": "public.example", "source_url": "https://public.example/feed",
+                      "file": "feed", "raw_index": 0,
+                      "retrieved_at": "2026-12-25T00:00:00Z", "dedup_new": True}
+            write_json(cache_dir / "web-records.json", [record])
+            write_json(cache_dir / "miao-records.json", [])
+            SequencedWebVerifier.calls = []
+            SequencedWebVerifier.outcomes = ["host_deferred", "passed"]
+            with mock.patch.object(web_sources, "Verifier", SequencedWebVerifier):
+                cold = web_sources.verify_new(
+                    reuse=False, base_dir=str(root), cache_max_age_hours=192.0, workers=1
+                )
+                self.assertEqual(SequencedWebVerifier.calls, ["web_1"])
+                self.assertEqual(cold["statistics"]["cache_reused"], 0)
+                self.assertEqual(cold["statistics"]["requests"], 1)
+                self.assertEqual((cache_dir / "attempts.jsonl").read_text("utf-8").strip(), "")
+
+                retry = web_sources.verify_new(
+                    reuse=True, base_dir=str(root), cache_max_age_hours=192.0, workers=1
+                )
+                self.assertEqual(SequencedWebVerifier.calls, ["web_1", "web_1"])
+                self.assertEqual(retry["statistics"]["cache_reused"], 0)
+                self.assertEqual(retry["statistics"]["verified_this_run"], 1)
+                self.assertEqual(retry["statistics"]["requests"], 1)
+                self.assertEqual(retry["statistics"]["retained"], 1)
+
+                warm = web_sources.verify_new(
+                    reuse=True, base_dir=str(root), cache_max_age_hours=192.0, workers=1
+                )
+                self.assertEqual(SequencedWebVerifier.calls, ["web_1", "web_1"])
+                self.assertEqual(warm["statistics"]["cache_reused"], 1)
+                self.assertEqual(warm["statistics"]["requests"], 0)
 
     def test_collect_all_runs_channels_in_bounded_parallel_with_shared_limiter(self):
         active = []
@@ -566,9 +831,8 @@ class WebChannelTests(unittest.TestCase):
         lock = threading.Lock()
         seen_limiters = []
 
-        def fake_collect(group, base_dir=".", *, max_age_hours=0.0, client=None,
-                         limiter=None, breaker=None, failure_threshold=3,
-                         failure_cooldown=60.0):
+        def fake_collect(group, base_dir=".", *, client=None, limiter=None,
+                         breaker=None, failure_threshold=3, failure_cooldown=60.0):
             with lock:
                 active.append(group)
                 peak[0] = max(peak[0], len(active))
@@ -576,15 +840,16 @@ class WebChannelTests(unittest.TestCase):
             time.sleep(0.05)
             with lock:
                 active.remove(group)
-            return {"group": group, "cached": False, "requests": 2, "records": 3,
-                    "elapsed_sec": 0.05}
+            return {"group": group, "cached": False, "list_refreshed": True,
+                    "requests": 2, "records": 3, "elapsed_sec": 0.05}
 
         with mock.patch.object(web_sources, "collect", side_effect=fake_collect):
             result = web_sources.collect_all("/tmp/unused", groups=("web", "miao"),
-                                             workers=2, max_age_hours=24)
+                                             workers=2)
         self.assertEqual(result["requests"], 4)
         self.assertEqual(result["records"], 6)
         self.assertEqual(result["cached_groups"], 0)
+        self.assertEqual(result["refreshed_groups"], 2)
         self.assertEqual(peak[0], 2)
         self.assertIs(seen_limiters[0], seen_limiters[1])
         self.assertIsInstance(seen_limiters[0], HostRateLimiter)

@@ -856,6 +856,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830", weekly)
         self.assertNotIn("cache/probe", weekly)
         self.assertNotIn("cache/web/review.json", weekly)
+        # Feed lists/records are refreshed every run and must not ride along in
+        # the cross-run cache; only sanitized rule-level attempts are cached.
+        for excluded in ("web-feeds.json", "web-records.json", "web-cache-meta.json",
+                         "miao-feeds.json", "miao-records.json", "miao-cache-meta.json"):
+            self.assertNotIn(excluded, weekly)
         save_step = weekly.split("Save sanitized weekly cache", 1)[1]
         self.assertIn("if: success() && steps.weekly-cache-restore.outputs.cache-hit != 'true'", save_step)
         cache_hash = (

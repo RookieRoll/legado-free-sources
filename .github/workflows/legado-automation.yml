@@ -139,12 +139,6 @@ jobs:
             cache/discovery/tree_cache.json
             cache/discovery/repo_scans
             cache/verification/results.json
-            cache/web/web-feeds.json
-            cache/web/web-records.json
-            cache/web/web-cache-meta.json
-            cache/web/miao-feeds.json
-            cache/web/miao-records.json
-            cache/web/miao-cache-meta.json
             cache/web/attempts.jsonl
           key: legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
@@ -193,12 +187,6 @@ jobs:
             cache/discovery/tree_cache.json
             cache/discovery/repo_scans
             cache/verification/results.json
-            cache/web/web-feeds.json
-            cache/web/web-records.json
-            cache/web/web-cache-meta.json
-            cache/web/miao-feeds.json
-            cache/web/miao-records.json
-            cache/web/miao-cache-meta.json
             cache/web/attempts.jsonl
           key: legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Validate candidate export and tests

@@ -33,6 +33,10 @@ _FORBIDDEN_PAYLOAD_KEYS = {
     "request_headers", "response_headers", "cookie", "cookies",
     "authorization", "loginurl",
 }
+_TRANSIENT_FAILURE_REASON_CODES = {
+    "host_deferred", "network", "timeout", "http_429",
+    "http_500", "http_502", "http_503", "http_504",
+}
 
 
 def json_bytes(value: Any) -> bytes:
@@ -88,12 +92,23 @@ def sanitize_cached_result(result: Any) -> dict[str, Any]:
     return out
 
 
+def is_transient_failure(result: Any) -> bool:
+    """Network-layer failures and deferred probes must be retried, never reused."""
+    if not isinstance(result, dict) or result.get("status") != "failed":
+        return False
+    if result.get("category") == "network":
+        return True
+    return str(result.get("reason_code") or "").lower() in _TRANSIENT_FAILURE_REASON_CODES
+
+
 def cache_entry_fresh(entry: Any, *, rule_sha256: str, config_sha256: str,
                       max_age_seconds: float | None,
                       now_epoch: float | None = None) -> bool:
     if not isinstance(entry, dict):
         return False
     if entry.get("status") not in ("passed", "failed", "unsupported"):
+        return False
+    if is_transient_failure(entry):
         return False
     if entry.get("_verify_config_sha256") != config_sha256:
         return False

@@ -39,21 +39,16 @@ PROGRESS_KIND = "legado-weekly-progress"
 STAGE_ORDER = (
     "discover", "build", "release", "web_collect", "web_verify", "web_gate_merge",
 )
-# Cross-run cache allowlist: public upstream extraction/finished pre-screen summaries only.
-# Raw probe binaries, reports, review rows (source rules), request logs and page bodies
-# are intentionally never part of the persisted cache.
+# Cross-run cache allowlist: weekly discovery/build pre-screen summaries only.
+# Feed lists/records are fetched fresh every run (never restored from a prior
+# week); raw probe binaries, reports, review rows, request logs and page bodies
+# are also intentionally never part of the persisted cache.
 SAFE_CACHE_PATHS = (
     "cache/discovery/github_search.json",
     "cache/discovery/extracted_sources.json",
     "cache/discovery/tree_cache.json",
     "cache/discovery/repo_scans",
     "cache/verification/results.json",
-    "cache/web/web-feeds.json",
-    "cache/web/web-records.json",
-    "cache/web/web-cache-meta.json",
-    "cache/web/miao-feeds.json",
-    "cache/web/miao-records.json",
-    "cache/web/miao-cache-meta.json",
     "cache/web/attempts.jsonl",
 )
 _COUNT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -304,18 +299,20 @@ def stage_release(root: Path, previous_count: int) -> dict[str, Any]:
     return counts
 
 
-def stage_web_collect(root: Path, *, incremental: bool, cache_max_age_hours: float,
-                      channel_workers: int, failure_threshold: int,
+def stage_web_collect(root: Path, *, channel_workers: int, failure_threshold: int,
                       failure_cooldown: float) -> dict[str, Any]:
+    # Lists (including the dynamic miao directory) are always fetched fresh;
+    # incremental/cache_max_age only applies to rule-level verification below.
     result = web_sources.collect_all(
         str(root), workers=channel_workers,
-        max_age_hours=cache_max_age_hours if incremental else 0.0,
         failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
     )
     return {
         "requests": int(result.get("requests") or 0),
         "records": int(result.get("records") or 0),
         "cached_groups": int(result.get("cached_groups") or 0),
+        "refreshed_groups": int(result.get("refreshed_groups") or 0),
+        "failed_feeds": int(result.get("failed_feeds") or 0),
         "groups": len(result.get("groups") or {}),
         "elapsed_sec": float(result.get("elapsed_sec") or 0.0),
     }
@@ -397,9 +394,8 @@ def run_weekly(base_dir: str | Path = ".", progress_path: str | Path | None = No
 
     def web_channel() -> None:
         tracker.run_stage("web_collect", lambda: stage_web_collect(
-            root, incremental=incremental, cache_max_age_hours=cache_max_age_hours,
-            channel_workers=channel_workers, failure_threshold=failure_threshold,
-            failure_cooldown=failure_cooldown,
+            root, channel_workers=channel_workers,
+            failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
         ))
 
     def collect_future_error(future) -> None:
