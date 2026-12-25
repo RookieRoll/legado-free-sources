@@ -51,7 +51,8 @@ LIGHT_GATE_KIND = "legado-light-gate"
 LIGHT_PLAN_KIND = "legado-light-plan"
 LIGHT_REPORT_KIND = "legado-light-report"
 LIGHT_MODE = "network_search_detail_toc_random_chapter"
-LIGHT_DEFAULT_SEED = "20261224"
+LIGHT_PREFILTER_SEED = "20261224"
+LIGHT_DEFAULT_SEED = LIGHT_PREFILTER_SEED
 LIGHT_DEFAULT_BATCH_SIZE = 50
 LIGHT_DEFAULT_UPSTREAM = "8cd66ced42bb8452ae811859b49bcd8c62be4049"
 LIGHT_MAX_SHARDS = 5  # legacy constant name only; never used to run shards
@@ -80,7 +81,7 @@ LIGHT_CONTEXT_KEYS = {
 }
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
-_TRANSPORT_ERROR_TYPES = {"timeout", "network", "host_deferred"}
+_TRANSPORT_ERROR_TYPES = {"timeout", "network"}
 _STEP_KEYS = ("status", "http_status")
 _CHECK_KEYS = ("network", "search", "detail", "toc", "chapter")
 _SAMPLE_SUMMARY_KEYS = (
@@ -245,6 +246,7 @@ def _classify_network(result: dict[str, Any], probe: dict[str, Any] | None) -> d
     steps = result.get("steps") if isinstance(result.get("steps"), dict) else {}
     http_statuses = []
     any_ok = False
+    deferred = False
     for data in steps.values():
         if not isinstance(data, dict):
             continue
@@ -253,12 +255,21 @@ def _classify_network(result: dict[str, Any], probe: dict[str, Any] | None) -> d
             http_statuses.append(status)
         if data.get("status") == "ok":
             any_ok = True
+        if str(data.get("error_type") or "") == "host_deferred":
+            deferred = True
     if result.get("status") == "passed" or any_ok:
         last = http_statuses[-1] if http_statuses else None
         return {"status": NETWORK_REACHABLE,
                 "reason_code": f"http_{last}" if last else "http_ok",
                 "http_status": last}
     error_type = str(result.get("error_type") or "")
+    reason = str(result.get("reason_code") or "")
+    # A breaker deferral happens before sending any request. It must not be
+    # inferred as a transport failure; keep it explicitly unknown/unjudged.
+    if deferred or error_type == "host_deferred" or reason == "host_deferred":
+        return {"status": NETWORK_UNKNOWN,
+                "reason_code": "host_deferred",
+                "http_status": None}
     if error_type in _TRANSPORT_ERROR_TYPES:
         return {"status": NETWORK_UNREACHABLE,
                 "reason_code": error_type,
@@ -271,8 +282,7 @@ def _classify_network(result: dict[str, Any], probe: dict[str, Any] | None) -> d
                 "reason_code": f"http_{last}",
                 "http_status": last}
     category = str(result.get("category") or "")
-    reason = str(result.get("reason_code") or "")
-    if category == "network" or reason in ("network", "timeout", "host_deferred") or reason.startswith("http_"):
+    if category == "network" or reason in ("network", "timeout") or reason.startswith("http_"):
         if reason.startswith("http_"):
             code = reason.removeprefix("http_")
             status_int = int(code) if code.isdigit() else None
@@ -331,6 +341,16 @@ def _build_ran_entry(index: int, batch_id: str, source: dict[str, Any], result: 
     probe_used = probe is not None
     network = _classify_network(result, probe)
     vstatus, reason, category = _verification_status(result, network)
+    internal = (
+        result.get("error_kind") == "internal_exception"
+        or result.get("reason_code") == "verifier_error"
+    )
+    if internal:
+        # Broad verifier catches (including a masked search-stage error) are
+        # internal exceptions: never pass/pending, and the batch must block.
+        vstatus = VERIFY_FAILED
+        reason = "internal_exception_verifier_error"
+        category = "internal_exception"
     checks = _map_checks(result, network, probe_used)
     evidence = result.get("evidence") if isinstance(result.get("evidence"), dict) else {}
     verification: dict[str, Any] = {
@@ -347,7 +367,7 @@ def _build_ran_entry(index: int, batch_id: str, source: dict[str, Any], result: 
         verification["access_path"] = "search"
     if isinstance(clean.get("steps"), dict):
         verification["steps"] = _step_summary(clean["steps"])
-    return {
+    entry = {
         "snapshot_index": index,
         "state": "RAN",
         "batch_id": batch_id,
@@ -359,6 +379,9 @@ def _build_ran_entry(index: int, batch_id: str, source: dict[str, Any], result: 
         },
         "verification": verification,
     }
+    if internal:
+        entry["error_kind"] = "internal_exception"
+    return entry
 
 
 def _rejected_entry(index: int, batch_id: str, source: dict[str, Any]) -> dict[str, Any]:
@@ -764,6 +787,8 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
             raise ValueError("LIGHT_CHECKS_INVALID")
         if entry.get("error_kind") not in (None, "internal_exception"):
             raise ValueError("LIGHT_ENTRY_ERROR_KIND_INVALID")
+        if entry.get("error_kind") == "internal_exception" and vstatus != VERIFY_FAILED:
+            raise ValueError("LIGHT_INTERNAL_EXCEPTION_ENTRY_INVALID")
         if vstatus == VERIFY_PASSED:
             if network["status"] != NETWORK_REACHABLE or checks["network"] != "ok":
                 raise ValueError("LIGHT_PASS_WITHOUT_NETWORK")
@@ -863,7 +888,8 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
 def merge_light_entries(snapshot: list[Any], entries_by_index: dict[int, dict[str, Any]],
                         *, snapshot_sha256: str, upstream_commit: str,
                         generated_at: str | None = None,
-                        candidate_summary: dict[str, Any] | None = None) -> tuple[list[Any], dict[str, Any]]:
+                        candidate_summary: dict[str, Any] | None = None,
+                        sampling_seed: str | None = None) -> tuple[list[Any], dict[str, Any]]:
     imported: list[Any] = []
     report_entries: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -943,6 +969,17 @@ def merge_light_entries(snapshot: list[Any], entries_by_index: dict[int, dict[st
         imported.append(item)
     totals = _totals([entries_by_index[i] for i in range(len(snapshot))])
     import_sha = _sha256_bytes(_json_bytes(imported))
+    actual_seeds = {
+        str((entries_by_index[i].get("verification") or {}).get("sampling", {}).get("seed"))
+        for i in range(len(snapshot))
+        if isinstance(entries_by_index[i].get("verification"), dict)
+        and (entries_by_index[i].get("verification") or {}).get("sampling")
+        and (entries_by_index[i].get("verification") or {}).get("sampling", {}).get("seed")
+    }
+    if sampling_seed is None:
+        sampling_seed = next(iter(actual_seeds)) if len(actual_seeds) == 1 else None
+    if actual_seeds and (len(actual_seeds) != 1 or str(sampling_seed) not in actual_seeds):
+        raise ValueError("LIGHT_REPORT_SEED_MISMATCH")
     report: dict[str, Any] = {
         "schema_version": 1,
         "kind": LIGHT_REPORT_KIND,
@@ -955,7 +992,9 @@ def merge_light_entries(snapshot: list[Any], entries_by_index: dict[int, dict[st
             "no_js_execution": True,
             "no_engine_or_apk_dependency": True,
             "sampling": "network connectivity + valid search + detail + toc + one reproducible random chapter",
-            "sampling_seed": LIGHT_DEFAULT_SEED,
+            "sampling_seed": sampling_seed,
+            "prefilter_sampling_seed": LIGHT_PREFILTER_SEED,
+            "prefilter_note": "Weekly pre-screen uses fixed seed 20261224 only for candidate queue metadata; current-round fresh lightweight validation/publish uses sampling_seed (plan date YYYYMMDD).",
             "network_and_spotcheck_separated": True,
             "pending_review_retained": True,
             "old_standard_preserved": "Legacy early+late reading evidence and historical official-flow docs/artifacts remain unchanged for comparison.",
@@ -1150,6 +1189,8 @@ def prepare_light_publish(
     base_snapshot = json.loads(raw_base.decode("utf-8"))
     if not isinstance(base_snapshot, list) or not base_snapshot:
         raise ValueError("FULL_SNAPSHOT_NOT_ARRAY")
+    if _json_bytes(base_snapshot) != raw_base:
+        raise ValueError("FULL_SNAPSHOT_NOT_CANONICAL")
     if not results_path or not Path(results_path).is_file():
         raise ValueError("LIGHT_RESULTS_MISSING")
     if not gate_path or not Path(gate_path).is_file():
@@ -1198,7 +1239,7 @@ def prepare_light_publish(
             raise ValueError("LIGHT_GATE_INVALID")
         cand_snapshot, recomputed = legado_candidates.prepare_candidate_extension(
             snapshot_path, export_path, meta_path, kind,
-            candidates_only=True, require_random_sampling=True,
+            candidates_only=True,
         )
         if not cand_snapshot:
             raise ValueError("LIGHT_CANDIDATE_SNAPSHOT_EMPTY")
@@ -1209,6 +1250,7 @@ def prepare_light_publish(
             raise ValueError("CANDIDATE_MANIFEST_MISMATCH: keys")
         for field in (
             "schema_version", "kind", "snapshot_mode", "base_snapshot_sha256",
+            "base_total_sources",
             "source_export_sha256", "source_meta_sha256", "snapshot_sha256",
             "candidate_count", "total_sources", "candidates", "source_total",
             "rejected_count", "rejected_reasons", "filter_pipeline",
@@ -1323,12 +1365,17 @@ def prepare_light_publish(
         upstream_commit=base_results_doc.get("upstream_commit") or LIGHT_DEFAULT_UPSTREAM,
         generated_at=utc_now(),
         candidate_summary=candidate_summary,
+        sampling_seed=str(base_results_doc.get("seed") or ""),
     )
     _auto_tag_check(merged)
     if md3_pilot._scan_summary(report):
         raise ValueError("FULL_REPORT_NOT_SANITIZED")
-    merged_bytes = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
+    # Canonical bytes exactly match what validation/checksum/manifests hash
+    # (including the trailing newline); never write a different serialization.
+    merged_bytes = _json_bytes(merged)
     merged_sha = _sha256_bytes(merged_bytes)
+    if final_sha != _sha256_bytes(_json_bytes(final_snapshot)):
+        raise ValueError("LIGHT_PUBLISH_CANONICAL_SHA_MISMATCH")
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / FULL_SNAPSHOT
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1404,12 +1451,14 @@ def validate_snapshot_inputs(base_snapshot_path: Path, source_export: Path | Non
     base_snapshot = json.loads(raw.decode("utf-8"))
     if not isinstance(base_snapshot, list) or not base_snapshot:
         raise ValueError("LIGHT_SNAPSHOT_EMPTY_OR_INVALID")
+    if _json_bytes(base_snapshot) != raw:
+        raise ValueError("LIGHT_SNAPSHOT_NOT_CANONICAL")
     if source_export is not None or source_meta is not None:
         if source_export is None or source_meta is None:
             raise ValueError("LIGHT_CANDIDATE_SOURCE_PAIR_REQUIRED")
         snapshot, manifest = legado_candidates.prepare_candidate_extension(
             base_snapshot_path, source_export, source_meta, kind,
-            candidates_only=candidates_only, require_random_sampling=True,
+            candidates_only=candidates_only,
         )
         if not snapshot:
             raise ValueError("LIGHT_CANDIDATE_SNAPSHOT_EMPTY")
@@ -1507,6 +1556,7 @@ def main(argv: list[str] | None = None) -> int:
         snapshot_sha256=snapshot_sha,
         upstream_commit=args.upstream_commit,
         generated_at=stamp,
+        sampling_seed=seed,
     )
     _write_json(out / "light-report.json", report)
     (out / "light-report.md").write_text(

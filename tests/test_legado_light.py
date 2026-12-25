@@ -16,8 +16,10 @@ import check_output  # noqa: E402
 import legado_automation as auto  # noqa: E402
 import legado_candidates as candidates  # noqa: E402
 import legado_light as light  # noqa: E402
+import legado_weekly as weekly_mod  # noqa: E402
 from legado_audit.verifier import (  # noqa: E402
-    Verifier, VerifyConfig, select_random_chapter_index, source_identity_digest,
+    FetchResult, HostCircuitBreaker, HttpClient, Verifier, VerifyConfig,
+    select_random_chapter_index, source_identity_digest,
 )
 
 FIX = ROOT / "tests/fixtures"
@@ -368,7 +370,150 @@ class LightSamplingTests(unittest.TestCase):
         self.assertEqual(entries[1]["verification"]["status"], light.VERIFY_PASSED)
         self.assertEqual(entries[1]["verification"]["access_path"], "search")
 
-    def test_candidate_gate_random_sampling_false_keeps_legacy_only_for_history(self):
+    def test_real_verifier_internal_errors_mark_internal_even_when_search_is_masked(self):
+        from tests.test_verifier import build_pages, FakeHttp, make_source
+        config = VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑", "我"), max_search_keywords=2,
+            sampling_mode="random_one", sampling_seed="20261224",
+        )
+
+        def domain_pages(domain):
+            pages = build_pages(100)
+            return {k.replace("https://example.test", domain): v
+                    for k, v in pages.items()}
+
+        def boom(url):
+            raise RuntimeError("injected verifier internal failure")
+
+        src = make_source(bookSourceUrl="https://example.org", enabled=True)
+        # Search-stage internal error is followed by a later keyword that
+        # succeeds and full detail/toc/content evidence; it must still fail as
+        # internal_exception, never be masked as a normal pass.
+        pages = domain_pages("https://example.org")
+        pages["https://example.org/search?q=%E5%89%91"] = boom
+        pages["https://example.org/search?q=%E6%88%91"] = (
+            '<ul class="results"><li><a href="/book/1">Test Book</a>'
+            '<span class="author">Author A</span></li></ul>')
+        res = Verifier(config, FakeHttp(pages)).verify(src, "masked-search")
+        self.assertEqual(res["status"], "failed", res)
+        self.assertEqual(res["reason_code"], "verifier_error", res)
+        self.assertEqual(res["error_kind"], "internal_exception", res)
+        self.assertEqual(res["steps"]["detail"]["status"], "ok")
+
+        idx = select_random_chapter_index(100, "20261224", source_identity_digest(src))
+        for stage, target in (
+            ("detail", "https://example.org/book/1"),
+            ("toc", "https://example.org/toc/1"),
+            ("content", f"https://example.org/chapter/{idx + 1}"),
+        ):
+            with self.subTest(stage=stage):
+                pages = domain_pages("https://example.org")
+                pages[target] = boom
+                result = Verifier(config, FakeHttp(pages)).verify(src, stage)
+                self.assertEqual(result["status"], "failed", result)
+                self.assertEqual(result["reason_code"], "verifier_error", result)
+                self.assertEqual(result["error_kind"], "internal_exception", result)
+
+    def test_real_verifier_internal_error_blocks_batch_and_preserves_other_results(self):
+        from tests.test_verifier import build_pages, FakeHttp, make_source
+        config = VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑", "我"), max_search_keywords=2,
+            sampling_mode="random_one", sampling_seed="20261224",
+        )
+
+        def domain_pages(domain):
+            return {k.replace("https://example.test", domain): v
+                    for k, v in build_pages(100).items()}
+
+        def boom(url):
+            raise RuntimeError("injected verifier internal failure")
+
+        pages_a = domain_pages("https://example.org")
+        pages_a["https://example.org/search?q=%E5%89%91"] = boom
+        pages_a["https://example.org/search?q=%E6%88%91"] = (
+            '<ul class="results"><li><a href="/book/1">Test Book</a>'
+            '<span class="author">Author A</span></li></ul>')
+        pages_b = domain_pages("https://b.example.org")
+        http = FakeHttp({**pages_a, **pages_b})
+        src_a = make_source(bookSourceUrl="https://example.org", enabled=True,
+                            bookSourceName="A Masked Internal")
+        src_b = make_source(bookSourceUrl="https://b.example.org", enabled=True,
+                            bookSourceName="B Normal")
+        snapshot = [src_a, src_b]
+        sha = hashlib.sha256(light._json_bytes(snapshot)).hexdigest()
+        plan = light.build_light_plan(2, sha, "20261224", 50)
+        context = {
+            "collection": "base", "git_commit": "a" * 40,
+            "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+            "snapshot_sha256": sha, "plan_sha256": light.plan_sha256(plan),
+            "run_id": "123", "run_attempt": "2",
+            "frozen_at": "2026-12-25T00:00:00Z",
+        }
+        bundle = light.run_validation(
+            snapshot, snapshot_sha256=sha, context=context, seed="20261224",
+            generated_at="2026-12-25T00:00:00Z", workers=1,
+            verify_fn=lambda source, sid: Verifier(config, http).verify(source, sid),
+        )
+        self.assertFalse(bundle["gate"]["ok"])
+        self.assertIn("LIGHT_INTERNAL_EXCEPTION: light_batch_001", bundle["gate"]["errors"])
+        entries = bundle["results"]["results"]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["error_kind"], "internal_exception")
+        self.assertEqual(entries[0]["verification"]["status"], light.VERIFY_FAILED)
+        self.assertEqual(entries[0]["verification"]["category"], "internal_exception")
+        # The other source result is preserved and still passed normally.
+        self.assertEqual(entries[1]["verification"]["status"], light.VERIFY_PASSED)
+        self.assertEqual(entries[1]["verification"]["access_path"], "search")
+        merged, _report = light.merge_light_entries(
+            snapshot, {e["snapshot_index"]: e for e in entries},
+            snapshot_sha256=sha, upstream_commit=light.LIGHT_DEFAULT_UPSTREAM,
+            sampling_seed="20261224",
+        )
+        self.assertEqual(len(merged), 2)
+
+    def test_breaker_deferred_without_request_not_inferred_as_network_failure(self):
+        from tests.test_verifier import build_pages, make_source
+        breaker = HostCircuitBreaker(failure_threshold=1, cooldown_seconds=60.0)
+        breaker.record_failure("https://example.org")
+        client = HttpClient(timeout=1, max_retries=0, min_interval=0.0,
+                            circuit_breaker=breaker)
+
+        class FailOpener:
+            def open(self, *args, **kwargs):
+                raise AssertionError("deferred host must not send a request")
+
+        client._opener = FailOpener()
+        src = make_source(bookSourceUrl="https://example.org", enabled=True)
+        res = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), client).verify(src, "deferred")
+        self.assertEqual(client.request_count, 0)
+        self.assertEqual(client.error_count, 0)
+        self.assertEqual(res["status"], "failed", res)
+        self.assertEqual(res["reason_code"], "host_deferred", res)
+        self.assertEqual(res["error_kind"] if "error_kind" in res else None, None)
+        sha = hashlib.sha256(light._json_bytes([src])).hexdigest()
+        plan = light.build_light_plan(1, sha, "20261224", 50)
+        context = {
+            "collection": "base", "git_commit": "a" * 40,
+            "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+            "snapshot_sha256": sha, "plan_sha256": light.plan_sha256(plan),
+            "run_id": "123", "run_attempt": "2",
+            "frozen_at": "2026-12-25T00:00:00Z",
+        }
+        bundle = light.run_validation(
+            [src], snapshot_sha256=sha, context=context, seed="20261224",
+            generated_at="2026-12-25T00:00:00Z", workers=1,
+            verify_fn=lambda source, sid: res,
+        )
+        self.assertTrue(bundle["gate"]["ok"], bundle["gate"])
+        entry = bundle["results"]["results"][0]
+        self.assertEqual(entry["network"]["status"], light.NETWORK_UNKNOWN)
+        self.assertEqual(entry["network"]["verdict"], "未判定")
+        self.assertEqual(entry["network"]["reason_code"], "host_deferred")
+
+    def test_candidate_queue_uses_unified_prefilter_for_legacy_and_current(self):
         with tempfile.TemporaryDirectory() as tmp:
             exp, meta_p, _source = make_candidate_source(tmp)
             meta = json.loads(meta_p.read_text("utf-8"))
@@ -386,12 +531,14 @@ class LightSamplingTests(unittest.TestCase):
                 SNAPSHOT, exp, meta_p, "daily", candidates_only=True)
             self.assertEqual(hist["candidate_count"], 1)
             self.assertEqual(len(snap), 1)
-            snap_new, production = candidates.prepare_candidate_extension(
-                SNAPSHOT, exp, meta_p, "daily", candidates_only=True,
-                require_random_sampling=True)
-            self.assertEqual(production["candidate_count"], 0)
-            self.assertEqual(snap_new, [])
-            self.assertEqual(production["rejected_reasons"].get("READING_EVIDENCE_INCOMPLETE"), 1)
+            # Same unified prefilter is used by execution/publish rebuild; no
+            # legacy or current-format candidate is rejected from the queue
+            # before this round's fresh lightweight validation.
+            snap_again, production = candidates.prepare_candidate_extension(
+                SNAPSHOT, exp, meta_p, "daily", candidates_only=True)
+            self.assertEqual(production["candidate_count"], 1)
+            self.assertEqual(len(snap_again), 1)
+            self.assertEqual(production, hist)
 
 
 class LightValidationTests(unittest.TestCase):
@@ -598,6 +745,159 @@ class LightValidationTests(unittest.TestCase):
             self.assertTrue(res["existing_stock_preserved"])
 
 
+def make_base_documents(tmp, ws, *, prefix="base", seed="20261224",
+                        run_id="123", run_attempt="2", commit="a" * 40,
+                        frozen_at="2026-12-25T00:00:00Z", verify_fn=None):
+    snapshot_path = Path(ws) / light.FULL_SNAPSHOT
+    raw = snapshot_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    snapshot = json.loads(raw.decode("utf-8"))
+    plan = light.build_light_plan(len(snapshot), sha, seed, 50)
+    context = {
+        "collection": "base", "git_commit": commit,
+        "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+        "snapshot_sha256": sha, "plan_sha256": light.plan_sha256(plan),
+        "run_id": str(run_id), "run_attempt": str(run_attempt),
+        "frozen_at": frozen_at,
+    }
+    if verify_fn is None:
+        def verify_fn(source, source_id):
+            multiple = int(source_id.split("_")[-1]) % 29 == 0
+            if multiple:
+                return fake_unsupported()
+            return fake_passed(int(source_id.split("_")[-1]), seed=seed, source=source)
+    bundle = light.run_validation(
+        snapshot, snapshot_sha256=sha, context=context, seed=seed,
+        generated_at=frozen_at, workers=4, verify_fn=verify_fn,
+        probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
+                              "reason_code": "http_200", "http_status": 200},
+    )
+    assert bundle["gate"]["ok"], bundle["gate"]
+    results_p = Path(tmp) / f"{prefix}-results.json"
+    gate_p = Path(tmp) / f"{prefix}-gate.json"
+    write_json(results_p, bundle["results"])
+    write_json(gate_p, bundle["gate"])
+    return {
+        "snapshot": snapshot, "sha": sha, "results": bundle["results"],
+        "gate": bundle["gate"], "results_p": results_p, "gate_p": gate_p,
+        "context": context,
+    }
+
+
+def make_candidate_pair(*, url="https://lightcandidate.example.org",
+                        name="轻量候选源", candidate_id="light_candidate_1",
+                        legacy=False, meta_seed="20261224"):
+    export = json.loads(DEFAULT_EXPORT.read_text("utf-8"))
+    meta = json.loads(DEFAULT_META.read_text("utf-8"))
+    source = copy.deepcopy(export[0])
+    item = copy.deepcopy(meta["items"][0])
+    domain = url.split("://", 1)[1].split("/", 1)[0]
+    source["bookSourceName"] = name
+    source["bookSourceUrl"] = url
+    item["bookSourceName"] = name
+    item["bookSourceUrl"] = url
+    item["candidate_id"] = candidate_id
+    item["canonical_site_key"] = domain
+    item["original_site_keys"] = [domain]
+    item["stability_score"] = 100.0
+    ev = item.get("evidence") or {}
+    ev["book_title"] = name
+    ev["book_url"] = f"{url}/book/1"
+    ev["toc_url"] = f"{url}/book/1/all"
+    ev["chapter_count"] = 20
+    ev["access_path"] = "search"
+    if legacy:
+        # Historical two-sample queue evidence: legal for prefilter/enqueue,
+        # never a substitute for this round's fresh lightweight validation.
+        ev.pop("sampling", None)
+        ev["sampled_indices"] = [0, 19]
+        ev["samples"] = [
+            {"ok": True, "chapter_index": 0, "chars": 500, "cjk": 320,
+             "sha256": "1" * 64, "final_url": f"{url}/c/1"},
+            {"ok": True, "chapter_index": 19, "chars": 500, "cjk": 320,
+             "sha256": "2" * 64, "final_url": f"{url}/c/20"},
+        ]
+    else:
+        idx = select_random_chapter_index(20, meta_seed, candidate_id)
+        ev["sampled_indices"] = [idx]
+        ev["sampling"] = {
+            "mode": "random_one", "seed": meta_seed,
+            "chapter_count": 20, "index": idx,
+            "source_key_sha256": "d" * 64,
+            "algorithm": "sha256(seed|source_key_sha256) mod chapter_count",
+        }
+        ev["samples"] = [{"chapter_index": idx, "final_url": f"{url}/c/1",
+                          "ok": True, "chars": 500, "cjk": 320,
+                          "sha256": "e" * 64}]
+    item["evidence"] = ev
+    return source, item
+
+
+def write_candidate_sources(tmp, specs, *, prefix="candidate"):
+    sources, items = [], []
+    for spec in specs:
+        source, item = make_candidate_pair(**spec)
+        sources.append(source)
+        items.append(item)
+    exp = Path(tmp) / f"{prefix}-export.json"
+    meta_p = Path(tmp) / f"{prefix}-meta.json"
+    write_json(exp, sources)
+    write_json(meta_p, {"count": len(items), "items": items})
+    return exp, meta_p
+
+
+def make_candidate_package(tmp, ws, specs, *, prefix="candidate", seed="20261224",
+                           kind="daily", run_id="123", run_attempt="2",
+                           commit="a" * 40, verify_map=None):
+    exp, meta_p = write_candidate_sources(tmp, specs, prefix=prefix)
+    snapshot_path = Path(ws) / light.FULL_SNAPSHOT
+    snapshot, manifest = candidates.prepare_candidate_extension(
+        snapshot_path, exp, meta_p, kind, candidates_only=True)
+    manifest_p = Path(tmp) / f"{prefix}-manifest.json"
+    write_json(manifest_p, manifest)
+    sha = manifest["snapshot_sha256"]
+    plan = light.build_light_plan(len(snapshot), sha, seed, 50)
+    context = {
+        "collection": "candidates", "git_commit": commit,
+        "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+        "snapshot_sha256": sha, "plan_sha256": light.plan_sha256(plan),
+        "run_id": str(run_id), "run_attempt": str(run_attempt),
+        "frozen_at": "2026-12-25T00:00:00Z",
+    }
+    calls = []
+
+    def verify_fn(source, source_id):
+        calls.append(source.get("bookSourceUrl"))
+        if verify_map is not None:
+            outcome = verify_map.get(source.get("bookSourceUrl"))
+            if callable(outcome):
+                return outcome(source)
+            if outcome is not None:
+                return copy.deepcopy(outcome)
+        return fake_passed(int(source_id.split("_")[-1]), seed=seed, source=source)
+
+    bundle = light.run_validation(
+        snapshot, snapshot_sha256=sha, context=context, seed=seed,
+        generated_at="2026-12-25T00:00:00Z", workers=2, verify_fn=verify_fn,
+        probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
+                              "reason_code": "http_200", "http_status": 200},
+    )
+    assert bundle["gate"]["ok"], bundle["gate"]
+    results_p = Path(tmp) / f"{prefix}-results.json"
+    gate_p = Path(tmp) / f"{prefix}-gate.json"
+    write_json(results_p, bundle["results"])
+    write_json(gate_p, bundle["gate"])
+    return {
+        "package": {
+            "results": results_p, "gate": gate_p, "manifest": manifest_p,
+            "source_export": exp, "source_meta": meta_p, "kind": kind,
+        },
+        "snapshot": snapshot, "manifest": manifest, "seed": seed,
+        "results": bundle["results"], "gate": bundle["gate"],
+        "calls": calls, "sha": sha,
+    }
+
+
 def fixture_workspace(tmp):
     ws = Path(tmp) / "workspace"
     files = {
@@ -654,7 +954,7 @@ def make_candidate_source(tmp):
 
 
 class LightPublishContractTests(unittest.TestCase):
-    def _prepare_case(self, tmp, candidate_verify):
+    def _prepare_case(self, tmp, candidate_verify, seed="20261224"):
         ws = fixture_workspace(tmp)
         exp, meta_p, candidate_source = make_candidate_source(tmp)
         base_snapshot_path = ws / light.FULL_SNAPSHOT
@@ -663,14 +963,14 @@ class LightPublishContractTests(unittest.TestCase):
         base_snapshot = json.loads(base_raw.decode("utf-8"))
         candidate_snapshot, manifest = candidates.prepare_candidate_extension(
             base_snapshot_path, exp, meta_p, "daily",
-            candidates_only=True, require_random_sampling=True)
+            candidates_only=True)
         self.assertEqual(len(candidate_snapshot), 1)
         manifest_p = Path(tmp) / "candidate-manifest.json"
         write_json(manifest_p, manifest)
         cand_sha = manifest["snapshot_sha256"]
 
         def make_docs(snapshot, sha, collection, verify_fn):
-            plan_probe = light.build_light_plan(len(snapshot), sha, "20261224", 50)
+            plan_probe = light.build_light_plan(len(snapshot), sha, seed, 50)
             context = {
                 "collection": collection, "git_commit": "a" * 40,
                 "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
@@ -680,7 +980,7 @@ class LightPublishContractTests(unittest.TestCase):
                 "frozen_at": "2026-12-25T00:00:00Z",
             }
             bundle = light.run_validation(
-                snapshot, snapshot_sha256=sha, context=context,
+                snapshot, snapshot_sha256=sha, context=context, seed=seed,
                 generated_at="2026-12-25T00:00:00Z", workers=4,
                 verify_fn=verify_fn,
                 probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
@@ -691,7 +991,7 @@ class LightPublishContractTests(unittest.TestCase):
 
         def verify_base(source, source_id):
             index = int(source_id.split("_")[-1])
-            return fake_passed(index, source=source)
+            return fake_passed(index, seed=seed, source=source)
 
         def verify_cand(source, source_id):
             if callable(candidate_verify):
@@ -723,6 +1023,265 @@ class LightPublishContractTests(unittest.TestCase):
             "source_export": case["exp"], "source_meta": case["meta_p"],
             "kind": "daily",
         }]
+
+    def _run_publish_cli(self, ws, base, out_dir, candidate_package=None):
+        args = [
+            sys.executable, "-B", "tools/legado_automation.py", "publish-prepare",
+            "--base-dir", str(ws), "--out-dir", str(out_dir),
+            "--expected-base-sha", base["sha"],
+            "--expected-run-id", str(base["context"]["run_id"]),
+            "--expected-run-attempt", str(base["context"]["run_attempt"]),
+            "--expected-git-commit", base["context"]["git_commit"],
+            "--expected-seed", str(base["context"].get("seed", "20261224")),
+            "--require-lightweight",
+            "--results", str(base["results_p"]), "--gate", str(base["gate_p"]),
+        ]
+        if candidate_package:
+            pkg = candidate_package
+            args += [
+                "--candidate-results", str(pkg["results"]),
+                "--candidate-gate", str(pkg["gate"]),
+                "--candidate-manifest", str(pkg["manifest"]),
+                "--candidate-source-export", str(pkg["source_export"]),
+                "--candidate-source-meta", str(pkg["source_meta"]),
+                "--candidate-kind", str(pkg["kind"]),
+            ]
+        proc = subprocess.run(args, cwd=ROOT, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        apply_args = [
+            sys.executable, "-B", "tools/legado_automation.py", "publish-apply",
+            "--prepared-dir", str(out_dir), "--base-dir", str(ws),
+        ]
+        proc2 = subprocess.run(apply_args, cwd=ROOT, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        manifest = json.loads((Path(out_dir) / "publish-manifest.json").read_text("utf-8"))
+        raw = (Path(ws) / light.FULL_SNAPSHOT).read_bytes()
+        values = json.loads(raw.decode("utf-8"))
+        self.assertTrue(raw.endswith(b"\n"))
+        self.assertEqual(raw, (json.dumps(values, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        file_sha = hashlib.sha256(raw).hexdigest()
+        self.assertEqual(file_sha, manifest["snapshot_sha256_after"])
+        checksum = (Path(ws) / light.FULL_CHECKSUM).read_text("utf-8").split()
+        self.assertEqual(checksum[0], file_sha)
+        sh = subprocess.run(
+            [sys.executable, "-B", "tools/legado_automation.py", "snapshot-sha",
+             "--base-dir", str(ws)],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(sh.returncode, 0, sh.stderr)
+        self.assertEqual(sh.stdout.strip(), file_sha)
+        return manifest, values
+
+    def _base_for_round(self, tmp, ws, *, prefix, seed, run_id, commit):
+        docs = make_base_documents(tmp, ws, prefix=prefix, seed=seed, run_id=run_id,
+                                   run_attempt="1", commit=commit,
+                                   frozen_at="2026-12-26T00:00:00Z")
+        docs["context"]["seed"] = seed
+        return docs
+
+    def test_canonical_roundtrip_actual_first_output_next_day_zero_and_with_new(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ws = fixture_workspace(tmp)
+            # Round 1: actual CLI output + checksum + manifest as next-day input.
+            base1 = make_base_documents(tmp, ws, prefix="r1", seed="20261224")
+            base1["context"]["seed"] = "20261224"
+            manifest1, values1 = self._run_publish_cli(ws, base1, tmp / "out1")
+            self.assertEqual(manifest1["total_sources"], 211)
+            raw1 = (ws / light.FULL_SNAPSHOT).read_bytes()
+            # Round 2 (next day, zero new): directly validate/read actual round-1
+            # snapshot and manifest; no manual newline or checksum repair.
+            base2 = self._base_for_round(tmp, ws, prefix="r2", seed="20261225",
+                                         run_id="124", commit="b" * 40)
+            self.assertEqual(base2["sha"], hashlib.sha256(raw1).hexdigest())
+            self.assertEqual(base2["sha"], manifest1["snapshot_sha256_after"])
+            manifest2, _values2 = self._run_publish_cli(ws, base2, tmp / "out2")
+            self.assertEqual(manifest2["total_sources"], 211)
+            self.assertEqual(manifest2["snapshot_sha256_before"],
+                             manifest1["snapshot_sha256_after"])
+            self.assertEqual(manifest2["tested_candidate_count"], 0)
+            report2 = json.loads((tmp / "out2" / light.FULL_REPORT_JSON).read_text("utf-8"))
+            self.assertEqual(report2["lightweight_validation"]["sampling_seed"], "20261225")
+            self.assertEqual(report2["lightweight_validation"]["prefilter_sampling_seed"],
+                             "20261224")
+            # Round 3 (next day, with new): actual round-2 output is the base;
+            # only fresh candidate-only lightweight validation accepts the new source.
+            spec = [dict(url="https://newstock.example.org", name="次日新增",
+                         candidate_id="newday_1")]
+            pkg = make_candidate_package(tmp, ws, spec, prefix="r3cand",
+                                         seed="20261226", run_id="125",
+                                         run_attempt="1", commit="c" * 40)
+            self.assertEqual(pkg["manifest"]["candidate_count"], 1)
+            base3 = self._base_for_round(tmp, ws, prefix="r3", seed="20261226",
+                                         run_id="125", commit="c" * 40)
+            self.assertEqual(base3["sha"], manifest2["snapshot_sha256_after"])
+            manifest3, values3 = self._run_publish_cli(ws, base3, tmp / "out3",
+                                                       candidate_package=pkg["package"])
+            self.assertEqual(manifest3["total_sources"], 212)
+            self.assertEqual(manifest3["candidate_accepted_total"], 1)
+            self.assertEqual(values3[-1]["bookSourceUrl"], "https://newstock.example.org")
+
+    def test_candidate_queue_historical_mixed_zero_new_no_skipped_and_missing_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ws = fixture_workspace(tmp)
+            base = make_base_documents(tmp, ws, prefix="base")
+
+            # Historical-only legacy two-sample candidate enters unified queue
+            # and is revalidated fresh this round (pass accepted, fail dropped).
+            legacy_spec = [dict(url="https://legacyonly.example.org", name="历史独有",
+                                candidate_id="legacy_only_1", legacy=True)]
+            exp, meta_p = write_candidate_sources(tmp, legacy_spec, prefix="legacy")
+            q_snap = tmp / "legacy-queue-snap.json"
+            q_man = tmp / "legacy-queue-manifest.json"
+            proc = subprocess.run([
+                sys.executable, "-B", "tools/legado_candidates.py", "prepare-snapshot",
+                "--base-dir", str(ws), "--base-snapshot", str(ws / light.FULL_SNAPSHOT),
+                "--source-export", str(exp), "--source-meta", str(meta_p),
+                "--kind", "daily", "--candidates-only",
+                "--out-snapshot", str(q_snap), "--manifest", str(q_man),
+            ], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            queue_manifest = json.loads(q_man.read_text("utf-8"))
+            self.assertEqual(queue_manifest["candidate_count"], 1)
+            snap, rebuilt, _collection = light.validate_snapshot_inputs(
+                ws / light.FULL_SNAPSHOT, exp, meta_p, "daily", "candidates",
+                candidates_only=True)
+            self.assertEqual(len(snap), 1)
+            self.assertEqual(rebuilt, queue_manifest)
+            # Fresh fail cannot inherit the legacy passed evidence.
+            pkg_fail = make_candidate_package(
+                tmp, ws, legacy_spec, prefix="legacyfail", verify_map={
+                    "https://legacyonly.example.org": fake_failed_parse()})
+            self.assertEqual(pkg_fail["calls"], ["https://legacyonly.example.org"])
+            prepared = tmp / "legacy-fail-out"
+            mf_fail = auto.prepare_publish_candidate(
+                ws, base["results_p"], base["gate_p"], prepared,
+                expected_base_sha=base["sha"],
+                candidate_packages=[pkg_fail["package"]],
+                expected_run_id="123", expected_run_attempt="2",
+                expected_git_commit="a" * 40, expected_seed="20261224",
+                require_lightweight=True,
+            )
+            self.assertEqual(mf_fail["candidate_accepted_total"], 0)
+            self.assertEqual(mf_fail["candidate_summary"]["dropped"][0]["reason"],
+                             "READING_NOT_PASS")
+            # Fresh pass is accepted only after current-round lightweight run.
+            pkg_pass = make_candidate_package(tmp, ws, legacy_spec, prefix="legacypass")
+            mf_pass = auto.prepare_publish_candidate(
+                ws, base["results_p"], base["gate_p"], tmp / "legacy-pass-out",
+                expected_base_sha=base["sha"],
+                candidate_packages=[pkg_pass["package"]],
+                expected_run_id="123", expected_run_attempt="2",
+                expected_git_commit="a" * 40, expected_seed="20261224",
+                require_lightweight=True,
+            )
+            self.assertEqual(mf_pass["candidate_accepted_total"], 1)
+
+            # Mixed queue (legacy + current random_one): both enter, both must
+            # be freshly validated and counted; dropping one result is rejected.
+            mixed_specs = [
+                dict(url="https://mixedlegacy.example.org", name="混合历史",
+                     candidate_id="mix_legacy_1", legacy=True),
+                dict(url="https://mixedcurrent.example.org", name="混合当前",
+                     candidate_id="mix_current_1", legacy=False),
+            ]
+            mex, mmeta = write_candidate_sources(tmp, mixed_specs, prefix="mixed")
+            msnap, mqueue = candidates.prepare_candidate_extension(
+                ws / light.FULL_SNAPSHOT, mex, mmeta, "daily", candidates_only=True)
+            self.assertEqual(mqueue["candidate_count"], 2)
+            msnap2, mrebuilt, _collection = light.validate_snapshot_inputs(
+                ws / light.FULL_SNAPSHOT, mex, mmeta, "daily", "candidates",
+                candidates_only=True)
+            self.assertEqual(len(msnap2), 2)
+            self.assertEqual(mrebuilt, mqueue)
+            mpkg = make_candidate_package(tmp, ws, mixed_specs, prefix="mixedrun")
+            self.assertEqual(set(mpkg["calls"]), {
+                "https://mixedlegacy.example.org", "https://mixedcurrent.example.org"})
+            mf_mixed = auto.prepare_publish_candidate(
+                ws, base["results_p"], base["gate_p"], tmp / "mixed-out",
+                expected_base_sha=base["sha"],
+                candidate_packages=[mpkg["package"]],
+                expected_run_id="123", expected_run_attempt="2",
+                expected_git_commit="a" * 40, expected_seed="20261224",
+                require_lightweight=True,
+            )
+            self.assertEqual(mf_mixed["tested_candidate_count"], 2)
+            self.assertEqual(mf_mixed["candidate_accepted_total"], 2)
+            bad_results = copy.deepcopy(mpkg["results"])
+            bad_results["results"] = bad_results["results"][:-1]
+            # remove matching batch counts so only count/index mismatch rejects
+            bad_results["total_sources"] = 1
+            bad_results["eligible_sources"] = 1
+            bad_p = tmp / "mixed-missing-results.json"
+            write_json(bad_p, bad_results)
+            bad_pkg = copy.deepcopy(mpkg["package"])
+            bad_pkg["results"] = bad_p
+            with self.assertRaisesRegex(ValueError, "LIGHT_RESULTS_INDEX_COUNT_MISMATCH"):
+                auto.prepare_publish_candidate(
+                    ws, base["results_p"], base["gate_p"], tmp / "mixed-missing-out",
+                    expected_base_sha=base["sha"], candidate_packages=[bad_pkg],
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261224",
+                    require_lightweight=True,
+                )
+
+            # Zero new candidates: unified queue count 0, no candidate package,
+            # publish remains base-only and succeeds.
+            exp0, meta0 = write_candidate_sources(tmp, [], prefix="zero")
+            zsnap, zmanifest = candidates.prepare_candidate_extension(
+                ws / light.FULL_SNAPSHOT, exp0, meta0, "daily", candidates_only=True)
+            self.assertEqual(zmanifest["candidate_count"], 0)
+            self.assertEqual(zsnap, [])
+            mf_zero = auto.prepare_publish_candidate(
+                ws, base["results_p"], base["gate_p"], tmp / "zero-out",
+                expected_base_sha=base["sha"],
+                expected_run_id="123", expected_run_attempt="2",
+                expected_git_commit="a" * 40, expected_seed="20261224",
+                require_lightweight=True,
+            )
+            self.assertEqual(mf_zero["tested_candidate_count"], 0)
+            self.assertEqual(mf_zero["candidate_accepted_total"], 0)
+            self.assertEqual(mf_zero["total_sources"], 211)
+
+    def test_report_seed_matches_actual_round_and_prefilter_is_distinct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self._prepare_case(
+                tmp,
+                lambda source: fake_passed(0, seed="20261225", source=source),
+                seed="20261225")
+            prepared = Path(tmp) / "prepared"
+            auto.prepare_publish_candidate(
+                case["ws"], case["results_p"], case["gate_p"], prepared,
+                expected_base_sha=case["base_sha"],
+                candidate_packages=self._pkg(case),
+                expected_run_id="123", expected_run_attempt="2",
+                expected_git_commit="a" * 40, expected_seed="20261225",
+                require_lightweight=True,
+            )
+            report = json.loads((prepared / light.FULL_REPORT_JSON).read_text("utf-8"))
+            meta = report["lightweight_validation"]
+            self.assertEqual(meta["sampling_seed"], "20261225")
+            self.assertEqual(meta["prefilter_sampling_seed"], "20261224")
+            self.assertIn("pre-screen", meta["prefilter_note"].lower())
+            self.assertIn("20261224", meta["prefilter_note"])
+            self.assertIn("sampling_seed", meta["prefilter_note"])
+            self.assertEqual(weekly_mod.WEEKLY_PREFILTER_SAMPLING_SEED, "20261224")
+            self.assertEqual(weekly_mod.WEEKLY_PREFILTER_SAMPLING_SEED,
+                             light.LIGHT_PREFILTER_SEED)
+            entries = {
+                e["snapshot_index"]: e
+                for e in json.loads(case["results_p"].read_text("utf-8"))["results"]
+            }
+            with self.assertRaisesRegex(ValueError, "LIGHT_REPORT_SEED_MISMATCH"):
+                light.merge_light_entries(
+                    json.loads(case["base_snapshot_path"].read_text("utf-8")),
+                    entries, snapshot_sha256=case["base_sha"],
+                    upstream_commit=light.LIGHT_DEFAULT_UPSTREAM,
+                    sampling_seed="20261224",
+                )
 
     def test_publish_prepare_accepts_only_passed_reachable_candidate_and_preserves_base(self):
         with tempfile.TemporaryDirectory() as tmp:

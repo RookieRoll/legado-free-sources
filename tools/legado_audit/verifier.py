@@ -667,9 +667,19 @@ class Verifier:
         }
         req_before = getattr(self.http, "request_count", 0)
         err_before = getattr(self.http, "error_count", 0)
-        state = {"unsupported_seen": None, "keywords_tried": [], "redirects": [], "stripped_headers": []}
+        state = {"unsupported_seen": None, "internal_error": None, "keywords_tried": [], "redirects": [], "stripped_headers": []}
 
         def finish(status: str, category: str, reason_code: str, reason: str = ""):
+            if state.get("internal_error"):
+                # A broad internal catch is never masked by later successful
+                # steps or another search keyword; preserve the batch and let
+                # the caller fail the source/batch as internal_exception.
+                original_internal = reason_code == "verifier_error"
+                status = "failed"
+                category = "other"
+                reason_code = "verifier_error"
+                reason = reason if original_internal and reason else state["internal_error"]
+                result["error_kind"] = "internal_exception"
             result["status"] = status
             result["category"] = category
             result["reason_code"] = reason_code
@@ -813,6 +823,7 @@ class Verifier:
                     search_failures.append(("parse", "rule_error", str(e)))
                     _attach_step(result, "search", {"status": "failed", "error": str(e)[:200], "keyword": kw})
                 except Exception as e:
+                    state["internal_error"] = repr(e)[:200]
                     search_failures.append(("other", "verifier_error", repr(e)[:200]))
                     _attach_step(result, "search", {"status": "failed", "error": repr(e)[:200], "keyword": kw})
             if search_unsupported:
@@ -864,6 +875,7 @@ class Verifier:
                     search_failures.append(("parse", "rule_error", str(e)))
                     _attach_step(result, "explore", {"status": "failed", "error": str(e)[:200]})
                 except Exception as e:
+                    state["internal_error"] = repr(e)[:200]
                     search_failures.append(("other", "verifier_error", repr(e)[:200]))
                     _attach_step(result, "explore", {"status": "failed", "error": repr(e)[:200]})
 
@@ -950,6 +962,7 @@ class Verifier:
             _attach_step(result, "detail", {"status": "failed", "error": str(e)[:200]})
             return finish("failed", "parse", "detail_parse_error", str(e))
         except Exception as e:
+            state["internal_error"] = repr(e)[:200]
             _attach_step(result, "detail", {"status": "failed", "error": repr(e)[:200]})
             return finish("failed", "other", "verifier_error", repr(e)[:200])
 
@@ -1031,6 +1044,7 @@ class Verifier:
             _attach_step(result, "toc", {"status": "failed", "error": str(e)[:200]})
             return finish("failed", "parse", "toc_parse_error", str(e))
         except Exception as e:
+            state["internal_error"] = repr(e)[:200]
             _attach_step(result, "toc", {"status": "failed", "error": repr(e)[:200]})
             return finish("failed", "other", "verifier_error", repr(e)[:200])
 
@@ -1153,6 +1167,7 @@ class Verifier:
             _attach_step(result, "content", {"status": "failed", "error": str(e)[:200]})
             return finish("failed", "parse", "content_parse_error", str(e))
         except Exception as e:
+            state["internal_error"] = repr(e)[:200]
             _attach_step(result, "content", {"status": "failed", "error": repr(e)[:200]})
             return finish("failed", "other", "verifier_error", repr(e)[:200])
 

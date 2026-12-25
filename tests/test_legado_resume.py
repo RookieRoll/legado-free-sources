@@ -20,6 +20,11 @@ WORKFLOWS = {
     "production": (ROOT / ".github/workflows/legado-automation.yml", "plan"),
     "standalone": (ROOT / ".github/workflows/legado-full.yml", "android-full"),
 }
+# Production automation explicitly removed the historical official-engine
+# resume guard/inputs; historical trial and standalone full keep them.
+HISTORICAL_WORKFLOWS = {
+    key: value for key, value in WORKFLOWS.items() if key != "production"
+}
 sys.path.insert(0, str(ROOT / "tools"))
 import legado_candidates as candidates  # noqa: E402
 import legado_resume as resume  # noqa: E402
@@ -598,7 +603,7 @@ class ResumeInputGuardTests(unittest.TestCase):
                 self.assertIn(code, proc.stderr)
 
     def test_double_empty_keeps_first_and_scheduled_paths_valid(self):
-        for mode in WORKFLOWS:
+        for mode in HISTORICAL_WORKFLOWS:
             with self.subTest(mode=mode):
                 workflow, job = WORKFLOWS[mode]
                 proc, forbidden, created = run_entry_guard(
@@ -622,7 +627,7 @@ class ResumeInputGuardTests(unittest.TestCase):
                 self.assertEqual(created, [])
 
     def test_valid_paired_run_id_and_artifact_across_modes(self):
-        for mode in ("trial", "production"):
+        for mode in ("trial",):
             with self.subTest(mode=mode):
                 self.assert_guard(mode, "51633962742", self.artifact_for(mode), ok=True)
                 self.assert_guard(mode, "9", self.artifact_for(mode, "9", "27"), ok=True)
@@ -643,8 +648,8 @@ class ResumeInputGuardTests(unittest.TestCase):
                 self.assertEqual(created, [])
 
     def test_rejects_missing_blank_or_invalid_run_id_before_any_work(self):
-        valid = {mode: self.artifact_for(mode) for mode in WORKFLOWS}
-        for mode in WORKFLOWS:
+        valid = {mode: self.artifact_for(mode) for mode in HISTORICAL_WORKFLOWS}
+        for mode in HISTORICAL_WORKFLOWS:
             with self.subTest(mode=mode):
                 self.assert_guard(
                     mode, "51633962742", "", ok=False, code="RESUME_INPUT_PAIR_REQUIRED"
@@ -673,7 +678,7 @@ class ResumeInputGuardTests(unittest.TestCase):
                         )
 
     def test_rejects_artifact_not_matching_mode_run_id_or_positive_attempt(self):
-        for mode in WORKFLOWS:
+        for mode in HISTORICAL_WORKFLOWS:
             run_id = "51633962742"
             bad_artifacts = [
                 self.artifact_for(mode, "51633962743"),
@@ -699,6 +704,57 @@ class ResumeInputGuardTests(unittest.TestCase):
                         mode, run_id, artifact, ok=False,
                         code="RESUME_ARTIFACT_NAME_MISMATCH",
                     )
+
+    def test_production_resume_guard_removed_historical_entrypoints_retained(self):
+        automation = ROOT / ".github/workflows/legado-automation.yml"
+        text = automation.read_text("utf-8")
+        top = text.split("\njobs:\n", 1)[0]
+        self.assertIn("workflow_dispatch:", top)
+        self.assertIn("now_utc:", top)
+        for removed in (
+            "resume_run_id:", "resume_artifact:", "id: resume-input-guard",
+            "resume-metadata", "legado_resume.py", "Download trusted prior daily candidate source",
+            "from trusted prior candidate source without recollection",
+            "--isolation production",
+        ):
+            self.assertNotIn(removed, text, removed)
+        plan = _job_block(text, "plan")
+        self.assertNotIn("resume-input-guard", plan)
+        # The first plan step is now ordinary checkout, with no guard that
+        # would conflict with PR/main sources.yml unittest discover.
+        steps = _job_steps(text, "plan")
+        self.assertIn("actions/checkout@", steps[0])
+        self.assertIn("tools/legado_automation.py plan", plan)
+        # Historical trial and official-engine full still execute their actual
+        # resume input guard, including production suffix passed to the callee.
+        for mode in ("trial", "standalone"):
+            workflow, job = HISTORICAL_WORKFLOWS[mode]
+            guard_text = workflow.read_text("utf-8")
+            self.assertIn("resume_run_id:", guard_text)
+            self.assertIn("resume_artifact:", guard_text)
+            self.assertIn("id: resume-input-guard", guard_text)
+            self.assertIn("legado_resume.py", guard_text)
+            proc, forbidden, created = run_entry_guard(
+                workflow, job, run_id="", artifact="",
+                artifact_suffix=self.SUFFIXES[mode],
+            )
+            self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+            self.assertEqual(json.loads(proc.stdout)["resume_enabled"], False)
+            self.assertEqual(forbidden, "")
+            self.assertEqual(created, [])
+        proc, forbidden, created = run_entry_guard(
+            WORKFLOWS["standalone"][0], WORKFLOWS["standalone"][1],
+            run_id="51633962742", artifact=self.artifact_for("production"),
+            artifact_suffix="-daily",
+        )
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        self.assertTrue(json.loads(proc.stdout)["resume_enabled"])
+        self.assertEqual(forbidden, "")
+        self.assertEqual(created, [])
+        # Production current lightweight workflow still exists and has no old
+        # official-engine recovery steps.
+        self.assertIn("tools/legado_light.py validate", text)
+        self.assertIn("--candidates-only", text)
 
     def test_daily_candidates_suffix_only_allows_production_candidates_only_new_run(self):
         workflow = ROOT / ".github/workflows/legado-full.yml"

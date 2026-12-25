@@ -233,7 +233,6 @@ def prepare_candidate_extension(
     history_recovery: dict[str, Any] | None = None,
     *,
     candidates_only: bool = False,
-    require_random_sampling: bool = False,
 ) -> tuple[list[Any], dict[str, Any]]:
     """Build an extended-snapshot candidate list using existing strict gates.
 
@@ -325,11 +324,6 @@ def prepare_candidate_extension(
                     or not (samples[0].get("final_url_sha256") or samples[0].get("final_url"))
                 ):
                     reason = "READING_EVIDENCE_INCOMPLETE"
-            elif require_random_sampling:
-                # Current production lightweight path accepts only the new
-                # one-reproducible-random-chapter evidence; legacy evidence is
-                # retained only for historical pre-screen compatibility.
-                reason = "READING_EVIDENCE_INCOMPLETE"
             elif (
                 len(samples) < 2
                 or not all(sample.get("ok") for sample in samples)
@@ -401,7 +395,7 @@ def prepare_candidate_extension(
             "excluded + apply_filter keep",
             "md3_pilot._eligible(public/text/entry/no credentials)",
             "existing complete-site and candidate dedupe",
-            "reading evidence (lightweight one reproducible random chapter, or legacy early+late)",
+            "reading evidence prefilter (lightweight one random chapter or legacy early+late queue metadata; fresh current-round lightweight validation still required)",
         ],
     }
     if kind == "history":

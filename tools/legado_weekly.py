@@ -37,6 +37,9 @@ from legado_audit import pipeline as audit_pipeline  # noqa: E402
 from legado_audit.cache import DEFAULT_CACHE_MAX_AGE_HOURS  # noqa: E402
 
 DEFAULT_SCAN_MAX_AGE_HOURS = 192.0
+# Fixed prefilter seed for candidate queue metadata only; current-round
+# lightweight execution uses the plan-date seed and revalidates every candidate.
+WEEKLY_PREFILTER_SAMPLING_SEED = "20261224"
 PROGRESS_KIND = "legado-weekly-progress"
 STAGE_ORDER = (
     "discover", "build", "release", "web_collect", "web_verify", "web_gate_merge",
@@ -278,7 +281,7 @@ def stage_build(root: Path, *, incremental: bool, cache_max_age_hours: float,
         workers=workers, refresh=not incremental, timeout=6,
         max_retries=1, host_min_interval=0.5,
         cache_max_age_hours=cache_max_age_hours, write_outputs=True,
-        sampling_mode="random_one", sampling_seed="20261224",
+        sampling_mode="random_one", sampling_seed=WEEKLY_PREFILTER_SAMPLING_SEED,
     )
     if verify_shards is not None and int(verify_shards) > 1:
         build_kwargs["verify_shards"] = int(verify_shards)
@@ -368,7 +371,7 @@ def stage_web_verify(root: Path, *, incremental: bool, cache_max_age_hours: floa
         cache_max_age_hours=cache_max_age_hours if incremental else 0.0,
         workers=web_workers, failure_threshold=failure_threshold,
         failure_cooldown=failure_cooldown,
-        sampling_mode="random_one", sampling_seed="20261224",
+        sampling_mode="random_one", sampling_seed=WEEKLY_PREFILTER_SAMPLING_SEED,
     )
     if int(verify_shards) > 1:
         verify_kwargs["shard_count"] = int(verify_shards)
