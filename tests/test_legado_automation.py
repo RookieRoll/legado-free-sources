@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import legado_automation as auto  # noqa: E402
 import legado_full  # noqa: E402
+import legado_weekly as weekly_mod  # noqa: E402
 
 try:  # unittest discover -s tests imports top-level modules
     import test_legado_full as tf  # type: ignore
@@ -817,6 +818,98 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(len(blocks), 2, name)
             for block in blocks:
                 self.assertIn("default: ''", block)
+
+    def test_weekly_optimization_stages_progress_failure_fallback_and_safe_cache(self):
+        def job_block(text, name):
+            marker = f"  {name}:\n"
+            start = text.index(marker) + len(marker)
+            match = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", text[start:])
+            return text[start:start + match.start()] if match else text[start:]
+
+        automation = AUTOMATION_WORKFLOW.read_text("utf-8")
+        weekly = job_block(automation, "weekly-incremental")
+        self.assertIn("timeout-minutes: 330", weekly)
+        self.assertIn("github.event_name == 'schedule'", weekly)
+        self.assertIn("tools/legado_weekly.py run", weekly)
+        self.assertIn("--progress automation-output/weekly-progress.json", weekly)
+        self.assertIn("--incremental", weekly)
+        self.assertIn("--cache-max-age-hours", weekly)
+        self.assertIn("--failure-threshold 3", weekly)
+        self.assertIn("--failure-cooldown 60", weekly)
+        self.assertNotIn("discover.py --refresh", weekly)
+        self.assertNotIn("build.py --refresh", weekly)
+
+        # Stage progress is uploaded even on failure; the weekly candidate
+        # artifact stays success-only so a failed/partial run is never merged.
+        progress_step = weekly.split("Upload sanitized weekly progress", 1)[1].split(
+            "Save sanitized weekly cache", 1
+        )[0]
+        self.assertIn("if: always()", progress_step)
+        self.assertIn("legado-weekly-progress-${{ github.run_id }}-${{ github.run_attempt }}", progress_step)
+        self.assertIn("automation-output/weekly-progress.json", progress_step)
+        candidate_upload = weekly.split("Upload fixed-whitelist weekly candidate", 1)[1]
+        self.assertNotIn("always()", candidate_upload.split("- name:", 1)[0])
+
+        # Cross-run cache restore/save is a strict allowlist, tied to branch and
+        # reviewed workflow/tool hashes, with no cross-branch restore key.
+        self.assertIn("actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830", weekly)
+        self.assertIn("actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830", weekly)
+        self.assertNotIn("cache/probe", weekly)
+        self.assertNotIn("cache/web/review.json", weekly)
+        save_step = weekly.split("Save sanitized weekly cache", 1)[1]
+        self.assertIn("if: success() && steps.weekly-cache-restore.outputs.cache-hit != 'true'", save_step)
+        cache_hash = (
+            "${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', "
+            "'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', "
+            "'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}"
+        )
+        # Restore-keys never cross branch/tool-hash boundaries, and each
+        # successful run saves an immutable run-scoped key so expired TTL
+        # entries can be replaced by fresh ones.
+        self.assertIn(
+            "key: legado-weekly-safe-v1-${{ github.ref_name }}-" + cache_hash
+            + "-${{ github.run_id }}-${{ github.run_attempt }}",
+            weekly,
+        )
+        self.assertIn(
+            "restore-keys: |\n            legado-weekly-safe-v1-${{ github.ref_name }}-"
+            + cache_hash + "-\n",
+            weekly,
+        )
+        restore = weekly.split("Restore sanitized weekly cache", 1)[1].split(
+            "Offline tests before incremental channels", 1
+        )[0]
+        restore_keys = re.findall(r"(?m)^            (legado-weekly-safe-[^\n]+)$", restore)
+        self.assertEqual(len(restore_keys), 1)
+        self.assertTrue(restore_keys[0].startswith(
+            "legado-weekly-safe-v1-${{ github.ref_name }}-" + cache_hash + "-"
+        ))
+        for step_name in ("Restore sanitized weekly cache", "Save sanitized weekly cache"):
+            block = weekly.split(step_name, 1)[1]
+            paths = re.findall(r"(?m)^            (cache/[^\n]+)$", block.split("          key:", 1)[0])
+            self.assertEqual(tuple(paths), tuple(weekly_mod.SAFE_CACHE_PATHS))
+
+        # A failed/timed-out weekly search no longer blocks daily stock
+        # validation; successful artifacts are still required for downloads.
+        prepare = job_block(automation, "prepare-daily-candidates")
+        self.assertIn("needs.weekly-incremental.result == 'failure'", prepare)
+        self.assertIn("needs.monthly-history.result == 'failure'", prepare)
+        self.assertIn("needs.plan.result == 'success'", prepare)
+        weekly_download = prepare.split("Download weekly candidate source if due", 1)[1].split(
+            "Download monthly history candidate source if due", 1
+        )[0]
+        self.assertIn("needs.weekly-incremental.result == 'success'", weekly_download)
+        monthly_download = prepare.split("Download monthly history candidate source if due", 1)[1].split(
+            "Merge same-day sources", 1
+        )[0]
+        self.assertIn("needs.monthly-history.result == 'success'", monthly_download)
+        self.assertIn("WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}", prepare)
+        # Still exactly one official-engine validation call and schedule-only publish.
+        self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 1)
+        publish = job_block(automation, "publish")
+        self.assertIn("github.event_name == 'schedule'", publish)
+        self.assertNotIn("resume_artifact", publish)
+        self.assertIn("contents: write", publish)
 
     def test_resume_input_pair_guard_is_earliest_and_blocks_always_downstream(self):
         def job_block(text, name):

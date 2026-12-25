@@ -14,6 +14,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .cache import (
+    CACHE_SCHEMA_VERSION, DEFAULT_CACHE_MAX_AGE_HOURS, cache_entry_fresh,
+    rule_digest, sanitize_cached_result, source_digest,
+)
 from .rules import detect_js_unsupported
 from .sites import (
     apply_alias_map, derive_aliases_from_redirects, normalize_host,
@@ -34,28 +38,12 @@ def sha256_text(text: str) -> str:
 
 
 def _source_fingerprint(source: dict) -> str:
-    try:
-        return sha256_text(json.dumps(source, ensure_ascii=False, sort_keys=True,
-                                      separators=(",", ":")))
-    except Exception:
-        return ""
-
-
-_COSMETIC_SOURCE_KEYS = {
-    "enabled", "enabledExplore", "enabledCookieJar", "customOrder", "weight",
-    "lastUpdateTime", "respondTime", "bookSourceComment", "bookSourceGroup",
-    "bookSourceName",
-}
+    return source_digest(source)
 
 
 def _rule_fingerprint(source: dict) -> str:
     """Deterministic fingerprint of the rule-bearing part of a book source."""
-    try:
-        core = {k: v for k, v in source.items() if k not in _COSMETIC_SOURCE_KEYS}
-        return sha256_text(json.dumps(core, ensure_ascii=False, sort_keys=True,
-                                      separators=(",", ":"), default=str))
-    except Exception:
-        return ""
+    return rule_digest(source)
 
 
 def _candidate_id(repo: str, file: str, index: int, source) -> str:
@@ -580,7 +568,8 @@ def select_best_per_site(audit: dict, sources_by_id: dict, alias_map: dict,
 
 def run_verification(selected_sites: list[str], sites: dict, pending: list,
                      base_dir: str, config: VerifyConfig, workers: int = 4,
-                     refresh: bool = False) -> dict:
+                     refresh: bool = False,
+                     cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS) -> dict:
     root = Path(base_dir)
     cache_dir = root / "cache" / "verification"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -588,18 +577,22 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
     cache = {}
     if cache_path.exists() and not refresh:
         try:
-            cache = json.loads(cache_path.read_text(encoding="utf-8"))
-            if not isinstance(cache, dict):
-                cache = {}
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
         except Exception:
             cache = {}
     lock = threading.Lock()
     results = {}
     cached_reused = 0
+    cache_max_age_seconds = max(0.0, float(cache_max_age_hours) * 3600.0)
     config_sig = sha256_text(json.dumps({
-        "verifier_schema": 2,
+        "verifier_schema": 3,
+        "cache_schema": CACHE_SCHEMA_VERSION,
         "timeout": config.timeout, "max_retries": config.max_retries,
         "host_min_interval": config.host_min_interval,
+        "failure_threshold": config.failure_threshold,
+        "failure_cooldown": config.failure_cooldown,
         "keywords": list(config.keywords),
         "max_search_keywords": config.max_search_keywords,
         "min_content_chars": config.min_content_chars,
@@ -609,7 +602,9 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
     }, sort_keys=True))
     shared_http = HttpClient(timeout=config.timeout, max_retries=config.max_retries,
                              min_interval=config.host_min_interval,
-                             max_bytes=config.max_bytes)
+                             max_bytes=config.max_bytes,
+                             failure_threshold=config.failure_threshold,
+                             failure_cooldown=config.failure_cooldown)
     pending_by_id = {r["candidate_id"]: r for r in pending}
     last_save = [0.0]
     cache_dirty = [False]
@@ -644,15 +639,24 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
             cid = rec["candidate_id"]
             src = rec["source"]
             fp = _source_fingerprint(src)
+            rule_sha = _rule_fingerprint(src)
             cached = None
             if not refresh:
                 c = cache.get(cid)
-                if isinstance(c, dict) and c.get("source_sha256") == fp and \
-                        c.get("_verify_config_sha256") == config_sig and \
-                        c.get("status") in ("passed", "failed", "unsupported"):
+                if cache_entry_fresh(
+                    c, rule_sha256=rule_sha, config_sha256=config_sig,
+                    max_age_seconds=cache_max_age_seconds,
+                ):
                     cached = c
             if cached is not None:
                 res = copy.deepcopy(cached)
+                res["candidate_id"] = cid
+                res["name"] = str(src.get("bookSourceName") or "")
+                res["bookSourceUrl"] = str(src.get("bookSourceUrl") or "").strip()
+                res["source_repo"] = rec.get("repo")
+                res["source_file"] = rec.get("file")
+                res["source_url"] = rec.get("source_url")
+                res["source_license"] = rec.get("license")
                 res["cache_reused"] = True
                 with lock:
                     results[cid] = res
@@ -665,10 +669,12 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
             }
             res = verifier.verify(src, cid, meta)
             res["source_sha256"] = fp
+            res["rule_sha256"] = rule_sha
             res["_verify_config_sha256"] = config_sig
+            res["verified_at_epoch"] = time.time()
             res["cache_reused"] = False
             with lock:
-                cache[cid] = res
+                cache[cid] = sanitize_cached_result(res)
                 results[cid] = res
                 cache_dirty[0] = True
                 save_cache()
@@ -687,6 +693,8 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
     # Ensure cached reused count across threads:
     cached_reused = sum(1 for cid in selected_pending_ids if (results.get(cid) or {}).get("cache_reused"))
     return {"results": results, "cached_reused": cached_reused,
+            "requests": shared_http.request_count,
+            "errors": shared_http.error_count,
             "cache_path": str(cache_path), "cache": cache,
             "config_sig": config_sig}
 
@@ -696,7 +704,8 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
                   timeout: float = 8.0, max_retries: int = 1,
                   host_min_interval: float = 0.6, min_content_chars: int = 300,
                   min_content_cjk: int = 80, keywords: tuple = ("剑", "我"),
-                  max_search_keywords: int = 2, write_outputs: bool = True) -> dict:
+                  max_search_keywords: int = 2, write_outputs: bool = True,
+                  cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS) -> dict:
     root = Path(base_dir)
     manifest = load_upstream_manifest(str(root))
     loaded = load_raw_candidates(str(root))
@@ -716,16 +725,23 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
     )
     if selected_sites:
         ver = run_verification(selected_sites, sites, pending, str(root), config,
-                               workers=workers, refresh=refresh)
+                               workers=workers, refresh=refresh,
+                               cache_max_age_hours=cache_max_age_hours)
         results_by_id = ver["results"]
         cached_reused = ver["cached_reused"]
         cache_entries = ver.get("cache") or {}
         cache_config_sig = ver.get("config_sig")
+        cache_max_age_seconds = max(0.0, float(cache_max_age_hours) * 3600.0)
+        verification_requests = ver.get("requests", 0)
+        verification_errors = ver.get("errors", 0)
     else:
         results_by_id = {}
         cached_reused = 0
         cache_entries = {}
         cache_config_sig = None
+        cache_max_age_seconds = max(0.0, float(cache_max_age_hours) * 3600.0)
+        verification_requests = 0
+        verification_errors = 0
 
     selected_set = set(selected_sites)
     attempted_candidates = 0
@@ -751,9 +767,12 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
         cached_all = []
         for rec in recs:
             c = cache_entries.get(rec["candidate_id"])
-            if (isinstance(c, dict) and c.get("source_sha256") == _source_fingerprint(rec["source"])
-                    and c.get("_verify_config_sha256") == cache_config_sig
-                    and c.get("status") in ("passed", "failed", "unsupported")):
+            if cache_entry_fresh(
+                c,
+                rule_sha256=_rule_fingerprint(rec["source"]),
+                config_sha256=cache_config_sig or "",
+                max_age_seconds=cache_max_age_seconds,
+            ):
                 cached_all.append(c)
             else:
                 break
@@ -846,6 +865,8 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
             "duplicate_source_refs_preserved": stats.get("duplicate_source_refs_preserved", 0),
             "attempted_candidates": attempted_candidates,
             "cached_results_reused": cached_reused,
+            "verification_requests": verification_requests,
+            "verification_errors": verification_errors,
             "cached_extra_sites_recovered": extra_cached_sites,
             "cached_extra_candidates_recovered": extra_cached_candidates,
             "status_counts": dict(status_counts),
@@ -869,9 +890,12 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
         },
         "verification_budget": {
             "max_sites": max_sites, "max_candidates": max_candidates,
-            "workers": workers, "refresh": refresh, "timeout": timeout,
+            "workers": workers, "refreshed_live": refresh, "timeout": timeout,
             "max_retries": max_retries, "host_min_interval": host_min_interval,
             "max_search_keywords": max_search_keywords,
+            "cache_max_age_hours": cache_max_age_hours,
+            "failure_threshold": config.failure_threshold,
+            "failure_cooldown": config.failure_cooldown,
         },
         "android_verification": {
             "verified": False,

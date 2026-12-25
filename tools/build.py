@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+from legado_audit.cache import DEFAULT_CACHE_MAX_AGE_HOURS
 from legado_audit.pipeline import build_outputs
 
 
@@ -31,6 +32,8 @@ def main(argv=None) -> int:
     ap.add_argument("--max-search-keywords", type=int, default=2)
     ap.add_argument("--refresh", action="store_true",
                     help="ignore cached verification results and re-fetch live pages")
+    ap.add_argument("--cache-max-age-hours", type=float, default=DEFAULT_CACHE_MAX_AGE_HOURS,
+                    help="reuse only rule/config-matching cached pre-screen results younger than this")
     ap.add_argument("--dry-run", action="store_true", help="do not write outputs")
     args = ap.parse_args(argv)
     res = build_outputs(
@@ -43,6 +46,7 @@ def main(argv=None) -> int:
         keywords=tuple(k.strip() for k in args.keywords.split(",") if k.strip()),
         max_search_keywords=args.max_search_keywords,
         write_outputs=not args.dry_run,
+        cache_max_age_hours=args.cache_max_age_hours,
     )
     r = res["report"]
     print(json.dumps({

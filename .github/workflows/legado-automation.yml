@@ -128,42 +128,79 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Restore sanitized weekly cache
+        id: weekly-cache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            cache/discovery/github_search.json
+            cache/discovery/extracted_sources.json
+            cache/discovery/tree_cache.json
+            cache/discovery/repo_scans
+            cache/verification/results.json
+            cache/web/web-feeds.json
+            cache/web/web-records.json
+            cache/web/web-cache-meta.json
+            cache/web/miao-feeds.json
+            cache/web/miao-records.json
+            cache/web/miao-cache-meta.json
+            cache/web/attempts.jsonl
+          key: legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-
+
       - name: Offline tests before incremental channels
         run: |
           set -euo pipefail
           python -B -m unittest discover -s tests -v
           python -B tools/check_output.py
-      - name: Run GitHub discovery and public-collection channels
+      - name: Run staged weekly collection with sanitized progress
+        id: weekly-run
+        env:
+          WEEKLY_CACHE_MAX_AGE_HOURS: "192"
+          WEEKLY_SCAN_MAX_AGE_HOURS: "192"
+          WEEKLY_CHANNEL_WORKERS: "2"
         run: |
           set -euo pipefail
-          previous=$(python -c 'import json; print(len(json.load(open("dist/legado-free-text-sources.json"))))')
-          python -B tools/discover.py --refresh > "$RUNNER_TEMP/discover.log"
-          python -B -c 'import json,sys; sys.exit(not json.load(open("reports/upstream_manifest.json"))["discovery_summary"]["search_queries_ok"])'
-          python -B tools/build.py --refresh --workers 32 --timeout 6 --max-retries 1 --host-min-interval 0.5 > "$RUNNER_TEMP/build.log"
-          python -B tools/prepare_release.py --previous-count "$previous"
-          python -B tools/web_sources.py > "$RUNNER_TEMP/web.log"
-          python -B tools/legado_automation.py web-candidates \
+          python -B tools/legado_weekly.py run \
             --base-dir . \
-            --output automation-output/web-candidates.json
-          python -B - <<'PY'
-          import json
-          import pathlib
-          import subprocess
-          import sys
-
-          data = json.loads(pathlib.Path("automation-output/web-candidates.json").read_text("utf-8"))
-          approved = data.get("approved") or []
-          if approved:
-              subprocess.run(
-                  [sys.executable, "-B", "tools/web_sources.py", "--merge", *approved],
-                  check=True,
-              )
-          print(json.dumps({
-              "approved_for_merge": len(approved),
-              "rejected": len(data.get("rejected") or []),
-              "reviewed": data.get("reviewed", 0),
-          }, ensure_ascii=False))
-          PY
+            --progress automation-output/weekly-progress.json \
+            --incremental \
+            --cache-max-age-hours "$WEEKLY_CACHE_MAX_AGE_HOURS" \
+            --scan-max-age-hours "$WEEKLY_SCAN_MAX_AGE_HOURS" \
+            --workers 32 \
+            --web-workers 16 \
+            --channel-workers "$WEEKLY_CHANNEL_WORKERS" \
+            --failure-threshold 3 \
+            --failure-cooldown 60
+      - name: Upload sanitized weekly progress
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-weekly-progress-${{ github.run_id }}-${{ github.run_attempt }}
+          path: automation-output/weekly-progress.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save sanitized weekly cache
+        if: success() && steps.weekly-cache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            cache/discovery/github_search.json
+            cache/discovery/extracted_sources.json
+            cache/discovery/tree_cache.json
+            cache/discovery/repo_scans
+            cache/verification/results.json
+            cache/web/web-feeds.json
+            cache/web/web-records.json
+            cache/web/web-cache-meta.json
+            cache/web/miao-feeds.json
+            cache/web/miao-records.json
+            cache/web/miao-cache-meta.json
+            cache/web/attempts.jsonl
+          key: legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Validate candidate export and tests
         run: |
           set -euo pipefail
@@ -272,8 +309,8 @@ jobs:
     if: |
       always() &&
       needs.plan.result == 'success' &&
-      (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
-      (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
+      (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'failure' || needs.weekly-incremental.result == 'skipped') &&
+      (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'failure' || needs.monthly-history.result == 'skipped')
     permissions:
       actions: read
       contents: read

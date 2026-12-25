@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+from legado_audit.cache import json_digest
 from legado_audit.upstream import RAW_UPSTREAM_FILES, file_mtime_iso
 
 UA = "legado-free-sources-audit/1.0"
@@ -672,6 +673,73 @@ RAW_SLEEP_SEC = 0.12
 RAW_WORKERS = 4
 RAW_MIN_INTERVAL = 0.2
 TARBALL_SLEEP_SEC = 0.25
+DEFAULT_SCAN_MAX_AGE_HOURS = 192.0
+
+
+def repo_upstream_version(repo_meta: dict) -> str:
+    """Stable upstream version from public repo metadata refreshed each search."""
+    payload = {key: repo_meta.get(key) for key in
+               ("pushed_at", "updated_at", "size", "default_branch")}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _parse_iso_epoch(value) -> float | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        text = value.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            return None
+        return parsed.timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _scan_cache_fresh(old_scan, repo_meta: dict, *,
+                      now_epoch: float, max_age_hours: float,
+                      extracted_by_key: dict) -> bool:
+    """Incremental reuse needs same upstream version, fresh age and intact extraction."""
+    if not isinstance(old_scan, dict):
+        return False
+    if old_scan.get("status") not in ("sources_found", "no_sources_found"):
+        return False
+    repo = repo_meta.get("full_name") or ""
+    if old_scan.get("repo") != repo:
+        return False
+    if old_scan.get("upstream_version") != repo_upstream_version(repo_meta):
+        return False
+    scanned = _parse_iso_epoch(old_scan.get("scanned_at") or old_scan.get("retrieved_at"))
+    if scanned is None or scanned > now_epoch + 300.0:
+        return False
+    if now_epoch - scanned > max(0.0, float(max_age_hours)) * 3600.0:
+        return False
+    if old_scan.get("status") == "sources_found":
+        files = old_scan.get("files_with_sources") or []
+        if not isinstance(files, list) or not files:
+            return False
+        for item in files:
+            if not isinstance(item, dict):
+                return False
+            path = item.get("path")
+            if not isinstance(path, str) or not path:
+                return False
+            extracted = extracted_by_key.get((repo, path))
+            if not isinstance(extracted, dict):
+                return False
+            count = item.get("count")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                return False
+            sources = extracted.get("sources")
+            if not isinstance(sources, list) or len(sources) != count:
+                return False
+            digests = old_scan.get("extracted_digests")
+            if not isinstance(digests, dict) or digests.get(path) != json_digest(extracted):
+                return False
+    return True
 
 
 def _atomic_write_json(path: Path, data) -> None:
@@ -1196,16 +1264,21 @@ def _seed_prior_scans(root: Path, manifest: dict, extracted_by_key: dict) -> int
 
 def discover(base_dir: str = ".", refresh: bool = False, max_new_repos: int = 0,
              max_relevant: int = 0, search_sleep: float = 7.0,
-             skip_live: bool = False) -> dict:
+             skip_live: bool = False, incremental: bool = False,
+             scan_max_age_hours: float = DEFAULT_SCAN_MAX_AGE_HOURS) -> dict:
     root = Path(base_dir)
+    incremental = bool(incremental) and not refresh
     disc_dir = root / "cache" / "discovery"
     disc_dir.mkdir(parents=True, exist_ok=True)
     search_cache_path = disc_dir / "github_search.json"
     if skip_live and not search_cache_path.exists():
         cache = {"mode": "repositories", "queries": {}, "updated_at": utc_now()}
     else:
-        cache = github_search(search_cache_path, SEARCH_QUERIES, refresh=refresh,
-                              sleep_sec=search_sleep)
+        cache = github_search(
+            search_cache_path, SEARCH_QUERIES,
+            refresh=refresh or (incremental and not skip_live),
+            sleep_sec=search_sleep,
+        )
     queries = cache.get("queries") or {}
     all_items = {}
     queries_ok = 0
@@ -1268,18 +1341,36 @@ def discover(base_dir: str = ".", refresh: bool = False, max_new_repos: int = 0,
     scan_results = {}
     new_this_run_repos = 0
     scanned_this_run_repos = 0
+    reused_recent_repos = 0
     api_rate_limited = False
     cached_tree = _load_tree_cache(root)
+    now_epoch = time.time()
     for it in scan_selected:
         fn = it.get("full_name") or ""
         sp = _scan_cache_path(root, fn)
-        if sp.exists() and not refresh:
+        version = repo_upstream_version(it)
+        old_scan = None
+        if sp.exists():
             try:
                 old_scan = json.loads(sp.read_text(encoding="utf-8"))
             except Exception:
                 old_scan = None
-            if old_scan is not None and (skip_live or old_scan.get("status") in ("sources_found", "no_sources_found")):
-                continue
+        if incremental and _scan_cache_fresh(
+            old_scan, it, now_epoch=now_epoch,
+            max_age_hours=scan_max_age_hours, extracted_by_key=extracted_by_key,
+        ):
+            scan_results[fn] = old_scan
+            reused_recent_repos += 1
+            print("scan-cache", fn, old_scan.get("status"), old_scan.get("sources_total", 0),
+                  flush=True)
+            continue
+        if skip_live and old_scan is not None and sp.exists() and not refresh:
+            scan_results[fn] = old_scan
+            continue
+        if old_scan is not None and sp.exists() and not refresh and not incremental and (
+                old_scan.get("status") in ("sources_found", "no_sources_found")):
+            continue
+        repo_refresh = refresh or (incremental and (old_scan is not None or fn in cached_tree))
         if skip_live:
             result = {
                 "repo": fn, "status": "not_processed", "method": "none",
@@ -1312,22 +1403,24 @@ def discover(base_dir: str = ".", refresh: bool = False, max_new_repos: int = 0,
                 }
             elif use_tree:
                 result = scan_repo_tree(root, it, extracted_by_key=extracted_by_key,
-                                        refresh=refresh)
+                                        refresh=repo_refresh)
                 if result.get("status") == "failed" and result.get("disposition_reason") == "tree_fetch_failed":
-                    tb = scan_repo_tarball(root, it, extracted_by_key=extracted_by_key, refresh=refresh)
+                    tb = scan_repo_tarball(root, it, extracted_by_key=extracted_by_key, refresh=repo_refresh)
                     tb["tarball_fallback_reason"] = "tree_fetch_failed: " + str(result.get("error") or result.get("http_status"))
                     tb["tree_url"] = result.get("tree_url")
                     result = tb
             else:
                 result = scan_repo_tarball(root, it, extracted_by_key=extracted_by_key,
-                                           refresh=refresh)
+                                           refresh=repo_refresh)
                 if result.get("status") == "failed" and result.get("http_status") == 404:
-                    tr = scan_repo_tree(root, it, extracted_by_key=extracted_by_key, refresh=refresh)
+                    tr = scan_repo_tree(root, it, extracted_by_key=extracted_by_key, refresh=repo_refresh)
                     tr["tarball_fallback_reason"] = ("tarball_http_404; tree probe also failed"
                                                      if tr.get("status") == "failed" else "tarball_http_404")
                     tr["tarball_url"] = result.get("archive_url")
                     tr["tarball_http_status"] = 404
                     result = tr
+            result["upstream_version"] = version
+            result["incremental_refresh"] = bool(incremental)
             err_low = str(result.get("error") or result.get("disposition_reason") or "").lower()
             if result.get("status") != "sources_found" and (
                     result.get("http_status") == 429 or
@@ -1336,6 +1429,20 @@ def discover(base_dir: str = ".", refresh: bool = False, max_new_repos: int = 0,
             scanned_this_run_repos += 1
             if result.get("status") == "sources_found":
                 new_this_run_repos += 1
+            if result.get("status") in ("sources_found", "no_sources_found"):
+                keep_paths = {
+                    item.get("path") for item in (result.get("files_with_sources") or [])
+                    if isinstance(item, dict)
+                }
+                for key in list(extracted_by_key):
+                    if key[0] == fn and key[1] not in keep_paths:
+                        extracted_by_key.pop(key, None)
+                if result.get("status") == "sources_found":
+                    result["extracted_digests"] = {
+                        path: json_digest(extracted_by_key[(fn, path)])
+                        for path in sorted(p for p in keep_paths if isinstance(p, str))
+                        if (fn, path) in extracted_by_key
+                    }
             if result.get("files_ok"):
                 _save_extracted(root, extracted_by_key)
             time.sleep(TARBALL_SLEEP_SEC if result.get("method") == "codeload_tarball" else 0.05)
@@ -1532,6 +1639,9 @@ def discover(base_dir: str = ".", refresh: bool = False, max_new_repos: int = 0,
         "new_repos_skipped_relevant": len(relevant_truncated) + len(scan_skipped_limit),
         "new_repos_from_prior_manifest_cache": seeded_prior,
         "new_repos_scanned_this_run": scanned_this_run_repos,
+        "new_repos_reused_recent_cache": reused_recent_repos,
+        "incremental_scan_enabled": incremental,
+        "scan_max_age_hours": scan_max_age_hours,
         "new_files_with_sources": len(files_with_sources),
         "new_book_source_entries": new_sources_total,
         "disposition_counts": dict(disp_counts),
@@ -1621,6 +1731,11 @@ def main(argv=None) -> int:
     ap.add_argument("--base-dir", default=str(ROOT))
     ap.add_argument("--refresh", action="store_true",
                     help="refresh GitHub search and rescan selected repos (default reuses all caches)")
+    ap.add_argument("--incremental", action="store_true",
+                    help="refresh search but reuse recent repo scans with the same upstream version")
+    ap.add_argument("--scan-max-age-hours", type=float,
+                    default=DEFAULT_SCAN_MAX_AGE_HOURS,
+                    help="incremental repo scan cache expiry in hours")
     ap.add_argument("--max-new-repos", type=int, default=0,
                     help="optional cap on non-starting relevant repos to scan; 0 = no cap (default)")
     ap.add_argument("--max-relevant", type=int, default=0,
@@ -1633,7 +1748,8 @@ def main(argv=None) -> int:
         fetch_seeds(Path(args.base_dir), args.refresh)
     m = discover(args.base_dir, refresh=args.refresh, max_new_repos=args.max_new_repos,
                  max_relevant=args.max_relevant, search_sleep=args.search_sleep,
-                 skip_live=args.skip_live)
+                 skip_live=args.skip_live, incremental=args.incremental,
+                 scan_max_age_hours=args.scan_max_age_hours)
     print(json.dumps(m["discovery_summary"], ensure_ascii=False, indent=2))
     return 0
 

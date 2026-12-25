@@ -178,14 +178,80 @@ class HostRateLimiter:
         return lock
 
 
+class HostCircuitBreaker:
+    """Temporarily defer a host after consecutive network failures.
+
+    The breaker is half-open after the cooldown: one probe is allowed; success
+    resets the failure count, another network failure reopens the cooldown.
+    """
+    def __init__(self, failure_threshold: int = 3, cooldown_seconds: float = 60.0,
+                 clock=None):
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.cooldown_seconds = max(0.0, float(cooldown_seconds))
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._failures: dict[str, int] = {}
+        self._deferred_until: dict[str, float] = {}
+
+    @staticmethod
+    def _host(url: str) -> str:
+        return (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+
+    def allow(self, url: str) -> bool:
+        host = self._host(url)
+        if not host:
+            return True
+        with self._lock:
+            until = self._deferred_until.get(host, 0.0)
+            if until <= 0.0:
+                return True
+            return self._clock() >= until
+
+    def record_success(self, url: str) -> None:
+        host = self._host(url)
+        if not host:
+            return
+        with self._lock:
+            self._failures.pop(host, None)
+            self._deferred_until.pop(host, None)
+
+    def record_failure(self, url: str) -> None:
+        host = self._host(url)
+        if not host:
+            return
+        with self._lock:
+            count = self._failures.get(host, 0) + 1
+            self._failures[host] = count
+            if count >= self.failure_threshold:
+                self._deferred_until[host] = self._clock() + self.cooldown_seconds
+
+    def deferred_remaining(self, url: str) -> float:
+        host = self._host(url)
+        if not host:
+            return 0.0
+        with self._lock:
+            return max(0.0, self._deferred_until.get(host, 0.0) - self._clock())
+
+    def failure_count(self, url: str) -> int:
+        host = self._host(url)
+        with self._lock:
+            return int(self._failures.get(host, 0))
+
+
 class HttpClient:
     def __init__(self, timeout: float = 8.0, max_retries: int = 1,
                  min_interval: float = 0.6, max_bytes: int = 4_000_000,
-                 user_agent: str | None = None):
+                 user_agent: str | None = None, limiter: HostRateLimiter | None = None,
+                 circuit_breaker: HostCircuitBreaker | None = None,
+                 failure_threshold: int = 3, failure_cooldown: float = 60.0):
         self.timeout = float(timeout)
         self.max_retries = int(max_retries)
         self.max_bytes = int(max_bytes)
-        self.limiter = HostRateLimiter(min_interval)
+        self.limiter = limiter if limiter is not None else HostRateLimiter(min_interval)
+        self.circuit_breaker = (
+            circuit_breaker if circuit_breaker is not None
+            else HostCircuitBreaker(failure_threshold, failure_cooldown)
+        )
         self.user_agent = user_agent or (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -239,6 +305,12 @@ class HttpClient:
         retries = self.max_retries if max_retries is None else int(max_retries)
         attempts = 0
         timeout = self.timeout if timeout is None else float(timeout)
+        if not self.circuit_breaker.allow(url):
+            res.elapsed = round(time.monotonic() - started, 3)
+            res.error = "host temporarily deferred after consecutive network failures"
+            res.error_type = "host_deferred"
+            res.stripped_headers = stripped
+            return res
         final_error = ""
         error_type = ""
         last_status = None
@@ -255,6 +327,14 @@ class HttpClient:
             self._tls.redirects = []
             lock = self.limiter.acquire(url)
             try:
+                # Re-check after serialization so only one probe passes a
+                # just-closed half-open host while concurrent callers queue.
+                if not self.circuit_breaker.allow(url):
+                    res.elapsed = round(time.monotonic() - started, 3)
+                    res.error = "host temporarily deferred after consecutive network failures"
+                    res.error_type = "host_deferred"
+                    res.stripped_headers = stripped
+                    return res
                 with self._stats_lock:
                     self.request_count += 1
                 with self._opener.open(req, timeout=timeout) as resp:
@@ -273,8 +353,10 @@ class HttpClient:
                         attempts=attempts, redirects=list(getattr(self._tls, "redirects", [])),
                         bytes_in=len(raw), truncated=truncated, stripped_headers=stripped,
                     )
+                    self.circuit_breaker.record_success(url)
                     return res
             except urllib.error.HTTPError as e:
+                self.circuit_breaker.record_success(url)
                 last_status = e.code
                 last_headers = {k.lower(): v for k, v in (e.headers or {}).items()}
                 last_final = getattr(e, "url", url) or url
@@ -318,6 +400,7 @@ class HttpClient:
                 if attempts <= retries:
                     time.sleep(0.8 * attempts)
                     continue
+                self.circuit_breaker.record_failure(url)
                 break
             finally:
                 try:
@@ -446,6 +529,8 @@ class VerifyConfig:
     max_toc_pages: int = 3
     max_content_pages: int = 3
     max_search_keywords: int = 2
+    failure_threshold: int = 3
+    failure_cooldown: float = 60.0
 
 
 def _extract_header_field(source: dict) -> dict:
@@ -528,6 +613,8 @@ class Verifier:
             max_retries=self.config.max_retries,
             min_interval=self.config.host_min_interval,
             max_bytes=self.config.max_bytes,
+            failure_threshold=self.config.failure_threshold,
+            failure_cooldown=self.config.failure_cooldown,
         )
 
     def verify(self, source: dict, source_id: str = "", source_meta: dict | None = None) -> dict:
