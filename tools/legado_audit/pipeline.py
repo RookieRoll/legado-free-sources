@@ -15,8 +15,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .cache import (
-    CACHE_SCHEMA_VERSION, DEFAULT_CACHE_MAX_AGE_HOURS, cache_entry_fresh,
-    is_transient_failure, rule_digest, sanitize_cached_result, source_digest,
+    CACHE_SCHEMA_VERSION, DEFAULT_CACHE_MAX_AGE_HOURS, EXCLUSION_FLAG_KEY,
+    cache_entry_fresh, is_transient_failure, rule_digest,
+    sanitize_cached_result, sanitize_source_metadata, source_digest,
 )
 from .rules import detect_js_unsupported
 from .sites import (
@@ -182,14 +183,17 @@ def analyze_candidates(raw_records: list, upstream_manifest: dict | None = None)
                 sk = site_key(str(obj.get("bookSourceUrl", "") or ""))
             except Exception:
                 sk = ""
+        loc = sanitize_source_metadata({
+            "file": rec.get("file"), "source_url": rec.get("source_url"),
+        })
         return {
             "candidate_id": rec["candidate_id"],
             "name": str(obj.get("bookSourceName", "") or "") if isinstance(obj, dict) else "",
             "bookSourceUrl": str(obj.get("bookSourceUrl", "") or "") if isinstance(obj, dict) else "",
             "site_key": sk,
             "repo": rec.get("repo"),
-            "file": rec.get("file"),
-            "source_url": rec.get("source_url"),
+            "file": loc["file"],
+            "source_url": loc["source_url"],
             "license": rec.get("license") or license_for_repo(manifest, rec.get("repo") or ""),
             "retrieved_at": rec.get("retrieved_at"),
             "raw_index": rec.get("raw_index"),
@@ -456,11 +460,14 @@ def select_best_per_site(audit: dict, sources_by_id: dict, alias_map: dict,
     site_summaries = []
 
     def summarize(e):
+        loc = sanitize_source_metadata({
+            "file": e.get("file"), "source_url": e.get("source_url"),
+        })
         return {
             "candidate_id": e["candidate_id"], "status": e["status"],
             "category": e.get("category"), "reason_code": e.get("reason_code"),
-            "reason": e.get("reason"), "repo": e.get("repo"), "file": e.get("file"),
-            "source_url": e.get("source_url"),
+            "reason": e.get("reason"), "repo": e.get("repo"), "file": loc["file"],
+            "source_url": loc["source_url"],
         }
 
     def export_usable(e: dict) -> bool:
@@ -514,6 +521,21 @@ def select_best_per_site(audit: dict, sources_by_id: dict, alias_map: dict,
         clean, changes = sanitize_source(src, chosen_path)
         export.append(clean)
         chosen_e = chosen
+        chosen_evidence = chosen_e.get("evidence") or {}
+        meta_evidence = {
+            "access_path": chosen_e.get("access_path"),
+            "book_title": chosen_evidence.get("book_title"),
+            "author": chosen_evidence.get("author"),
+            "book_url": chosen_evidence.get("book_url"),
+            "toc_url": chosen_evidence.get("toc_url"),
+            "chapter_count": chosen_evidence.get("chapter_count"),
+            "toc_extra_pages": chosen_evidence.get("toc_extra_pages"),
+            "sampled_indices": chosen_evidence.get("sampled_indices"),
+            "samples": chosen_evidence.get("samples"),
+            "redirects": chosen_evidence.get("redirects"),
+        }
+        if chosen_evidence.get(EXCLUSION_FLAG_KEY) is True:
+            meta_evidence[EXCLUSION_FLAG_KEY] = True
         meta = {
             "canonical_site_key": canon,
             "original_site_keys": sorted(orig_keys[canon]),
@@ -529,23 +551,13 @@ def select_best_per_site(audit: dict, sources_by_id: dict, alias_map: dict,
             "verified_at": chosen_e.get("started_at"),
             "stability_score": chosen_e["_stability_score"],
             "sanitization": changes,
-            "evidence": {
-                "access_path": chosen_e.get("access_path"),
-                "book_title": (chosen_e.get("evidence") or {}).get("book_title"),
-                "author": (chosen_e.get("evidence") or {}).get("author"),
-                "book_url": (chosen_e.get("evidence") or {}).get("book_url"),
-                "toc_url": (chosen_e.get("evidence") or {}).get("toc_url"),
-                "chapter_count": (chosen_e.get("evidence") or {}).get("chapter_count"),
-                "toc_extra_pages": (chosen_e.get("evidence") or {}).get("toc_extra_pages"),
-                "sampled_indices": (chosen_e.get("evidence") or {}).get("sampled_indices"),
-                "samples": (chosen_e.get("evidence") or {}).get("samples"),
-                "redirects": (chosen_e.get("evidence") or {}).get("redirects"),
-            },
+            "evidence": meta_evidence,
             "alternatives": [summarize(e) | {
                 "score": e.get("_stability_score")
             } for e in entries],
             "duplicate_sources": chosen_e.get("duplicate_sources") or [],
         }
+        meta = sanitize_source_metadata(meta)
         export_meta.append(meta)
         summary.update({
             "usable": True,

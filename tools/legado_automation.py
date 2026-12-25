@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+from legado_audit.cache import artifact_safety_errors  # noqa: E402
 import legado_candidates  # noqa: E402
 import legado_full  # noqa: E402
 import md3_pilot  # noqa: E402
@@ -457,6 +458,9 @@ def verify_full_artifacts(base_dir: Path) -> dict[str, Any]:
     missing = [rel for rel in FULL_PUBLISH_FILES if not (base_dir / rel).is_file()]
     if missing:
         raise ValueError("FULL_ARTIFACT_SET_INCOMPLETE: " + ",".join(missing))
+    url_errors = artifact_safety_errors(base_dir, FULL_PUBLISH_FILES)
+    if url_errors:
+        raise ValueError("FULL_ARTIFACT_SENSITIVE_URL: " + "; ".join(url_errors[:5]))
     snapshot_sha = snapshot_file_sha256(base_dir)
     try:
         report = json.loads((base_dir / FULL_REPORT_JSON).read_text("utf-8"))

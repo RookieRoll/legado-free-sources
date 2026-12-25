@@ -11,11 +11,13 @@ import json
 import math
 import re
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 3
 DEFAULT_CACHE_MAX_AGE_HOURS = 192.0
+EXCLUSION_FLAG_KEY = "legacy_exclusion_flagged"
 _COSMETIC_SOURCE_KEYS = {
     "enabled", "enabledExplore", "enabledCookieJar", "customOrder", "weight",
     "lastUpdateTime", "respondTime", "bookSourceComment", "bookSourceGroup",
@@ -90,7 +92,8 @@ def _strip_url(raw: str) -> str:
         parsed = urlsplit(candidate)
         host = parsed.hostname
         if not parsed.scheme or not host:
-            return candidate
+            netloc = parsed.netloc.rsplit("@", 1)[-1]
+            return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
         try:
             port = parsed.port
         except ValueError:
@@ -101,6 +104,58 @@ def _strip_url(raw: str) -> str:
         return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
     except (TypeError, ValueError):
         return candidate
+
+
+def redact_url(raw: Any) -> Any:
+    """Public URL redactor shared by cache and public artifact metadata."""
+    if not isinstance(raw, str):
+        return raw
+    return _strip_url(raw)
+
+
+def redact_text_urls(text: Any) -> Any:
+    if not isinstance(text, str):
+        return text
+    return _scrub_urls(text)
+
+
+def sanitize_source_metadata(value: Any) -> Any:
+    """Strip credentials/query/fragment from provenance metadata only.
+
+    Rule-bearing fields such as bookSourceUrl/searchUrl/exploreUrl/evidence are
+    intentionally preserved: actual subscription rules may legitimately use
+    query templates and fragments and must not be rewritten here.
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if key == "source_url" and isinstance(item, str):
+                out[key] = _strip_url(item)
+            elif key == "file" and isinstance(item, str):
+                if "://" in item or item.startswith("//"):
+                    out[key] = _strip_url(item)
+                elif "?" in item or "#" in item:
+                    out[key] = item.split("?", 1)[0].split("#", 1)[0]
+                else:
+                    out[key] = item
+            else:
+                out[key] = sanitize_source_metadata(item)
+        return out
+    if isinstance(value, list):
+        return [sanitize_source_metadata(item) for item in value]
+    return value
+
+
+def sanitize_feed(value: Any) -> Any:
+    """Sanitize one public-feed audit/report row without touching rule data."""
+    if not isinstance(value, dict):
+        return value
+    out = dict(value)
+    if isinstance(out.get("url"), str):
+        out["url"] = _strip_url(out["url"])
+    if isinstance(out.get("title"), str):
+        out["title"] = _scrub_urls(out["title"])
+    return out
 
 
 def _scrub_urls(text: str) -> str:
@@ -131,19 +186,58 @@ def _sanitize_nested(value: Any) -> Any:
     return value
 
 
+def _evidence_was_excluded(evidence: Any) -> bool:
+    """Evaluate the non-relaxable legacy exclusion verdict before URL redaction.
+
+    publication.excluded() checks these exact evidence fields with flagged().
+    Redaction removes query/fragment/options where a marker may live, so the
+    verdict must be captured before sanitization and retained in the cache.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    if evidence.get(EXCLUSION_FLAG_KEY) is True:
+        return True
+    try:
+        from .publication import flagged
+    except Exception:
+        return False
+    fields = [evidence.get("book_title"), evidence.get("book_url"),
+              evidence.get("toc_url")]
+    samples = evidence.get("samples")
+    if isinstance(samples, list):
+        for sample in samples:
+            if isinstance(sample, dict):
+                fields.extend([sample.get("chapter_name"), sample.get("final_url")])
+    return any(flagged(value) for value in fields)
+
+
 def sanitize_cached_result(result: Any) -> dict[str, Any]:
     """Keep only allowlisted, sanitized verification outcome and evidence.
 
     Raw rules/URL credentials/query strings are never retained.  A digest of
     each sample's original final URL preserves distinct-chapter checks without
-    persisting the private query/token itself.
+    persisting the private query/token itself.  The pre-redaction exclusion
+    verdict is persisted as a boolean so cold and cache-reused selection apply
+    the exact same publication gate.
     """
     if not isinstance(result, dict):
         return {}
     out = {}
     for key in _RESULT_KEYS:
         if key in result:
-            out[key] = _sanitize_nested(result[key])
+            if key == "evidence" and isinstance(result[key], dict):
+                was_excluded = _evidence_was_excluded(result[key])
+                cleaned = _sanitize_nested(result[key])
+                if was_excluded:
+                    cleaned[EXCLUSION_FLAG_KEY] = True
+                else:
+                    cleaned.pop(EXCLUSION_FLAG_KEY, None)
+                out[key] = cleaned
+            else:
+                out[key] = _sanitize_nested(result[key])
+    for key in ("source_url", "source_file"):
+        if isinstance(out.get(key), str):
+            out[key] = _strip_url(out[key])
     return out
 
 
@@ -180,3 +274,170 @@ def cache_entry_fresh(entry: Any, *, rule_sha256: str, config_sha256: str,
     if max_age_seconds is not None and now - float(verified_at) > float(max_age_seconds):
         return False
     return True
+
+
+ARTIFACT_SAFETY_FILES = (
+    "dist/legado-free-text-sources.json",
+    "dist/legado-free-text-sources.meta.json",
+    "SITES.md",
+    "reports/verified_sources.json",
+    "reports/verification_report.md",
+    "reports/export_validation.json",
+    "reports/public_feeds.json",
+    "dist/refresh-20261220/legado-free-text-sources.json",
+    "dist/refresh-20261220/README.md",
+    "reports/legado-full-report.json",
+    "reports/legado-full-report.md",
+    "automation-output/web-candidates.json",
+    "automation-output/candidate-source/meta.json",
+)
+_STRICT_REPORT_FILES = frozenset({
+    "SITES.md",
+    "reports/verified_sources.json",
+    "reports/verification_report.md",
+    "reports/export_validation.json",
+    "reports/public_feeds.json",
+    "dist/refresh-20261220/README.md",
+    "reports/legado-full-report.json",
+    "reports/legado-full-report.md",
+    "automation-output/web-candidates.json",
+})
+_RULE_EXPORT_FILES = frozenset({
+    "dist/legado-free-text-sources.json",
+    "dist/refresh-20261220/legado-free-text-sources.json",
+})
+_METADATA_FILES = frozenset({
+    "dist/legado-free-text-sources.meta.json",
+    "automation-output/candidate-source/meta.json",
+})
+_URL_SCAN_RE = re.compile(r"https?://[^\s\"'<>]+", re.I)
+
+
+def _url_token(raw: str) -> str:
+    return raw.rstrip(".,;:)]}`。；，")
+
+
+def _strict_url_issues(raw: str) -> list[str]:
+    token = _url_token(raw)
+    issues: list[str] = []
+    try:
+        parsed = urlsplit(token)
+    except ValueError:
+        return ["malformed"]
+    if (parsed.username is not None or parsed.password is not None
+            or "@" in parsed.netloc):
+        issues.append("credentials")
+    if parsed.query or "?" in token.split("#", 1)[0]:
+        issues.append("query")
+    if parsed.fragment or "#" in token:
+        issues.append("fragment")
+    if ",{" in token:
+        issues.append("options")
+    return issues
+
+
+def _url_has_credentials(raw: str) -> bool:
+    token = _url_token(raw)
+    try:
+        parsed = urlsplit(token)
+    except ValueError:
+        return "@" in token.split("/", 3)[-1]
+    return (parsed.username is not None or parsed.password is not None
+            or "@" in parsed.netloc)
+
+
+def _iter_strings(value: Any, path: str = "$"):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _iter_strings(item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _iter_strings(item, f"{path}[{index}]")
+    elif isinstance(value, str):
+        yield path, value
+
+
+def _meta_safety_errors(name: str, doc: Any) -> list[str]:
+    errors: list[str] = []
+
+    def walk(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                sub = f"{path}.{key}"
+                if key == "source_url" and isinstance(item, str):
+                    issues = _strict_url_issues(item)
+                    if issues:
+                        errors.append(
+                            f"{name}: {sub} contains URL {','.join(issues)}"
+                        )
+                elif key == "file" and isinstance(item, str):
+                    issues: list[str] = []
+                    if "?" in item:
+                        issues.append("query")
+                    if "#" in item:
+                        issues.append("fragment")
+                    if "://" in item or item.startswith("//"):
+                        for issue in _strict_url_issues(item):
+                            if issue not in issues:
+                                issues.append(issue)
+                    if issues:
+                        errors.append(
+                            f"{name}: {sub} contains URL {','.join(issues)}"
+                        )
+                if isinstance(item, (dict, list)):
+                    walk(item, sub)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                walk(item, f"{path}[{index}]")
+
+    walk(doc, "$")
+    for path, text in _iter_strings(doc):
+        for url in _URL_SCAN_RE.findall(text):
+            if _url_has_credentials(url):
+                errors.append(f"{name}: {path} contains URL credentials")
+    return errors
+
+
+def artifact_safety_errors(base_dir: Any,
+                           relpaths: tuple[str, ...] | list[str] | None = None) -> list[str]:
+    """Check publish/workflow artifacts for leaked dynamic URL material.
+
+    Messages intentionally omit the offending URL/value so validation reports
+    cannot themselves leak credentials.  Actual subscription rule exports are
+    allowed to keep legitimate query templates/fragments; only embedded URL
+    credentials are rejected there.  Provenance metadata and reports must not
+    retain credentials, query strings or fragments.
+    """
+    base = Path(base_dir)
+    paths = tuple(relpaths) if relpaths is not None else ARTIFACT_SAFETY_FILES
+    errors: list[str] = []
+    for rel in paths:
+        name = str(rel).replace("\\", "/")
+        path = base / name
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text("utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if name in _METADATA_FILES:
+            try:
+                doc = json.loads(text)
+            except (ValueError, TypeError):
+                continue
+            errors.extend(_meta_safety_errors(name, doc))
+        elif name in _RULE_EXPORT_FILES:
+            try:
+                doc = json.loads(text)
+            except (ValueError, TypeError):
+                continue
+            for str_path, value in _iter_strings(doc):
+                for url in _URL_SCAN_RE.findall(value):
+                    if _url_has_credentials(url):
+                        errors.append(f"{name}: {str_path} contains URL credentials")
+        elif name in _STRICT_REPORT_FILES:
+            for url in _URL_SCAN_RE.findall(text):
+                issues = _strict_url_issues(url)
+                if issues:
+                    errors.append(f"{name}: contains URL {','.join(issues)}")
+    return list(dict.fromkeys(errors))

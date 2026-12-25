@@ -1,4 +1,5 @@
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -25,7 +26,8 @@ import legado_weekly as weekly  # noqa: E402
 import web_sources  # noqa: E402
 from legado_audit import pipeline  # noqa: E402
 from legado_audit.cache import (  # noqa: E402
-    cache_entry_fresh, is_transient_failure, rule_digest, sanitize_cached_result,
+    CACHE_SCHEMA_VERSION, cache_entry_fresh, is_transient_failure, rule_digest,
+    sanitize_cached_result,
 )
 from legado_audit.verifier import (  # noqa: E402
     HostCircuitBreaker, HostRateLimiter, HttpClient, VerifyConfig,
@@ -792,6 +794,102 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
         self.assertEqual(clean2["evidence"]["samples"][0]["final_url_sha256"],
                          clean["evidence"]["samples"][0]["final_url_sha256"])
 
+    def test_cached_exclusion_verdict_and_dual_sample_distinction_match_cold_and_hot(self):
+        class ExclusionPipelineVerifier:
+            calls = []
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls.append(source_id)
+                base = source["bookSourceUrl"]
+                marker = "?tag=po18" if source_id == "c_excluded" else ""
+                return {
+                    "candidate_id": source_id,
+                    "name": source.get("bookSourceName"),
+                    "bookSourceUrl": base,
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "status": "passed", "category": "ok", "reason_code": "passed",
+                    "reason": "ok", "access_path": "search",
+                    "steps": {"search": {"status": "ok"}},
+                    "evidence": {
+                        "access_path": "search", "book_title": "测试",
+                        "author": "作者", "book_url": f"{base}/book/1{marker}",
+                        "toc_url": f"{base}/book/1/all{marker}",
+                        "sampled_indices": [0, 5],
+                        "samples": [
+                            {"chapter_index": 0, "final_url": f"{base}/c/1{marker}",
+                             "ok": True, "chars": 500, "cjk": 300,
+                             "sha256": "a" * 64},
+                            {"chapter_index": 5, "final_url": f"{base}/c/2{marker}",
+                             "ok": True, "chars": 520, "cjk": 320,
+                             "sha256": "b" * 64},
+                        ],
+                        "redirects": [], "text": "PRIVATE_BODY",
+                    },
+                    "http_stats": {"requests": 1, "errors": 0},
+                }
+
+        def audit_from(results, sources):
+            audit = {}
+            for cid, res in results.items():
+                src = sources[cid]
+                audit[cid] = {
+                    "candidate_id": cid, "name": src["bookSourceName"],
+                    "bookSourceUrl": src["bookSourceUrl"], "site_key": "x",
+                    "eligible": True, "status": res["status"],
+                    "category": res["category"], "reason_code": res["reason_code"],
+                    "reason": res["reason"], "repo": "owner/repo",
+                    "file": "sources.json", "source_url": "https://raw.example/sources.json",
+                    "license": "MIT", "retrieved_at": "2026-12-25T00:00:00Z",
+                    "access_path": res["access_path"], "started_at": res["started_at"],
+                    "http_stats": res["http_stats"], "evidence": res["evidence"],
+                }
+            return audit
+
+        from legado_audit import publication
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pipeline, "Verifier", ExclusionPipelineVerifier):
+            root = Path(td)
+            sources = {
+                "c_excluded": sample_source("敏感", "https://excluded.example"),
+                "c_clean": sample_source("正常", "https://clean.example"),
+            }
+            pending = [
+                sample_pending("c_excluded", sources["c_excluded"], "excluded.example"),
+                sample_pending("c_clean", sources["c_clean"], "clean.example"),
+            ]
+            ExclusionPipelineVerifier.calls = []
+            cold = self.run_cache(root, pending, refresh=True, max_age=192.0)
+            self.assertEqual(sorted(ExclusionPipelineVerifier.calls),
+                             ["c_clean", "c_excluded"])
+            self.assertEqual(cold["cached_reused"], 0)
+            cold_audit = audit_from(cold["results"], sources)
+            cold_sel = pipeline.select_best_per_site(cold_audit, sources, {}, {})
+            cold_rows = list(zip(cold_sel["export"], cold_sel["export_meta"]))
+            cold_kept, _ = publication.select(cold_rows, cold_audit.values())
+            self.assertEqual([m["candidate_id"] for _, m in cold_kept], ["c_clean"])
+
+            warm = self.run_cache(root, pending, refresh=False, max_age=192.0)
+            self.assertEqual(len(ExclusionPipelineVerifier.calls), 2)
+            self.assertEqual(warm["cached_reused"], 2)
+            cache_text = (root / "cache/verification/results.json").read_text("utf-8")
+            self.assertNotIn("po18", cache_text)
+            self.assertIn("legacy_exclusion_flagged", cache_text)
+            warm_audit = audit_from(warm["results"], sources)
+            warm_sel = pipeline.select_best_per_site(warm_audit, sources, {}, {})
+            warm_rows = list(zip(warm_sel["export"], warm_sel["export_meta"]))
+            warm_kept, _ = publication.select(warm_rows, warm_audit.values())
+            self.assertEqual([m["candidate_id"] for _, m in warm_kept], ["c_clean"])
+            self.assertEqual([m["candidate_id"] for _, m in warm_kept],
+                             [m["candidate_id"] for _, m in cold_kept])
+            clean_meta = next(m for _, m in warm_kept if m["candidate_id"] == "c_clean")
+            hashes = {s["final_url_sha256"] for s in clean_meta["evidence"]["samples"]}
+            self.assertEqual(len(hashes), 2)
+            self.assertEqual(CACHE_SCHEMA_VERSION, 3)
+
 
 class _FakeWebVerifier:
     calls = []
@@ -1147,6 +1245,380 @@ class WebChannelTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertNotIn("MIAO_LOG_SECRET", out.getvalue())
             self.assertNotIn(miao_url, out.getvalue())
+
+    def test_dynamic_miao_feed_credentials_are_redacted_from_cache_and_publish_artifacts(self):
+        raw_url = (
+            "https://feed-user:feed-pass@feed.example/list.json"
+            "?token=FEED_QUERY_SECRET&x=1#FEED_FRAG_SECRET"
+        )
+        secrets = ("feed-user", "feed-pass", "FEED_QUERY_SECRET", "FEED_FRAG_SECRET")
+        source = sample_source(
+            "动态新源", "https://dynamic.example#source-fragment",
+            searchUrl="/s?q={{key}}&filter=1",
+        )
+
+        class DynamicVerifier:
+            calls = []
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls.append(source_id)
+                self.http.request_count = getattr(self.http, "request_count", 0) + 1
+                return {
+                    "status": "passed", "category": "ok", "reason_code": "passed",
+                    "reason": "ok", "access_path": "search",
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "http_stats": {"requests": 1, "errors": 0},
+                    "evidence": {
+                        "access_path": "search", "book_title": "动态测试",
+                        "author": "作者",
+                        "book_url": "https://dynamic.example/book/1",
+                        "toc_url": "https://dynamic.example/book/1/all",
+                        "sampled_indices": [0, 5],
+                        "samples": [
+                            {"chapter_index": 0, "final_url": "https://dynamic.example/c/1",
+                             "ok": True, "chars": 500, "cjk": 300, "sha256": "a" * 64},
+                            {"chapter_index": 5, "final_url": "https://dynamic.example/c/2",
+                             "ok": True, "chars": 520, "cjk": 320, "sha256": "b" * 64},
+                        ],
+                    },
+                }
+
+        fixtures = {
+            "dist/legado-free-text-sources.json": "legado-86-export.json",
+            "dist/legado-free-text-sources.meta.json": "legado-86-meta.json",
+            "reports/verified_sources.json": "legado-86-verified_sources.json",
+            "reports/verification_report.md": "legado-86-verification_report.md",
+            "SITES.md": "legado-86-SITES.md",
+            "reports/public_feeds.json": "legado-86-public_feeds.json",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for rel, fixture in fixtures.items():
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / "tests/fixtures" / fixture, target)
+            (root / "tools").mkdir(parents=True, exist_ok=True)
+            (root / "tools/excluded_sites.txt").write_text("", encoding="utf-8")
+            cache_dir = root / "cache/web"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            write_json(cache_dir / "web-feeds.json", [])
+            write_json(cache_dir / "web-records.json", [])
+
+            def handler(url, _call):
+                if url == web_sources.MIAO_INDEX_URL:
+                    return feed_response(html=miao_index_html([raw_url]))
+                if url == raw_url:
+                    return feed_response([source])
+                return feed_response([])
+
+            collected = web_sources.collect(
+                "miao", root, client=FeedFakeClient(handler)
+            )
+            self.assertTrue(collected["ok"])
+            self.assertEqual(collected["records"], 1)
+            for rel in ("cache/web/miao-feeds.json", "cache/web/miao-records.json"):
+                blob = (root / rel).read_text("utf-8")
+                for secret in secrets:
+                    self.assertNotIn(secret, blob)
+                self.assertIn("https://feed.example/list.json", blob)
+
+            DynamicVerifier.calls = []
+            with mock.patch.object(web_sources, "Verifier", DynamicVerifier):
+                cold = web_sources.verify_new(
+                    reuse=False, base_dir=str(root),
+                    cache_max_age_hours=192.0, workers=1,
+                )
+            self.assertEqual(cold["statistics"]["retained"], 1)
+            self.assertEqual(len(DynamicVerifier.calls), 1)
+            review_text = (cache_dir / "review.json").read_text("utf-8")
+            for secret in secrets:
+                self.assertNotIn(secret, review_text)
+            review = json.loads(review_text)
+            review_source, review_meta = review["rows"][0]
+            self.assertEqual(review_source["bookSourceUrl"],
+                             "https://dynamic.example#source-fragment")
+            self.assertEqual(review_source["searchUrl"], "/s?q={{key}}&filter=1")
+            self.assertEqual(review_meta["source_url"], "https://feed.example/list.json")
+            self.assertEqual(review["feeds"][0]["url"], "https://feed.example/list.json")
+            cid = review_meta["candidate_id"]
+
+            # Legacy/unsanitized review and manifest metadata must also be
+            # redacted by merge before artifacts are written.
+            review["feeds"] = [{"url": raw_url, "title": "旧版动态地址"}]
+            review["rows"][0][1]["source_url"] = raw_url
+            write_json(cache_dir / "review.json", review)
+            meta_path = root / "dist/legado-free-text-sources.meta.json"
+            meta = json.loads(meta_path.read_text("utf-8"))
+            meta["items"][0]["source_url"] = raw_url
+            write_json(meta_path, meta)
+
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                web_sources.merge([cid])
+            finally:
+                os.chdir(old_cwd)
+            exported = json.loads(
+                (root / "dist/legado-free-text-sources.json").read_text("utf-8")
+            )
+            published = next(s for s in exported if s["bookSourceName"] == "动态新源")
+            self.assertEqual(published["bookSourceUrl"],
+                             "https://dynamic.example#source-fragment")
+            self.assertEqual(published["searchUrl"], "/s?q={{key}}&filter=1")
+            for rel in (
+                "dist/legado-free-text-sources.json",
+                "dist/legado-free-text-sources.meta.json",
+                "reports/public_feeds.json",
+                "reports/verified_sources.json",
+                "reports/verification_report.md",
+                "SITES.md",
+            ):
+                blob = (root / rel).read_text("utf-8")
+                for secret in secrets:
+                    self.assertNotIn(secret, blob, rel)
+                self.assertNotIn(raw_url, blob, rel)
+            from check_output import check
+            checked = check(root)
+            self.assertTrue(checked["ok"], checked)
+            self.assertIn("https://feed.example/list.json",
+                          (root / "reports/public_feeds.json").read_text("utf-8"))
+
+    def test_unpack_over_limit_gzip_and_empty_array_channel_semantics(self):
+        over_limit = b" " * 25_000_001 + b"[]"
+        with self.assertRaises(web_sources.PayloadTooLarge):
+            web_sources.unpack(over_limit)
+        compressed_over = gzip.compress(over_limit, compresslevel=1)
+        self.assertLessEqual(len(compressed_over), 25_000_000)
+        with self.assertRaises(web_sources.PayloadTooLarge):
+            web_sources.unpack(compressed_over)
+        self.assertEqual(web_sources.unpack(b"[]"), [])
+        self.assertEqual(web_sources.unpack(gzip.compress(b"[]")), [])
+
+        url = "https://big.example/list.json"
+        big_response = SimpleNamespace(
+            ok=True, status=200, truncated=False, body=compressed_over,
+            text="", error_type="",
+        )
+        empty_response = SimpleNamespace(
+            ok=True, status=200, truncated=False, body=gzip.compress(b"[]"),
+            text="", error_type="",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with mock.patch.object(web_sources, "FEEDS", [url]):
+                collected = web_sources.collect(
+                    "web", root,
+                    client=FeedFakeClient(lambda _u, _n: big_response),
+                )
+            self.assertFalse(collected["ok"])
+            self.assertEqual(collected["failed_feeds_truncated"], 1)
+            self.assertEqual(collected["failed_feeds_parse"], 0)
+            self.assertEqual(collected["ok_feeds"], 0)
+            self.assertEqual(collected["records"], 0)
+            audit = json.loads(
+                (root / "cache/web/web-feeds.json").read_text("utf-8")
+            )
+            self.assertEqual(audit[0]["outcome"], "truncated")
+            self.assertEqual(audit[0]["error_type"], "PayloadTooLarge")
+            self.assertEqual(
+                json.loads((root / "cache/web/web-records.json").read_text("utf-8")),
+                [],
+            )
+
+            plain_root = Path(td) / "plain"
+            plain_response = SimpleNamespace(
+                ok=True, status=200, truncated=False, body=over_limit,
+                text="", error_type="",
+            )
+            with mock.patch.object(web_sources, "FEEDS", [url]):
+                plain = web_sources.collect(
+                    "web", plain_root,
+                    client=FeedFakeClient(lambda _u, _n: plain_response),
+                )
+            self.assertFalse(plain["ok"])
+            self.assertEqual(plain["failed_feeds_truncated"], 1)
+            plain_audit = json.loads(
+                (plain_root / "cache/web/web-feeds.json").read_text("utf-8")
+            )
+            self.assertEqual(plain_audit[0]["outcome"], "truncated")
+            self.assertEqual(plain_audit[0]["error_type"], "PayloadTooLarge")
+
+            empty_root = Path(td) / "empty"
+            with mock.patch.object(web_sources, "FEEDS", [url]):
+                empty = web_sources.collect(
+                    "web", empty_root,
+                    client=FeedFakeClient(lambda _u, _n: empty_response),
+                )
+            self.assertTrue(empty["ok"])
+            self.assertEqual(empty["empty_feeds"], 1)
+            self.assertEqual(empty["failed_feeds_truncated"], 0)
+            self.assertEqual(empty["records"], 0)
+
+            combined = {
+                "ok": False, "failed_groups": ["web"],
+                "groups": {"web": {"ok": False}},
+                "requests": collected["requests"], "records": 0,
+                "cached_groups": 0, "refreshed_groups": 1,
+                "failed_feeds": 1, "empty_feeds": 0, "failed_directories": 0,
+                "failed_feeds_request": 0, "failed_feeds_truncated": 1,
+                "failed_feeds_decode": 0, "failed_feeds_parse": 0,
+                "elapsed_sec": 0.1,
+            }
+            with mock.patch.object(web_sources, "collect_all", return_value=combined):
+                with self.assertRaises(weekly.WeeklyStageError) as ctx:
+                    weekly.stage_web_collect(
+                        root, channel_workers=1, failure_threshold=3,
+                        failure_cooldown=60.0,
+                    )
+            self.assertEqual(str(ctx.exception), "WEB_CHANNEL_FAILED")
+            self.assertEqual(ctx.exception.counts["failed_feeds_truncated"], 1)
+            self.assertEqual(ctx.exception.counts["failed_groups"], 1)
+
+            called = []
+
+            def discover_stub(*args, **kwargs):
+                called.append("discover")
+                return {"search_queries_ok": 1}
+
+            def build_stub(*args, **kwargs):
+                called.append("build")
+                return {}
+
+            def release_stub(*args, **kwargs):
+                called.append("release")
+                return {}
+
+            def forbidden(name):
+                def stub(*args, **kwargs):
+                    called.append(name)
+                    return {}
+                return stub
+
+            stubs = {
+                "stage_discover": discover_stub, "stage_build": build_stub,
+                "stage_release": release_stub,
+                "stage_web_verify": forbidden("web_verify"),
+                "stage_web_gate_merge": forbidden("web_gate_merge"),
+            }
+            with tempfile.TemporaryDirectory() as td2, \
+                 mock.patch.multiple(weekly, **stubs), \
+                 mock.patch.object(web_sources, "collect_all", return_value=combined):
+                run_root = Path(td2)
+                (run_root / "dist").mkdir()
+                write_json(run_root / "dist/legado-free-text-sources.json", [])
+                progress = run_root / "automation-output/weekly-progress.json"
+                result = weekly.run_weekly(
+                    run_root, progress, incremental=True, channel_workers=2
+                )
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["failed_stage"], "web_collect")
+                self.assertEqual(result["error_code"], "WEB_CHANNEL_FAILED")
+                self.assertNotIn("web_verify", called)
+                self.assertNotIn("web_gate_merge", called)
+                doc = json.loads(progress.read_text("utf-8"))
+                failed_stage = next(
+                    s for s in doc["stages"] if s["name"] == "web_collect"
+                )
+                self.assertEqual(failed_stage["counts"]["failed_feeds_truncated"], 1)
+
+    def test_web_cache_exclusion_and_legacy_schema_invalidated_on_reuse(self):
+        class ExclusionWebVerifier:
+            calls = []
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls.append(source_id)
+                self.http.request_count = getattr(self.http, "request_count", 0) + 1
+                base = source["bookSourceUrl"]
+                marker = "?tag=po18" if source_id == "web_excluded" else ""
+                return {
+                    "status": "passed", "category": "ok", "reason_code": "passed",
+                    "reason": "ok", "access_path": "search",
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "http_stats": {"requests": 1, "errors": 0},
+                    "evidence": {
+                        "access_path": "search", "book_title": "测试",
+                        "author": "作者", "book_url": f"{base}/book/1{marker}",
+                        "toc_url": f"{base}/book/1/all{marker}",
+                        "sampled_indices": [0, 5],
+                        "samples": [
+                            {"chapter_index": 0, "final_url": f"{base}/c/1{marker}",
+                             "ok": True, "chars": 500, "cjk": 300, "sha256": "a" * 64},
+                            {"chapter_index": 5, "final_url": f"{base}/c/2{marker}",
+                             "ok": True, "chars": 520, "cjk": 320, "sha256": "b" * 64},
+                        ],
+                    },
+                }
+
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(web_sources, "Verifier", ExclusionWebVerifier):
+            root = Path(td)
+            prepare_web_verify_root(root)
+            cache_dir = root / "cache/web"
+            records = [
+                {"candidate_id": "web_excluded",
+                 "source": sample_source("敏感网页", "https://excluded-web.example"),
+                 "repo": "feed.example", "source_url": "https://feed.example/a",
+                 "file": "a", "raw_index": 0, "retrieved_at": "2026-12-25T00:00:00Z",
+                 "dedup_new": True},
+                {"candidate_id": "web_clean",
+                 "source": sample_source("正常网页", "https://clean-web.example"),
+                 "repo": "feed.example", "source_url": "https://feed.example/b",
+                 "file": "b", "raw_index": 1, "retrieved_at": "2026-12-25T00:00:00Z",
+                 "dedup_new": True},
+            ]
+            write_json(cache_dir / "web-records.json", records)
+            write_json(cache_dir / "miao-records.json", [])
+            ExclusionWebVerifier.calls = []
+            cold = web_sources.verify_new(
+                reuse=False, base_dir=str(root), cache_max_age_hours=192.0, workers=1
+            )
+            self.assertEqual(sorted(ExclusionWebVerifier.calls),
+                             ["web_clean", "web_excluded"])
+            self.assertEqual([m["candidate_id"] for _, m in cold["rows"]],
+                             ["web_clean"])
+            attempts_text = (cache_dir / "attempts.jsonl").read_text("utf-8")
+            self.assertNotIn("po18", attempts_text)
+            self.assertIn("legacy_exclusion_flagged", attempts_text)
+
+            warm = web_sources.verify_new(
+                reuse=True, base_dir=str(root), cache_max_age_hours=192.0, workers=1
+            )
+            self.assertEqual(len(ExclusionWebVerifier.calls), 2)
+            self.assertEqual(warm["statistics"]["cache_reused"], 2)
+            self.assertEqual([m["candidate_id"] for _, m in warm["rows"]],
+                             ["web_clean"])
+            clean_meta = next(m for _, m in warm["rows"]
+                              if m["candidate_id"] == "web_clean")
+            self.assertEqual(
+                len({s["final_url_sha256"]
+                     for s in clean_meta["evidence"]["samples"]}), 2
+            )
+
+            # Simulate a pre-v3 cache entry (old config digest/schema).
+            rows = [json.loads(line) for line in attempts_text.splitlines()
+                    if line.strip()]
+            for row in rows:
+                for entry in row.values():
+                    entry["_verify_config_sha256"] = "legacy-cache-schema"
+            (cache_dir / "attempts.jsonl").write_text(
+                "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            invalidated = web_sources.verify_new(
+                reuse=True, base_dir=str(root), cache_max_age_hours=192.0, workers=1
+            )
+            self.assertEqual(len(ExclusionWebVerifier.calls), 4)
+            self.assertEqual(invalidated["statistics"]["cache_reused"], 0)
+            self.assertEqual([m["candidate_id"] for _, m in invalidated["rows"]],
+                             ["web_clean"])
 
     def test_collect_channel_fails_when_all_feeds_fail_or_directory_fails(self):
         urls = ["https://a.example/1.json", "https://b.example/2.json"]

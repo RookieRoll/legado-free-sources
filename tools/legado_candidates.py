@@ -22,6 +22,9 @@ if str(ROOT / "tools") not in sys.path:
 
 import legado_full  # noqa: E402
 import md3_pilot  # noqa: E402
+from legado_audit.cache import (  # noqa: E402
+    artifact_safety_errors, sanitize_source_metadata,
+)
 from legado_audit.genre_filter import apply_filter  # noqa: E402
 from legado_audit.publication import endpoints, excluded, select as publication_select  # noqa: E402
 from legado_audit.sites import site_key  # noqa: E402
@@ -95,7 +98,7 @@ def _normalize_origins(item: dict[str, Any], default_origins: list[dict[str, Any
         key = _origin_key(origin)
         if key not in seen:
             seen.add(key)
-            deduped.append(origin)
+            deduped.append(sanitize_source_metadata(origin))
     return deduped
 
 
@@ -144,7 +147,7 @@ def merge_candidate_sources(
                 raise ValueError("CANDIDATE_SOURCE_MALFORMED")
             input_total += 1
             origins = _normalize_origins(item, default_origins)
-            cloned_item = copy.deepcopy(item)
+            cloned_item = sanitize_source_metadata(copy.deepcopy(item))
             cloned_item["candidate_origins"] = origins
             identity = _source_identity(source)
             if identity in index_by_identity:
@@ -925,6 +928,11 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
     missing = [rel for rel in DEFAULT_PUBLISH_FILES if not (source_dir / rel).is_file()]
     if missing:
         raise ValueError("DEFAULT_ARTIFACT_SET_INCOMPLETE: " + ",".join(missing))
+    url_errors = artifact_safety_errors(source_dir, DEFAULT_PUBLISH_FILES)
+    if url_errors:
+        raise ValueError(
+            "DEFAULT_ARTIFACT_SENSITIVE_URL: " + "; ".join(url_errors[:5])
+        )
     # Validate internal consistency of the candidate default export set.
     export = json.loads((source_dir / DEFAULT_EXPORT).read_text("utf-8"))
     meta = json.loads((source_dir / DEFAULT_META).read_text("utf-8"))

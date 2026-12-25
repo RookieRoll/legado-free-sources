@@ -14,7 +14,9 @@ from urllib.parse import urlsplit
 
 from legado_audit.cache import (
     CACHE_SCHEMA_VERSION, DEFAULT_CACHE_MAX_AGE_HOURS, cache_entry_fresh,
-    is_transient_failure, json_digest, rule_digest, sanitize_cached_result,
+    is_transient_failure, json_digest, redact_text_urls, redact_url,
+    rule_digest, sanitize_cached_result, sanitize_feed,
+    sanitize_source_metadata,
 )
 from legado_audit.pipeline import analyze_candidates, select_best_per_site
 from legado_audit.publication import flagged, select
@@ -48,6 +50,7 @@ FEEDS = [
     "https://www.yck2026.fun/yuedu/shuyuans/json/id/1366.json"
 ]
 CACHE = Path("cache/web")
+MAX_FEED_BYTES = 25_000_000
 MIAO_INDEX_URL = "https://yuedu.miaogongzi.net/gx.html"
 UNSAFE = re.compile(r"(?i)@js:|<js>|javascript:|bearer |authorization|access_token|api[_-]?key|cookie[\x22']?\s*:|<script|\b(?:eval|java|fetch)\s*[.(]")
 SKIP = re.compile(r"(?i)漫画|有声|影视|广播剧|听书|视频|音乐|付费|试看|试读|音频|短剧|图源|图片|写真|\bVIP\b|福利|黄[色网]|H漫|禁书|黄站|色文|H书|小黄|黄网|肉屋|禁忌|乱伦|情色|成人|无码|番号")
@@ -107,12 +110,18 @@ def miao_links(client):
     return result["links"]
 
 
+class PayloadTooLarge(ValueError):
+    """Explicit failure for plain or decompressed feed payloads over the limit."""
+
+
 def unpack(data):
     if data.startswith(bytes.fromhex("1f8b")):
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as reader:
-            data = reader.read(25_000_001)
-    if len(data) > 25_000_000:
-        return []
+            data = reader.read(MAX_FEED_BYTES + 1)
+    if len(data) > MAX_FEED_BYTES:
+        raise PayloadTooLarge(
+            f"feed payload exceeds {MAX_FEED_BYTES} bytes"
+        )
     return json.loads(data.decode("utf-8-sig"))
 
 
@@ -170,9 +179,11 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
     links = directory["links"] if group == "miao" else dict.fromkeys(FEEDS, "")
     failure_counts = {}
     for feed_index, (url, heading) in enumerate(links.items(), 1):
+        safe_url = redact_url(url)
+        safe_title = redact_text_urls(heading)
         if "漫画" in heading or flagged(heading):
             audit.append(dict(
-                url=url, title=heading, status="excluded", error_type="",
+                url=safe_url, title=safe_title, status="excluded", error_type="",
                 count=0, outcome="excluded",
                 retrieved_at=datetime.now(timezone.utc).isoformat(),
                 truncated=False, size=0,
@@ -201,12 +212,18 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
                 outcome = "request_failed"
                 if not error_type:
                     error_type = "request_failed"
-            elif truncated or size > 25_000_000:
+            elif truncated:
                 outcome = "truncated"
                 error_type = error_type or "truncated"
+            elif size > MAX_FEED_BYTES:
+                outcome = "truncated"
+                error_type = "PayloadTooLarge"
             else:
                 try:
                     parsed_rows = unpack(body)
+                except PayloadTooLarge as exc:
+                    outcome = "truncated"
+                    error_type = type(exc).__name__
                 except (UnicodeError, OSError, EOFError) as exc:
                     outcome = "decode_error"
                     error_type = type(exc).__name__
@@ -225,7 +242,7 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
             failure_counts[outcome] = failure_counts.get(outcome, 0) + 1
         accepted = [source for source in rows if isinstance(source, dict)] \
             if outcome not in _FEED_FAILURE_OUTCOMES else []
-        audit.append(dict(url=url, title=heading, status=status,
+        audit.append(dict(url=safe_url, title=safe_title, status=status,
                           error_type=error_type,
                           count=len(accepted), outcome=outcome, retrieved_at=ts,
                           truncated=truncated, size=size))
@@ -238,7 +255,7 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
                 continue
             cid = "web_" + hashlib.sha256(f"{url}:{idx}".encode()).hexdigest()[:16]
             records.append(dict(candidate_id=cid, source=source, repo=urlsplit(url).hostname,
-                                source_url=url, file=urlsplit(url).path, raw_index=idx,
+                                source_url=safe_url, file=urlsplit(url).path, raw_index=idx,
                                 retrieved_at=ts, dedup_new=True))
     # Current-run manifest only: written atomically after a real fetch.  No
     # cross-run freshness/meta file is consulted, so failures/host_deferred are
@@ -354,8 +371,19 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
     known = {key for m in current for key in endpoints(m) | {site_key(m["bookSourceUrl"])}}
     recs, feeds = [], []
     for prefix in ("miao-", "web-"):
-        feeds.extend(json.loads((cache_dir / (prefix + "feeds.json")).read_bytes()))
-        recs.extend(json.loads((cache_dir / (prefix + "records.json")).read_bytes()))
+        loaded_feeds = json.loads((cache_dir / (prefix + "feeds.json")).read_bytes())
+        loaded_records = json.loads((cache_dir / (prefix + "records.json")).read_bytes())
+        feeds.extend(sanitize_feed(item) for item in loaded_feeds)
+        for item in loaded_records:
+            if not isinstance(item, dict):
+                continue
+            record = dict(item)
+            loc = sanitize_source_metadata({
+                "file": item.get("file"), "source_url": item.get("source_url"),
+            })
+            record["file"] = loc["file"]
+            record["source_url"] = loc["source_url"]
+            recs.append(record)
     blocked = set((root / "tools/excluded_sites.txt").read_text("utf8").split())
     for r in recs:
         s = r["source"]
@@ -543,6 +571,10 @@ def merge(approved):
     review = json.loads((CACHE/"review.json").read_bytes())
     manifest = json.loads(META.read_bytes())
     data = json.loads(EXPORT.read_bytes())
+    safe_feeds = [sanitize_feed(item) for item in (review.get("feeds") or [])]
+    manifest["items"] = [
+        sanitize_source_metadata(item) for item in (manifest.get("items") or [])
+    ]
     evidence = Path("reports/verified_sources.json")
     checked = json.loads(evidence.read_bytes())
     if checked["sha256"] != hashlib.sha256(EXPORT.read_bytes()).hexdigest():
@@ -550,6 +582,7 @@ def merge(approved):
     seen = {key for m in manifest["items"] for key in endpoints(m) | {site_key(m["bookSourceUrl"])}}
     added = []
     for source, meta in review["rows"]:
+        meta = sanitize_source_metadata(meta)
         cid = meta["candidate_id"]
         if cid not in approved:
             continue
@@ -577,10 +610,12 @@ def merge(approved):
     checked["sha256"] = hashlib.sha256(EXPORT.read_bytes()).hexdigest()
     write(evidence, checked)
     Path("SITES.md").write_text(sites(manifest["items"]), encoding="utf8", newline="\n")
-    write(Path("reports/public_feeds.json"), dict(feeds=review["feeds"],
+    write(Path("reports/public_feeds.json"), dict(feeds=safe_feeds,
           statistics=review["statistics"], added=added, published_count=len(data),
           generated_at=manifest["generated_at"]))
-    report = REPORT.read_text("utf8").split("## 站外增量")[0].rstrip()
+    report = redact_text_urls(
+        REPORT.read_text("utf8").split("## 站外增量")[0].rstrip()
+    )
     report += (f"\n\n## 站外增量\n\n[公开合集记录](public_feeds.json) 本轮新增 {len(added)} 条，"
                f"合并后共 {len(data)} 条。见 [最新网站清单](../SITES.md)。\n")
     REPORT.write_text(report, encoding="utf8", newline="\n")

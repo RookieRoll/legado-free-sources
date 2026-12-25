@@ -688,6 +688,28 @@ class TrialAndGrowthTests(unittest.TestCase):
             write_json(ws / "reports/verified_sources.json", verified)
             with self.assertRaisesRegex(ValueError, "DEFAULT_VERIFIED_SHA_MISMATCH"):
                 candidates.verify_default_artifacts(ws, ws)
+        with tempfile.TemporaryDirectory() as td:
+            ws = fixture_workspace(td)
+            meta_path = ws / "dist/legado-free-text-sources.meta.json"
+            meta = json.loads(meta_path.read_text("utf-8"))
+            meta["items"][0]["source_url"] = (
+                "https://feed-user:feed-pass@feed.example/list.json"
+                "?token=SOURCE_SENTINEL#FRAG_SENTINEL"
+            )
+            write_json(meta_path, meta)
+            with self.assertRaisesRegex(ValueError, "DEFAULT_ARTIFACT_SENSITIVE_URL"):
+                candidates.verify_default_artifacts(ws, ws)
+        with tempfile.TemporaryDirectory() as td:
+            ws = fixture_workspace(td)
+            feeds_path = ws / "reports/public_feeds.json"
+            feeds = json.loads(feeds_path.read_text("utf-8"))
+            feeds["feeds"][0]["url"] = (
+                "https://feed-user:feed-pass@feed.example/list.json"
+                "?token=FEED_SENTINEL#FRAG_SENTINEL"
+            )
+            write_json(feeds_path, feeds)
+            with self.assertRaisesRegex(ValueError, "DEFAULT_ARTIFACT_SENSITIVE_URL"):
+                candidates.verify_default_artifacts(ws, ws)
 
     def test_publish_prepare_cli_with_single_daily_candidate_package(self):
         with tempfile.TemporaryDirectory() as td:

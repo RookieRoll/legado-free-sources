@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+from legado_audit.cache import ARTIFACT_SAFETY_FILES, artifact_safety_errors
 from legado_audit.rules import detect_js_unsupported
 from legado_audit.genre_filter import apply_filter, apply_female_filter
 from legado_audit.sites import site_key
@@ -203,6 +204,7 @@ def check(base_dir: Path) -> dict:
     duplicates = {k: v for k, v in keys.items() if v > 1}
     if duplicates:
         errors.append(f"duplicate normalized site keys: {duplicates}")
+    errors.extend(artifact_safety_errors(base_dir, ARTIFACT_SAFETY_FILES))
     snapshot = check_snapshot(base_dir)
     if snapshot:
         errors.extend(f"snapshot: {e}" for e in snapshot["errors"])

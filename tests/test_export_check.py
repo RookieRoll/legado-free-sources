@@ -62,6 +62,52 @@ class ExportCheckTests(unittest.TestCase):
             self.assertEqual(res["count"], 2)
             self.assertEqual(res["unique_normalized_sites"], 2)
 
+    def test_artifact_safety_rejects_dynamic_url_leaks_but_preserves_subscription_rules(self):
+        # Legitimate subscription rules may contain query templates/fragments.
+        legitimate = source("A", "https://a.example#legit-fragment")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.write_fixture(tmp, [legitimate])
+            res = check(root)
+            self.assertTrue(res["ok"], res)
+            self.assertIn("legit-fragment", (root / "dist/legado-free-text-sources.json").read_text("utf-8"))
+            meta_path = root / "dist/legado-free-text-sources.meta.json"
+            meta = json.loads(meta_path.read_text("utf-8"))
+            meta["items"][0]["source_url"] = (
+                "https://feed-user:feed-pass@feed.example/list.json"
+                "?token=ARTIFACT_QUERY_SENTINEL#ARTIFACT_FRAG_SENTINEL"
+            )
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            (root / "reports/public_feeds.json").write_text(json.dumps({
+                "feeds": [{"url": "https://feed.example/list.json?token=FEED_SECRET#FEED_FRAG"}]
+            }), encoding="utf-8")
+            (root / "reports/verification_report.md").write_text(
+                "report https://feed.example/r?token=REPORT_SECRET#REPORT_FRAG\n",
+                encoding="utf-8",
+            )
+            res = check(root)
+            self.assertFalse(res["ok"])
+            joined = " ".join(res["errors"])
+            self.assertIn("source_url contains URL credentials", joined)
+            self.assertIn("reports/public_feeds.json: contains URL query", joined)
+            self.assertIn("reports/verification_report.md: contains URL query", joined)
+            for secret in (
+                "feed-user", "feed-pass", "ARTIFACT_QUERY_SENTINEL",
+                "ARTIFACT_FRAG_SENTINEL", "FEED_SECRET", "REPORT_SECRET",
+            ):
+                self.assertNotIn(secret, joined)
+
+            # Credentials embedded in an actual exported rule URL are rejected,
+            # while ordinary query/fragment rules remain allowed.
+            bad_export = source("B", "https://user:pass@b.example/path?token=EXPORT_SECRET#frag")
+            with tempfile.TemporaryDirectory() as tmp2:
+                root2 = self.write_fixture(tmp2, [bad_export])
+                res2 = check(root2)
+                self.assertFalse(res2["ok"])
+                joined2 = " ".join(res2["errors"])
+                self.assertIn("contains URL credentials", joined2)
+                self.assertNotIn("user:pass", joined2)
+                self.assertNotIn("EXPORT_SECRET", joined2)
+
     def test_www_m_wap_prefix_duplicates_detected(self):
         with tempfile.TemporaryDirectory() as tmp:
             dup = [source("W", "https://www.example.com/a"),

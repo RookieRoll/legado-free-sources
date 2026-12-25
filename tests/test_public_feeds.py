@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from web_sources import miao_links, unpack
+from web_sources import PayloadTooLarge, miao_links, unpack
 from prepare_release import fix_sudugu
 
 
@@ -25,6 +25,17 @@ class PublicSourceTests(unittest.TestCase):
         raw = json.dumps(data).encode("utf-8-sig")
         for payload in (raw, gzip.compress(raw)):
             self.assertEqual(unpack(payload), data)
+        self.assertEqual(unpack(b"[]"), [])
+        self.assertEqual(unpack(gzip.compress(b"[]")), [])
+
+    def test_over_limit_plain_or_gzip_payload_raises_instead_of_empty_array(self):
+        over_limit = b" " * 25_000_001 + b"[]"
+        with self.assertRaises(PayloadTooLarge):
+            unpack(over_limit)
+        compressed = gzip.compress(over_limit, compresslevel=1)
+        self.assertLessEqual(len(compressed), 25_000_000)
+        with self.assertRaises(PayloadTooLarge):
+            unpack(compressed)
 
     def test_direct_search_and_pagination(self):
         rule = dict(bookSourceUrl="https://www.sudugu.org/", ruleContent={}, ruleSearch={}, ruleToc={})

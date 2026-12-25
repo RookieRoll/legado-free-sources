@@ -4,6 +4,7 @@ import re
 import unicodedata
 from urllib.parse import unquote
 
+from .cache import EXCLUSION_FLAG_KEY
 from .sites import site_key
 
 EXCLUDED = re.compile(
@@ -35,6 +36,8 @@ def excluded(source, meta):
     if apply_filter(source, meta).get("action") == "drop":
         return True
     ev = meta["evidence"]
+    if ev.get(EXCLUSION_FLAG_KEY) is True:
+        return True
     fields = [ev.get("book_title"), ev.get("book_url"), ev.get("toc_url")]
     for sample in ev["samples"]:
         fields.extend([sample.get("chapter_name"), sample.get("final_url")])
