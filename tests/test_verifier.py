@@ -2,10 +2,13 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from legado_audit import rules as audit_rules
+from legado_audit.dom import HtmlParseError
 from legado_audit.verifier import FetchResult, Verifier, VerifyConfig
 
 VALID = "青山隐隐水迢迢，少年负剑过石桥。" * 30
@@ -223,17 +226,41 @@ class VerifierTests(unittest.TestCase):
         self.assertEqual(res["status"], "passed", res)
         self.assertIsNone(res.get("error_kind"))
 
-    def test_malformed_html_input_is_pending_parse_not_internal(self):
+    def test_true_html_parse_error_is_pending_not_internal(self):
         pages = build_pages(2)
-        pages["https://example.test/book/1"] = "<![["
+        pages["https://example.test/book/1"] = '<html data-test="simulate-parse-error"></html>'
+        real_parse_html = audit_rules.parse_html
+
+        def parse_or_raise(text):
+            if "simulate-parse-error" in text:
+                raise HtmlParseError("malformed HTML markup")
+            return real_parse_html(text)
+
         v = Verifier(VerifyConfig(
             timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
             sampling_mode="random_one", sampling_seed="20261224",
         ), FakeHttp(pages))
-        res = v.verify(make_source(), "malformed-input")
+        with mock.patch.object(audit_rules, "parse_html", side_effect=parse_or_raise):
+            res = v.verify(make_source(), "malformed-input")
         self.assertEqual(res["status"], "unsupported", res)
         self.assertEqual(res["category"], "unsupported", res)
         self.assertEqual(res["reason_code"], "input_parse_error", res)
+        self.assertIsNone(res.get("error_kind"))
+
+    def test_lenient_malformed_html_stays_normal_parse_failure(self):
+        # Incomplete markup is tolerated by stdlib HTMLParser across Python
+        # patch versions; it must take the normal failed-parse path rather
+        # than being misclassified as input_parse_error or internal error.
+        pages = build_pages(2)
+        pages["https://example.test/book/1"] = "<div"
+        v = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), FakeHttp(pages))
+        res = v.verify(make_source(), "lenient-malformed-input")
+        self.assertEqual(res["status"], "failed", res)
+        self.assertNotEqual(res["reason_code"], "input_parse_error", res)
+        self.assertEqual(res["reason_code"], "toc_too_few_chapters", res)
         self.assertIsNone(res.get("error_kind"))
 
     def test_real_internal_exception_still_blocks_as_verifier_error(self):

@@ -2,6 +2,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -132,6 +133,14 @@ class RuleEngineTests(unittest.TestCase):
         self.assertEqual(serialized.count("<div>"), depth)
         self.assertEqual(serialized.count("</div>"), depth)
         self.assertIn("<span class=\"target\">正文</span>", serialized)
+
+    def test_parse_html_wraps_parser_assertion_as_input_error(self):
+        from legado_audit.dom import HtmlParseError
+        with mock.patch(
+                "legado_audit.dom._TreeBuilder.feed",
+                side_effect=AssertionError("expected name token at '<![['")):
+            with self.assertRaises(HtmlParseError):
+                parse_html("<![[")
 
 
 if __name__ == "__main__":
