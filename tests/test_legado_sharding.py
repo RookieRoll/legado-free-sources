@@ -1541,14 +1541,22 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
             self.assertEqual(download_report["downloaded"], ["shard_03"])
             self.assertEqual(len(calls), 1)
             self.assertEqual(
-                calls[0],
+                calls[0][:6],
                 [
                     "gh", "run", "download", self.RUN_ID,
                     "--repo", "RookieRoll/legado-free-sources",
-                    "--name", f"legado-full-shard-shard_03-{self.RUN_ID}-{self.RUN_ATTEMPT}-daily",
-                    "--dir", str(download_root / "shard_03"),
                 ],
             )
+            self.assertEqual(calls[0][6], "--name")
+            self.assertEqual(
+                calls[0][7],
+                f"legado-full-shard-shard_03-{self.RUN_ID}-{self.RUN_ATTEMPT}-daily",
+            )
+            self.assertEqual(calls[0][8], "--dir")
+            staging_dir = Path(calls[0][9])
+            self.assertEqual(staging_dir.parent, download_root.parent)
+            self.assertNotEqual(staging_dir, download_root / "shard_03")
+            self.assertFalse(staging_dir.exists())
             self.assertTrue((download_root / "shard_03" / "full-shard.json").is_file())
 
             # Negative: failed command, empty artifact, invalid suffix/run id and
@@ -1575,7 +1583,7 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
             self.assertFalse((tmp / "downloads-fail" / "shard_03").exists())
 
             def empty_runner(command, **kwargs):
-                Path(command[command.index("--dir") + 1]).mkdir(parents=True)
+                Path(command[command.index("--dir") + 1]).mkdir(parents=True, exist_ok=True)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
             empty_report = legado_full.download_shard_artifacts(
@@ -2088,30 +2096,40 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
             self.assertIn("shard_03", [s["shard_id"] for s in frozen2_doc["shards"]])
 
             # Fixture remote artifacts for run 2; shard_03 download fails in
-            # the middle and leaves a partial file that must never be staged.
+            # the middle after writing complete same-owner files, and cleanup
+            # refuses removal. The failed shard must still never enter the
+            # formal artifact directory and must never be verified/staged.
             remote2 = tmp / "remote2"
             self._write_shard_artifacts(remote2, plan, run2_context, frozen2_doc)
+            run2_downloads = tmp / "run2-downloads"
 
             def partial_fail_runner(command, **kwargs):
                 name = command[command.index("--name") + 1]
                 shard_id = name[len("legado-full-shard-"):].split(f"-{self.RUN_ID}-", 1)[0]
                 target = Path(command[command.index("--dir") + 1])
                 if shard_id == "shard_03":
-                    target.mkdir(parents=True, exist_ok=True)
-                    (target / "full-shard.json").write_text(
-                        '{"partial": true}\n', encoding="utf-8"
+                    shutil.copytree(
+                        remote2 / "shard_03", target, dirs_exist_ok=True,
                     )
                     return subprocess.CompletedProcess(command, 1, "", "")
-                shutil.copytree(remote2 / shard_id, target)
+                shutil.copytree(remote2 / shard_id, target, dirs_exist_ok=True)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            run2_downloads = tmp / "run2-downloads"
-            download_report = legado_full.download_shard_artifacts(
-                plan, snapshot, sha, self.UPSTREAM, frozen2_doc,
-                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
-                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
-                destination=run2_downloads, command_runner=partial_fail_runner,
-            )
+            original_rmtree = shutil.rmtree
+            staging_prefix = f".{run2_downloads.name}-shard_03-"
+
+            def refuse_staging_cleanup(path, *args, **kwargs):
+                if Path(path).name.startswith(staging_prefix):
+                    return
+                return original_rmtree(path, *args, **kwargs)
+
+            with mock.patch.object(shutil, "rmtree", refuse_staging_cleanup):
+                download_report = legado_full.download_shard_artifacts(
+                    plan, snapshot, sha, self.UPSTREAM, frozen2_doc,
+                    run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                    artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                    destination=run2_downloads, command_runner=partial_fail_runner,
+                )
             self.assertFalse(download_report["ok"])
             self.assertEqual(download_report["failed_shards"], ["shard_03"])
             self.assertEqual(
@@ -2119,6 +2137,9 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
                 ["shard_01", "shard_02", "shard_04", "shard_05"],
             )
             self.assertFalse((run2_downloads / "shard_03").exists())
+            leftover_staging = sorted(tmp.glob(staging_prefix + "*"))
+            self.assertEqual(len(leftover_staging), 1)
+            self.assertTrue(any(leftover_staging[0].rglob("full-shard.json")))
 
             # Real aggregate-job stage/verify/aggregate commands on the partial
             # download: old resume batch and four complete new shard batches are
@@ -2231,7 +2252,11 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
             def success_copy_runner(command, **kwargs):
                 name = command[command.index("--name") + 1]
                 shard_id = name[len("legado-full-shard-"):].split(f"-{self.RUN_ID}-", 1)[0]
-                shutil.copytree(remote3 / shard_id, Path(command[command.index("--dir") + 1]))
+                shutil.copytree(
+                    remote3 / shard_id,
+                    Path(command[command.index("--dir") + 1]),
+                    dirs_exist_ok=True,
+                )
                 return subprocess.CompletedProcess(command, 0, "", "")
 
             run3_downloads = tmp / "run3-downloads"
@@ -2299,6 +2324,134 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
             )
             for forbidden in ("http://", "https://", "bookSourceUrl", "fixture"):
                 self.assertNotIn(forbidden, joined)
+
+    def test_download_isolation_handles_cleanup_refusal_wrong_owner_incomplete_and_success(self):
+        snapshot, sha, plan, context = self._plan_context()
+        frozen = self._frozen(plan)
+        context_sha = hashlib.sha256(legado_full._json_bytes(context)).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            remote = tmp / "remote"
+            self._write_shard_artifacts(remote, plan, context, frozen)
+            shard03 = remote / "shard_03"
+            gate_file = next(shard03.rglob("full-batch-*.gate.json"))
+            gate_rel = gate_file.relative_to(shard03)
+            all_plan_batches = [b["batch_id"] for b in plan["batches"]]
+            shard03_batches = next(
+                item["batches"] for item in frozen["shards"] if item["shard_id"] == "shard_03"
+            )
+
+            def make_runner(mode):
+                def runner(command, **kwargs):
+                    name = command[command.index("--name") + 1]
+                    shard_id = name[len("legado-full-shard-"):].split(f"-{self.RUN_ID}-", 1)[0]
+                    target = Path(command[command.index("--dir") + 1])
+                    source = remote / shard_id
+                    if shard_id == "shard_03":
+                        if mode in ("complete_fail", "incomplete_fail", "incomplete_ok"):
+                            source = shard03
+                        elif mode in ("wrong_owner_fail", "wrong_owner_ok"):
+                            source = remote / "shard_02"
+                    shutil.copytree(source, target, dirs_exist_ok=True)
+                    if shard_id == "shard_03" and mode in ("incomplete_fail", "incomplete_ok"):
+                        (target / gate_rel).unlink()
+                    failed = shard_id == "shard_03" and mode.endswith("_fail")
+                    return subprocess.CompletedProcess(command, 1 if failed else 0, "", "")
+                return runner
+
+            for mode in ("complete_fail", "wrong_owner_fail", "incomplete_fail"):
+                with self.subTest(mode=mode):
+                    dest = tmp / f"dest-{mode}"
+                    prefix = f".{dest.name}-shard_03-"
+                    original_rmtree = shutil.rmtree
+
+                    def refuse(path, *args, **kwargs):
+                        if Path(path).name.startswith(prefix):
+                            return
+                        return original_rmtree(path, *args, **kwargs)
+
+                    with mock.patch.object(shutil, "rmtree", refuse):
+                        report = legado_full.download_shard_artifacts(
+                            plan, snapshot, sha, self.UPSTREAM, frozen,
+                            run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                            artifact_suffix="-daily",
+                            repository="RookieRoll/legado-free-sources",
+                            destination=dest, command_runner=make_runner(mode),
+                        )
+                    self.assertFalse(report["ok"])
+                    self.assertEqual(report["failed_shards"], ["shard_03"])
+                    self.assertEqual(
+                        sorted(report["downloaded"]), ["shard_01", "shard_02"]
+                    )
+                    self.assertFalse((dest / "shard_03").exists())
+                    leftovers = sorted(tmp.glob(prefix + "*"))
+                    self.assertEqual(len(leftovers), 1)
+                    self.assertTrue(any(leftovers[0].rglob("full-batch-*.json")))
+                    stage = legado_full.stage_shard_artifacts(
+                        plan, snapshot, sha, self.UPSTREAM, context, frozen,
+                        dest, tmp / f"docs-{mode}", tmp / f"batches-{mode}",
+                        expected_apk_manifest_sha256=self.APK_SHA,
+                        context_sha256=context_sha,
+                    )
+                    self.assertFalse(stage["ok"])
+                    self.assertEqual(stage["missing_shards"], ["shard_03"])
+                    self.assertEqual(stage["missing_batches"], shard03_batches)
+                    self.assertNotIn("shard_03", stage["staged_shards"])
+                    self.assertFalse(any(
+                        (tmp / f"batches-{mode}" / f"full-batch-{bid}.json").exists()
+                        for bid in shard03_batches
+                    ))
+
+            # If a nominally successful download contains wrong-owner or
+            # incomplete proof, staging still rejects it strictly.
+            wrong_dest = tmp / "dest-wrong-owner-ok"
+            wrong_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, frozen,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=wrong_dest, command_runner=make_runner("wrong_owner_ok"),
+            )
+            self.assertTrue(wrong_report["ok"])
+            with self.assertRaisesRegex(ValueError, "SHARD_ARTIFACT_OWNER_MISMATCH"):
+                legado_full.stage_shard_artifacts(
+                    plan, snapshot, sha, self.UPSTREAM, context, frozen,
+                    wrong_dest, tmp / "docs-wrong-ok", tmp / "batches-wrong-ok",
+                    expected_apk_manifest_sha256=self.APK_SHA,
+                    context_sha256=context_sha,
+                )
+            bad_dest = tmp / "dest-incomplete-ok"
+            bad_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, frozen,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=bad_dest, command_runner=make_runner("incomplete_ok"),
+            )
+            self.assertTrue(bad_report["ok"])
+            with self.assertRaisesRegex(ValueError, "SHARD_BATCH_PROOF_INCOMPLETE"):
+                legado_full.stage_shard_artifacts(
+                    plan, snapshot, sha, self.UPSTREAM, context, frozen,
+                    bad_dest, tmp / "docs-bad-ok", tmp / "batches-bad-ok",
+                    expected_apk_manifest_sha256=self.APK_SHA,
+                    context_sha256=context_sha,
+                )
+
+            ok_dest = tmp / "dest-ok"
+            ok_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, frozen,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=ok_dest, command_runner=make_runner("complete_ok"),
+            )
+            self.assertTrue(ok_report["ok"])
+            self.assertEqual(sorted(ok_report["downloaded"]), ["shard_01", "shard_02", "shard_03"])
+            ok_stage = legado_full.stage_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, context, frozen,
+                ok_dest, tmp / "docs-ok", tmp / "batches-ok",
+                expected_apk_manifest_sha256=self.APK_SHA,
+                context_sha256=context_sha,
+            )
+            self.assertTrue(ok_stage["ok"])
+            self.assertEqual(sorted(ok_stage["staged_batches"]), sorted(all_plan_batches))
 
     def test_publish_gate_proof_binds_expected_run_commit_plan_and_shared_apk(self):
         with tempfile.TemporaryDirectory() as td:

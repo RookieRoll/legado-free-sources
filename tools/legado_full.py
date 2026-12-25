@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2284,11 +2285,25 @@ def download_shard_artifacts(
         target = destination / item["directory"]
         if target.exists():
             raise ValueError("SHARD_DOWNLOAD_TARGET_EXISTS: " + item["shard_id"])
+        try:
+            # Download outside the formal artifacts directory so a failed
+            # download can never be staged even if cleanup fails.
+            staging = Path(tempfile.mkdtemp(
+                prefix=f".{destination.name}-{item['shard_id']}-",
+                dir=str(destination.parent),
+            ))
+        except OSError:
+            specs["failed_shards"].append(item["shard_id"])
+            specs["failures"].append({
+                "shard_id": item["shard_id"],
+                "error": "SHARD_DOWNLOAD_STAGING_FAILED",
+            })
+            continue
         command = [
             "gh", "run", "download", str(run_id),
             "--repo", repository,
             "--name", item["artifact_name"],
-            "--dir", str(target),
+            "--dir", str(staging),
         ]
         failure = None
         try:
@@ -2301,13 +2316,33 @@ def download_shard_artifacts(
         else:
             if completed.returncode != 0:
                 failure = "SHARD_DOWNLOAD_FAILED"
-            elif not target.is_dir() or not any(target.iterdir()):
+            elif not staging.is_dir() or not any(staging.iterdir()):
                 failure = "SHARD_DOWNLOAD_EMPTY_ARTIFACT"
         if failure:
-            # Never stage partial files from an interrupted/failed download.
-            shutil.rmtree(target, ignore_errors=True)
+            # Best-effort cleanup only; correctness does not depend on it.
+            shutil.rmtree(staging, ignore_errors=True)
             specs["failed_shards"].append(item["shard_id"])
             specs["failures"].append({"shard_id": item["shard_id"], "error": failure})
+            continue
+        if target.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+            specs["failed_shards"].append(item["shard_id"])
+            specs["failures"].append({
+                "shard_id": item["shard_id"],
+                "error": "SHARD_DOWNLOAD_TARGET_EXISTS",
+            })
+            continue
+        try:
+            # Same-parent atomic move: only a successful non-empty download
+            # becomes visible in the formal shard directory.
+            os.replace(staging, target)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+            specs["failed_shards"].append(item["shard_id"])
+            specs["failures"].append({
+                "shard_id": item["shard_id"],
+                "error": "SHARD_DOWNLOAD_PUBLISH_FAILED",
+            })
             continue
         specs["downloaded"].append(item["shard_id"])
     specs["destination"] = str(destination)
