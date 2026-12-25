@@ -575,13 +575,23 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / "results.json"
     cache = {}
+    loaded_changed = False
     if cache_path.exists() and not refresh:
         try:
             loaded = json.loads(cache_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                cache = loaded
+                for cid, entry in loaded.items():
+                    if not isinstance(entry, dict):
+                        loaded_changed = True
+                        continue
+                    cleaned = sanitize_cached_result(entry)
+                    if cleaned != entry:
+                        loaded_changed = True
+                    if cleaned:
+                        cache[cid] = cleaned
         except Exception:
             cache = {}
+            loaded_changed = False
     lock = threading.Lock()
     results = {}
     cached_reused = 0
@@ -607,7 +617,7 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
                              failure_cooldown=config.failure_cooldown)
     pending_by_id = {r["candidate_id"]: r for r in pending}
     last_save = [0.0]
-    cache_dirty = [False]
+    cache_dirty = [loaded_changed]
 
     def save_cache(force: bool = False):
         if not cache_dirty[0]:
@@ -617,7 +627,12 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
             return
         tmp = cache_path.with_suffix(".json.tmp")
         try:
-            tmp.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")),
+            safe_cache = {
+                cid: sanitize_cached_result(entry)
+                for cid, entry in cache.items()
+                if isinstance(entry, dict)
+            }
+            tmp.write_text(json.dumps(safe_cache, ensure_ascii=False, separators=(",", ":")),
                            encoding="utf-8")
             for attempt in range(5):
                 try:

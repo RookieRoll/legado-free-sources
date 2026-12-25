@@ -707,6 +707,10 @@ def _scan_cache_fresh(old_scan, repo_meta: dict, *,
         return False
     if old_scan.get("status") not in ("sources_found", "no_sources_found"):
         return False
+    # A scan with failed files or partial reasons is not a clean reusable
+    # result even when it found some sources or is still inside its TTL.
+    if old_scan.get("failures") or old_scan.get("partial_reasons"):
+        return False
     repo = repo_meta.get("full_name") or ""
     if old_scan.get("repo") != repo:
         return False
@@ -1443,7 +1447,9 @@ def discover(base_dir: str = ".", refresh: bool = False, max_new_repos: int = 0,
                         for path in sorted(p for p in keep_paths if isinstance(p, str))
                         if (fn, path) in extracted_by_key
                     }
-            if result.get("files_ok"):
+                # Persist deletions from a completed rescan even when the new
+                # result has files_ok=0 (for example a repo now empty): the
+                # downstream build reads extracted_sources.json from disk.
                 _save_extracted(root, extracted_by_key)
             time.sleep(TARBALL_SLEEP_SEC if result.get("method") == "codeload_tarball" else 0.05)
         _atomic_write_json(sp, result)

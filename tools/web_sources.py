@@ -23,6 +23,11 @@ from legado_audit.verifier import (
     HostCircuitBreaker, HostRateLimiter, HttpClient, Verifier, VerifyConfig,
 )
 
+_FEED_FAILURE_OUTCOMES = frozenset({
+    "request_failed", "truncated", "decode_error", "parse_error", "invalid_shape",
+})
+_FEED_OK_OUTCOMES = frozenset({"ok", "empty"})
+
 FEEDS = [
     "https://bitbucket.org/xiu2/yuedu/raw/master/shuyuan",
     "https://shuyuan.nyasama.cc/shuyuan/665afdacc506a084c87c207f9d9ad4ec.json",
@@ -48,21 +53,58 @@ UNSAFE = re.compile(r"(?i)@js:|<js>|javascript:|bearer |authorization|access_tok
 SKIP = re.compile(r"(?i)漫画|有声|影视|广播剧|听书|视频|音乐|付费|试看|试读|音频|短剧|图源|图片|写真|\bVIP\b|福利|黄[色网]|H漫|禁书|黄站|色文|H书|小黄|黄网|肉屋|禁忌|乱伦|情色|成人|无码|番号")
 
 
-def miao_links(client):
+def _miao_directory(client):
+    """Fetch and parse the dynamic miao directory with explicit outcomes."""
+    result = {
+        "ok": False, "outcome": "", "links": {},
+        "status": None, "error_type": "", "truncated": False, "size": 0,
+    }
+    try:
+        response = client.fetch(MIAO_INDEX_URL)
+    except Exception as exc:
+        result.update(outcome="request_failed", error_type=type(exc).__name__)
+        return result
+    result["status"] = getattr(response, "status", None)
+    result["error_type"] = getattr(response, "error_type", "") or ""
+    result["truncated"] = bool(getattr(response, "truncated", False))
+    result["size"] = len(getattr(response, "body", b"") or b"")
+    if not getattr(response, "ok", True):
+        result["outcome"] = "request_failed"
+        if not result["error_type"]:
+            result["error_type"] = "request_failed"
+        return result
+    if result["truncated"]:
+        result["outcome"] = "truncated"
+        result["error_type"] = "truncated"
+        return result
+    try:
+        text = response.text
+        if not isinstance(text, str):
+            raise UnicodeError("directory text unavailable")
+    except Exception as exc:
+        result.update(outcome="decode_error", error_type=type(exc).__name__)
+        return result
     import html
-    url = MIAO_INDEX_URL
-    response = client.fetch(url)
     pattern = r"""<h1[^>]*>([^<]+)</h1>|href=["']yuedu://booksource/importonline\?src=([^"']+)"""
     links = {}
     title = ""
-    for heading, target in re.findall(pattern, response.text, re.I):
+    for heading, target in re.findall(pattern, text, re.I):
         if heading:
             title = html.unescape(heading.strip())
         elif target.startswith("https://"):
             links[html.unescape(target)] = title
     if not links:
+        result["outcome"] = "no_links"
+        return result
+    result.update(ok=True, outcome="ok", links=links)
+    return result
+
+
+def miao_links(client):
+    result = _miao_directory(client)
+    if not result.get("ok"):
         raise ValueError("No book-source import links found")
-    return links
+    return result["links"]
 
 
 def unpack(data):
@@ -101,26 +143,96 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
                             failure_cooldown=failure_cooldown)
     requests_before = getattr(client, "request_count", 0)
     records, audit = [], []
-    links = miao_links(client) if group == "miao" else dict.fromkeys(FEEDS, "")
-    for url, heading in links.items():
+    directory = _miao_directory(client) if group == "miao" else None
+    if group == "miao" and not directory.get("ok"):
+        # A failed dynamic directory is a channel-level failure.  Clear this
+        # run's intermediates atomically so stale prior records cannot survive.
+        _atomic_write_json(feeds_path, [])
+        _atomic_write_json(records_path, [])
+        return {
+            "group": group, "ok": False, "cached": False, "list_refreshed": False,
+            "directory_ok": False,
+            "directory_outcome": directory.get("outcome") or "directory_failed",
+            "directory_status": directory.get("status"),
+            "directory_error_type": directory.get("error_type") or "",
+            "requests": getattr(client, "request_count", 0) - requests_before,
+            "feeds": 0, "records": 0, "ok_feeds": 0, "empty_feeds": 0,
+            "failed_feeds": 0, "excluded_feeds": 0, "attempted_feeds": 0,
+            "failed_feeds_request": 0, "failed_feeds_truncated": 0,
+            "failed_feeds_decode": 0, "failed_feeds_parse": 0,
+            "failed_feeds_invalid_shape": 0,
+            "failed_directories": 1,
+            "failure_counts": {
+                "directory_" + str(directory.get("outcome") or "failed"): 1
+            },
+            "elapsed_sec": round(time.monotonic() - started, 3),
+        }
+    links = directory["links"] if group == "miao" else dict.fromkeys(FEEDS, "")
+    failure_counts = {}
+    for feed_index, (url, heading) in enumerate(links.items(), 1):
         if "漫画" in heading or flagged(heading):
-            audit.append(dict(url=url, title=heading, status="excluded", count=0))
+            audit.append(dict(
+                url=url, title=heading, status="excluded", error_type="",
+                count=0, outcome="excluded",
+                retrieved_at=datetime.now(timezone.utc).isoformat(),
+                truncated=False, size=0,
+            ))
             continue
-        res = client.fetch(url)
-        try:
-            rows = unpack(res.body) if res.ok and not res.truncated else []
-        except (UnicodeError, ValueError, OSError, EOFError):
-            rows = []
-        if not isinstance(rows, list):
-            rows = []
-        accepted = [source for source in rows if isinstance(source, dict)]
         ts = datetime.now(timezone.utc).isoformat()
-        audit.append(dict(url=url, title=heading, status=res.status,
-                          error_type=getattr(res, "error_type", ""),
-                          count=len(accepted), retrieved_at=ts,
-                          truncated=bool(getattr(res, "truncated", False)),
-                          size=len(getattr(res, "body", b"") or b"")))
-        print(url, res.status, len(accepted), flush=True)
+        outcome = ""
+        error_type = ""
+        rows = []
+        status = None
+        truncated = False
+        size = 0
+        try:
+            res = client.fetch(url)
+        except Exception as exc:
+            res = None
+            outcome = "request_failed"
+            error_type = type(exc).__name__
+        if res is not None:
+            status = getattr(res, "status", None)
+            error_type = getattr(res, "error_type", "") or ""
+            truncated = bool(getattr(res, "truncated", False))
+            body = getattr(res, "body", b"") or b""
+            size = len(body)
+            if not getattr(res, "ok", True):
+                outcome = "request_failed"
+                if not error_type:
+                    error_type = "request_failed"
+            elif truncated or size > 25_000_000:
+                outcome = "truncated"
+                error_type = error_type or "truncated"
+            else:
+                try:
+                    parsed_rows = unpack(body)
+                except (UnicodeError, OSError, EOFError) as exc:
+                    outcome = "decode_error"
+                    error_type = type(exc).__name__
+                except (ValueError, TypeError) as exc:
+                    outcome = "parse_error"
+                    error_type = type(exc).__name__
+                else:
+                    if not isinstance(parsed_rows, list):
+                        outcome = "invalid_shape"
+                        error_type = "invalid_shape"
+                    else:
+                        rows = parsed_rows
+                        outcome = "empty" if not rows else "ok"
+        if outcome in _FEED_FAILURE_OUTCOMES:
+            rows = []
+            failure_counts[outcome] = failure_counts.get(outcome, 0) + 1
+        accepted = [source for source in rows if isinstance(source, dict)] \
+            if outcome not in _FEED_FAILURE_OUTCOMES else []
+        audit.append(dict(url=url, title=heading, status=status,
+                          error_type=error_type,
+                          count=len(accepted), outcome=outcome, retrieved_at=ts,
+                          truncated=truncated, size=size))
+        # Never print dynamic feed URLs (miao directory URLs may carry tokens).
+        print("feed", feed_index, outcome, len(accepted), flush=True)
+        if outcome in _FEED_FAILURE_OUTCOMES:
+            continue
         for idx, source in enumerate(rows):
             if not isinstance(source, dict):
                 continue
@@ -133,12 +245,33 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
     # retried on the next scheduled run.
     _atomic_write_json(feeds_path, audit)
     _atomic_write_json(records_path, records)
-    return {"group": group, "cached": False, "list_refreshed": True,
+    ok_feeds = sum(1 for item in audit if item.get("outcome") in _FEED_OK_OUTCOMES)
+    empty_feeds = sum(1 for item in audit if item.get("outcome") == "empty")
+    failed_feeds = sum(1 for item in audit if item.get("outcome") in _FEED_FAILURE_OUTCOMES)
+    excluded_feeds = sum(1 for item in audit if item.get("outcome") == "excluded")
+    attempted_feeds = len(audit) - excluded_feeds
+    directory_ok = bool(directory.get("ok")) if group == "miao" else True
+    # A channel fails only when its required directory failed or every
+    # attempted feed failed.  Valid empty arrays count as success; single feed
+    # failures are counted and retried next week without discarding good feeds.
+    channel_ok = bool(directory_ok and (attempted_feeds == 0 or ok_feeds > 0))
+    return {"group": group, "ok": channel_ok, "cached": False,
+            "list_refreshed": bool(directory_ok),
+            "directory_ok": directory_ok,
+            "directory_outcome": (directory.get("outcome") if directory else "ok"),
             "requests": getattr(client, "request_count", 0) - requests_before,
             "feeds": len(audit), "records": len(records),
-            "ok_feeds": sum(1 for item in audit if item.get("status") == 200),
-            "failed_feeds": sum(1 for item in audit
-                                if item.get("status") not in (200, "excluded")),
+            "ok_feeds": ok_feeds, "empty_feeds": empty_feeds,
+            "failed_feeds": failed_feeds, "excluded_feeds": excluded_feeds,
+            "attempted_feeds": attempted_feeds,
+            "failed_feeds_request": failure_counts.get("request_failed", 0),
+            "failed_feeds_truncated": failure_counts.get("truncated", 0),
+            "failed_feeds_decode": failure_counts.get("decode_error", 0),
+            "failed_feeds_parse": failure_counts.get("parse_error", 0)
+                                  + failure_counts.get("invalid_shape", 0),
+            "failed_feeds_invalid_shape": failure_counts.get("invalid_shape", 0),
+            "failed_directories": 0,
+            "failure_counts": failure_counts,
             "elapsed_sec": round(time.monotonic() - started, 3)}
 
 
@@ -150,7 +283,6 @@ def collect_all(base_dir=".", groups=("web", "miao"), workers=2,
     breaker = HostCircuitBreaker(failure_threshold, failure_cooldown)
     started = time.monotonic()
     results = {}
-    errors = []
     with ThreadPoolExecutor(max_workers=max(1, min(int(workers), len(groups) or 1))) as pool:
         futures = {
             pool.submit(collect, group, base_dir,
@@ -161,18 +293,52 @@ def collect_all(base_dir=".", groups=("web", "miao"), workers=2,
         }
         for future, group in futures.items():
             try:
-                results[group] = future.result()
+                item = future.result()
+                if not isinstance(item, dict):
+                    item = {"group": group, "ok": False, "cached": False,
+                            "list_refreshed": False, "error_code": "INVALID_COLLECT_RESULT"}
+                results[group] = item
             except Exception as exc:
-                errors.append((group, exc))
-    if errors:
-        raise errors[0][1]
+                # Keep structured per-channel failure data; never include the
+                # exception text (it may contain a dynamic URL).
+                results[group] = {
+                    "group": group, "ok": False, "cached": False,
+                    "list_refreshed": False,
+                    "directory_ok": False if group == "miao" else True,
+                    "directory_outcome": "exception",
+                    "requests": 0, "records": 0, "feeds": 0,
+                    "ok_feeds": 0, "empty_feeds": 0, "failed_feeds": 0,
+                    "failed_feeds_request": 0, "failed_feeds_truncated": 0,
+                    "failed_feeds_decode": 0, "failed_feeds_parse": 0,
+                    "failed_directories": 1 if group == "miao" else 0,
+                    "failure_counts": {},
+                    "error_code": type(exc).__name__.upper(),
+                }
+    failed_groups = sorted(
+        str(group) for group, item in results.items() if not item.get("ok", True)
+    )
+
+    def total(key):
+        return sum(int(item.get(key) or 0) for item in results.values())
+
     return {
+        "ok": not failed_groups,
+        "failed_groups": failed_groups,
         "groups": results,
-        "requests": sum(int(item.get("requests") or 0) for item in results.values()),
-        "records": sum(int(item.get("records") or 0) for item in results.values()),
+        "requests": total("requests"),
+        "records": total("records"),
         "cached_groups": 0,
-        "refreshed_groups": sum(1 for item in results.values() if item.get("list_refreshed")),
-        "failed_feeds": sum(int(item.get("failed_feeds") or 0) for item in results.values()),
+        "refreshed_groups": sum(1 for item in results.values()
+                                if item.get("list_refreshed")),
+        "feeds": total("feeds"),
+        "ok_feeds": total("ok_feeds"),
+        "empty_feeds": total("empty_feeds"),
+        "failed_feeds": total("failed_feeds"),
+        "failed_feeds_request": total("failed_feeds_request"),
+        "failed_feeds_truncated": total("failed_feeds_truncated"),
+        "failed_feeds_decode": total("failed_feeds_decode"),
+        "failed_feeds_parse": total("failed_feeds_parse"),
+        "failed_directories": total("failed_directories"),
         "elapsed_sec": round(time.monotonic() - started, 3),
     }
 
@@ -242,6 +408,7 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
     audit = analysis["audit"]
     saved = cache_dir / "attempts.jsonl"
     finished = set()
+    existing_attempt_lines = []
     if saved.exists() and reuse:
         now_epoch = time.time()
         for line in saved.read_text("utf8").splitlines():
@@ -251,28 +418,38 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
                 continue
             if not isinstance(rows, dict):
                 continue
+            clean_rows = {}
             for cid, cached in rows.items():
-                if cid not in audit or not isinstance(cached, dict):
+                if not isinstance(cached, dict):
                     continue
-                if cached.get("site_key") != audit[cid]["site_key"]:
+                clean_cached = sanitize_cached_result(cached)
+                if not clean_cached:
+                    continue
+                clean_rows[cid] = clean_cached
+                if cid not in audit:
+                    continue
+                if clean_cached.get("site_key") != audit[cid]["site_key"]:
                     continue
                 src = source_by_id.get(cid)
                 if not isinstance(src, dict):
                     continue
                 if not cache_entry_fresh(
-                    cached, rule_sha256=rule_digest(src), config_sha256=web_config_sig,
+                    clean_cached, rule_sha256=rule_digest(src), config_sha256=web_config_sig,
                     max_age_seconds=max_age_seconds, now_epoch=now_epoch,
                 ):
                     continue
-                clean = sanitize_cached_result(cached)
                 for field in (
                     "status", "category", "reason_code", "reason", "access_path",
                     "steps", "evidence", "started_at", "elapsed_sec", "http_stats",
                 ):
-                    if field in clean:
-                        audit[cid][field] = clean[field]
+                    if field in clean_cached:
+                        audit[cid][field] = clean_cached[field]
                 audit[cid]["cache_reused"] = True
                 finished.add(cid)
+            if clean_rows:
+                existing_attempt_lines.append(
+                    json.dumps(clean_rows, ensure_ascii=False)
+                )
     log_lock = threading.Lock()
     attempted = [0]
 
@@ -323,8 +500,14 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
 
     from concurrent.futures import as_completed
     with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool, saved.open(
-        "a" if reuse else "w", encoding="utf8"
+        "w", encoding="utf8"
     ) as log:
+        # Rewrite previously loaded rows sanitized (also drops any legacy
+        # unsanitized row) before appending this run's new attempts.
+        for line in existing_attempt_lines:
+            log.write(line + "\n")
+        if existing_attempt_lines:
+            log.flush()
         futures = [
             pool.submit(run, g) for g in jobs
             if not all(r["candidate_id"] in finished for r in g)

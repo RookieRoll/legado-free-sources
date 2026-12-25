@@ -856,11 +856,34 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830", weekly)
         self.assertNotIn("cache/probe", weekly)
         self.assertNotIn("cache/web/review.json", weekly)
-        # Feed lists/records are refreshed every run and must not ride along in
-        # the cross-run cache; only sanitized rule-level attempts are cached.
+        # Cross-run cache is a minimal safe allowlist: sanitized rule-level
+        # pre-screen results only. Feed lists/records, raw extracted rules,
+        # repo scan metadata, tree/search caches and raw probe payloads must
+        # never ride along; missing safe data falls back to rescan/reverify.
+        self.assertEqual(
+            tuple(weekly_mod.SAFE_CACHE_PATHS),
+            ("cache/verification/results.json", "cache/web/attempts.jsonl"),
+        )
         for excluded in ("web-feeds.json", "web-records.json", "web-cache-meta.json",
-                         "miao-feeds.json", "miao-records.json", "miao-cache-meta.json"):
+                         "miao-feeds.json", "miao-records.json", "miao-cache-meta.json",
+                         "cache/discovery/extracted_sources.json",
+                         "cache/discovery/repo_scans", "cache/discovery/tree_cache.json",
+                         "cache/discovery/github_search.json", "cache/probe"):
             self.assertNotIn(excluded, weekly)
+        # Cache is saved only after the final validation and candidate upload
+        # succeed; a failed weekly run never persists cache state.
+        self.assertLess(
+            weekly.index("Run staged weekly collection with sanitized progress"),
+            weekly.index("Validate candidate export and tests"),
+        )
+        self.assertLess(
+            weekly.index("Validate candidate export and tests"),
+            weekly.index("Upload fixed-whitelist weekly candidate for publisher"),
+        )
+        self.assertLess(
+            weekly.index("Upload fixed-whitelist weekly candidate for publisher"),
+            weekly.index("Save sanitized weekly cache"),
+        )
         save_step = weekly.split("Save sanitized weekly cache", 1)[1]
         self.assertIn("if: success() && steps.weekly-cache-restore.outputs.cache-hit != 'true'", save_step)
         cache_hash = (
@@ -870,14 +893,16 @@ class WorkflowContractTests(unittest.TestCase):
         )
         # Restore-keys never cross branch/tool-hash boundaries, and each
         # successful run saves an immutable run-scoped key so expired TTL
-        # entries can be replaced by fresh ones.
+        # entries can be replaced by fresh ones.  v2 avoids restoring legacy
+        # v1 archives that contained raw rules/extracted payloads.
+        self.assertNotIn("legado-weekly-safe-v1-", weekly)
         self.assertIn(
-            "key: legado-weekly-safe-v1-${{ github.ref_name }}-" + cache_hash
+            "key: legado-weekly-safe-v2-${{ github.ref_name }}-" + cache_hash
             + "-${{ github.run_id }}-${{ github.run_attempt }}",
             weekly,
         )
         self.assertIn(
-            "restore-keys: |\n            legado-weekly-safe-v1-${{ github.ref_name }}-"
+            "restore-keys: |\n            legado-weekly-safe-v2-${{ github.ref_name }}-"
             + cache_hash + "-\n",
             weekly,
         )
@@ -887,7 +912,7 @@ class WorkflowContractTests(unittest.TestCase):
         restore_keys = re.findall(r"(?m)^            (legado-weekly-safe-[^\n]+)$", restore)
         self.assertEqual(len(restore_keys), 1)
         self.assertTrue(restore_keys[0].startswith(
-            "legado-weekly-safe-v1-${{ github.ref_name }}-" + cache_hash + "-"
+            "legado-weekly-safe-v2-${{ github.ref_name }}-" + cache_hash + "-"
         ))
         for step_name in ("Restore sanitized weekly cache", "Save sanitized weekly cache"):
             block = weekly.split(step_name, 1)[1]

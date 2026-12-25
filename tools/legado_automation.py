@@ -631,7 +631,7 @@ def strict_web_candidates(base_dir: Path) -> dict[str, Any]:
             reason = "LATE_CHAPTER_NOT_SAMPLED"
         elif len({sample.get("sha256") for sample in samples}) < 2:
             reason = "READING_SAMPLES_NOT_DISTINCT"
-        elif len({sample.get("final_url") for sample in samples}) < 2:
+        elif len({sample.get("final_url_sha256") or sample.get("final_url") for sample in samples}) < 2:
             reason = "READING_URLS_NOT_DISTINCT"
         if reason:
             rejected.append({"candidate_id": cid, "reason": reason})

@@ -134,15 +134,11 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
-            cache/discovery/github_search.json
-            cache/discovery/extracted_sources.json
-            cache/discovery/tree_cache.json
-            cache/discovery/repo_scans
             cache/verification/results.json
             cache/web/attempts.jsonl
-          key: legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: legado-weekly-safe-v2-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-
+            legado-weekly-safe-v2-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-
 
       - name: Offline tests before incremental channels
         run: |
@@ -176,19 +172,6 @@ jobs:
           path: automation-output/weekly-progress.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Save sanitized weekly cache
-        if: success() && steps.weekly-cache-restore.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            cache/discovery/github_search.json
-            cache/discovery/extracted_sources.json
-            cache/discovery/tree_cache.json
-            cache/discovery/repo_scans
-            cache/verification/results.json
-            cache/web/attempts.jsonl
-          key: legado-weekly-safe-v1-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Validate candidate export and tests
         run: |
           set -euo pipefail
@@ -214,6 +197,15 @@ jobs:
             automation-output/candidate-source/meta.json
           if-no-files-found: error
           retention-days: 1
+      - name: Save sanitized weekly cache
+        if: success() && steps.weekly-cache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            cache/verification/results.json
+            cache/web/attempts.jsonl
+          key: legado-weekly-safe-v2-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   monthly-history:
     name: Monthly repo-reproducible history recheck preparation (read-only, partial coverage explicit)

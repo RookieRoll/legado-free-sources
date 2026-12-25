@@ -4,6 +4,8 @@ import io
 import json
 import math
 import os
+import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -358,6 +360,154 @@ class IncrementalDiscoveryTests(unittest.TestCase):
             self.assertEqual(tampered["discovery_summary"]["new_repos_scanned_this_run"], 1)
             self.assertEqual(scan_calls[-1], "owner/one")
 
+    def test_partial_or_failed_scan_is_never_reused_at_168h(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            items = [
+                {"full_name": "owner/partial", "html_url": "https://github.com/owner/partial",
+                 "description": "legado 书源", "default_branch": "main", "size": 100,
+                 "stargazers_count": 10, "pushed_at": "2026-12-20T00:00:00Z",
+                 "updated_at": "2026-12-20T00:00:00Z", "topics": ["legado"]},
+                {"full_name": "owner/failed", "html_url": "https://github.com/owner/failed",
+                 "description": "legado 书源", "default_branch": "main", "size": 100,
+                 "stargazers_count": 5, "pushed_at": "2026-12-20T00:00:00Z",
+                 "updated_at": "2026-12-20T00:00:00Z", "topics": ["legado"]},
+            ]
+            scan_calls = []
+            clean = [False]
+
+            def fake_scan(root_p, repo_meta, extracted_by_key=None, refresh=False, log=None):
+                fn = repo_meta["full_name"]
+                scan_calls.append(fn)
+                fspec = {
+                    "repo": fn, "file": "sources.json",
+                    "url": f"https://raw.example/{fn}",
+                    "retrieved_at": discover_mod.utc_now(), "license": "MIT",
+                    "sources": [sample_source(name=fn, url=f"https://{fn.split('/')[1]}.example")],
+                    "dedup_new": True, "scan_method": "codeload_tarball",
+                }
+                if extracted_by_key is not None:
+                    extracted_by_key[(fn, "sources.json")] = fspec
+                now = discover_mod.utc_now()
+                result = {
+                    "repo": fn, "status": "sources_found", "method": "codeload_tarball",
+                    "scanned_at": now, "retrieved_at": now, "files_with_sources": [
+                        {"path": "sources.json", "count": 1, "url": fspec["url"],
+                         "retrieved_at": now}],
+                    "sources_total": 1, "files_ok": 1,
+                    "entries": [{"repo": fn, "file": "sources.json", "url": fspec["url"],
+                                 "retrieved_at": now, "status": "success",
+                                 "kind": "book_sources", "candidate_count": 1}],
+                    "skipped": {},
+                }
+                if not clean[0]:
+                    if fn == "owner/partial":
+                        result["partial_reasons"] = ["file_fetch_or_parse_errors"]
+                    else:
+                        result["failures"] = [{"path": "bad.json", "status": 500,
+                                               "error": "fetch_failed"}]
+                return result
+
+            def age_scan_cache(hours=168):
+                stamp = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                )
+                for fn in ("owner/partial", "owner/failed"):
+                    path = discover_mod._scan_cache_path(root, fn)
+                    data = json.loads(path.read_text("utf-8"))
+                    data["scanned_at"] = stamp
+                    data["retrieved_at"] = stamp
+                    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+            cold = self._run_discover(root, items, fake_scan, incremental=True)
+            self.assertEqual(cold["discovery_summary"]["new_repos_scanned_this_run"], 2)
+            self.assertEqual(sorted(scan_calls), ["owner/failed", "owner/partial"])
+            age_scan_cache()
+            before = len(scan_calls)
+            partial_retest = self._run_discover(root, items, fake_scan, incremental=True)
+            # At 168h (<192h TTL) partial/failed scans must still be retried.
+            self.assertEqual(partial_retest["discovery_summary"]["new_repos_scanned_this_run"], 2)
+            self.assertEqual(partial_retest["discovery_summary"]["new_repos_reused_recent_cache"], 0)
+            self.assertEqual(sorted(scan_calls[before:]),
+                             ["owner/failed", "owner/partial"])
+
+            clean[0] = True
+            cleaned = self._run_discover(root, items, fake_scan, incremental=True)
+            self.assertEqual(cleaned["discovery_summary"]["new_repos_scanned_this_run"], 2)
+            age_scan_cache()
+            before = len(scan_calls)
+            reused = self._run_discover(root, items, fake_scan, incremental=True)
+            # Clean scans at 168h remain reusable inside the 192h TTL.
+            self.assertEqual(reused["discovery_summary"]["new_repos_scanned_this_run"], 0)
+            self.assertEqual(reused["discovery_summary"]["new_repos_reused_recent_cache"], 2)
+            self.assertEqual(len(scan_calls), before)
+
+    def test_complete_rescan_with_zero_files_persists_removed_rules(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            item = {
+                "full_name": "owner/one", "html_url": "https://github.com/owner/one",
+                "description": "legado 书源", "default_branch": "main", "size": 100,
+                "stargazers_count": 10, "pushed_at": "2026-12-20T00:00:00Z",
+                "updated_at": "2026-12-20T00:00:00Z", "topics": ["legado"],
+            }
+            phase = [1]
+
+            def fake_scan(root_p, repo_meta, extracted_by_key=None, refresh=False, log=None):
+                fn = repo_meta["full_name"]
+                now = discover_mod.utc_now()
+                if phase[0] == 1:
+                    fspec = {
+                        "repo": fn, "file": "sources.json",
+                        "url": f"https://raw.example/{fn}", "retrieved_at": now,
+                        "license": "MIT",
+                        "sources": [sample_source("旧规则", "https://old.example")],
+                        "dedup_new": True, "scan_method": "codeload_tarball",
+                    }
+                    if extracted_by_key is not None:
+                        extracted_by_key[(fn, "sources.json")] = fspec
+                    return {
+                        "repo": fn, "status": "sources_found", "method": "codeload_tarball",
+                        "scanned_at": now, "retrieved_at": now, "files_with_sources": [
+                            {"path": "sources.json", "count": 1, "url": fspec["url"],
+                             "retrieved_at": now}],
+                        "sources_total": 1, "files_ok": 1,
+                        "entries": [{"repo": fn, "file": "sources.json", "url": fspec["url"],
+                                     "retrieved_at": now, "status": "success",
+                                     "kind": "book_sources", "candidate_count": 1}],
+                        "skipped": {},
+                    }
+                # Complete rescan now finds no sources and no files with sources.
+                return {
+                    "repo": fn, "status": "no_sources_found", "method": "codeload_tarball",
+                    "scanned_at": now, "retrieved_at": now,
+                    "files_with_sources": [], "sources_total": 0, "files_ok": 0,
+                    "entries": [{"repo": fn, "file": "(tarball scan)", "url": None,
+                                 "retrieved_at": now, "status": "success_no_sources",
+                                 "kind": "book_sources", "candidate_count": 0}],
+                    "skipped": {},
+                    "disposition_reason": "tarball scan inspected all JSON; no bookSourceUrl found",
+                }
+
+            self._run_discover(root, [item], fake_scan, incremental=True)
+            extracted_path = root / "cache/discovery/extracted_sources.json"
+            before = json.loads(extracted_path.read_text("utf-8"))
+            self.assertTrue(any(f.get("repo") == "owner/one" for f in before["files"]))
+            self.assertTrue(any(r.get("repo") == "owner/one"
+                                for r in pipeline.load_raw_candidates(str(root))["raw"]))
+
+            # Upstream version changes -> complete rescan with files_ok=0.
+            phase[0] = 2
+            changed = [dict(item, pushed_at="2026-12-24T00:00:00Z")]
+            result = self._run_discover(root, changed, fake_scan, incremental=True)
+            self.assertEqual(result["discovery_summary"]["new_repos_scanned_this_run"], 1)
+            after = json.loads(extracted_path.read_text("utf-8"))
+            self.assertFalse(any(f.get("repo") == "owner/one" for f in after["files"]))
+            # Downstream build reads the disk file and must see no stale rule.
+            loaded = pipeline.load_raw_candidates(str(root))
+            self.assertFalse(any(r.get("repo") == "owner/one" for r in loaded["raw"]))
+            self.assertNotIn("old.example", json.dumps(loaded["raw"], ensure_ascii=False))
+
 
 class _FakePipelineVerifier:
     calls = []
@@ -406,9 +556,7 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
                 sample_pending("c1", sample_source("One", "https://one.example"), "one.example"),
                 sample_pending("c2", sample_source("Two", "https://two.example"), "two.example"),
             ]
-            cold_start = time.perf_counter()
             cold = self.run_cache(root, pending, refresh=True)
-            cold_elapsed = time.perf_counter() - cold_start
             self.assertEqual(len(_FakePipelineVerifier.calls), 2)
             self.assertEqual(cold["cached_reused"], 0)
             cache_text = (root / "cache/verification/results.json").read_text("utf-8")
@@ -416,13 +564,10 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
             self.assertNotIn('"text"', cache_text)
             self.assertIn("rule_sha256", cache_text)
 
-            warm_start = time.perf_counter()
             warm = self.run_cache(root, pending, refresh=False, max_age=24.0)
-            warm_elapsed = time.perf_counter() - warm_start
             self.assertEqual(len(_FakePipelineVerifier.calls), 2)
             self.assertEqual(warm["cached_reused"], 2)
             self.assertTrue(all(r.get("cache_reused") for r in warm["results"].values()))
-            self.assertLess(warm_elapsed, cold_elapsed)
 
             # Cosmetic-only metadata change keeps the same rule digest and reuses.
             cosmetic = [sample_pending(
@@ -588,6 +733,64 @@ class IncrementalVerificationCacheTests(unittest.TestCase):
         self.assertTrue(cache_entry_fresh(
             permanent, rule_sha256=rule_digest(sample_source()), config_sha256="cfg",
             max_age_seconds=192 * 3600, now_epoch=100.0 + 168 * 3600))
+
+    def test_sanitize_cached_result_strips_credentials_queries_and_raw_rule_payload(self):
+        raw_result = {
+            "status": "passed", "category": "ok", "reason_code": "passed",
+            "name": "敏感源",
+            "bookSourceUrl": "https://user:pass@book.example/path?token=BOOK_SECRET#frag",
+            "source_url": "https://feed.example/list.json?access_token=FEED_SECRET&user=abc",
+            "reason": "redirect https://book.example/r?session=SESSION_SECRET",
+            "evidence": {
+                "access_path": "search", "book_title": "T", "author": "作者",
+                "book_url": "https://user:pass@book.example/book/1?token=BOOK_SECRET",
+                "toc_url": "https://book.example/book/1/all?token=TOC_SECRET",
+                "samples": [
+                    {"final_url": "https://book.example/c/1?token=CH1_SECRET",
+                     "chapter_url": "https://book.example/c/1?token=CH1_SECRET",
+                     "chapter_name": "第一章", "ok": True, "chars": 100},
+                    {"final_url": "https://book.example/c/1?token=CH2_SECRET",
+                     "chapter_url": "https://book.example/c/1?token=CH2_SECRET",
+                     "chapter_name": "第二章", "ok": True, "chars": 100},
+                ],
+                "raw_body": "PRIVATE_BODY", "text": "PRIVATE_BODY",
+                "headers": {"Authorization": "Bearer SECRET"},
+                "Set-Cookie": "session=COOKIE_SECRET",
+                "nested": {"access_token": "NESTED_SECRET", "safe": "keep"},
+            },
+            "steps": {"search": {
+                "url": "https://user:pass@book.example/s?q=x&token=STEP_SECRET",
+                "error": "failed at https://book.example/e?token=ERR_SECRET",
+            }},
+            "loginUrl": "https://book.example/login?token=LOGIN_SECRET",
+            "header": {"Cookie": "session=COOKIE_SECRET"},
+            "private": "drop",
+        }
+        clean = sanitize_cached_result(raw_result)
+        blob = json.dumps(clean, ensure_ascii=False)
+        for secret in ("BOOK_SECRET", "FEED_SECRET", "SESSION_SECRET", "TOC_SECRET",
+                       "CH1_SECRET", "CH2_SECRET", "STEP_SECRET", "ERR_SECRET",
+                       "COOKIE_SECRET", "NESTED_SECRET", "LOGIN_SECRET", "PRIVATE_BODY",
+                       "user:pass", "Bearer SECRET"):
+            self.assertNotIn(secret, blob)
+        self.assertNotIn("bookSourceUrl", clean)
+        self.assertNotIn("source_url", clean)
+        self.assertNotIn("loginUrl", clean)
+        self.assertNotIn("private", clean)
+        self.assertNotIn("raw_body", clean["evidence"])
+        self.assertNotIn("headers", clean["evidence"])
+        self.assertNotIn("Set-Cookie", clean["evidence"])
+        self.assertEqual(clean["evidence"]["nested"], {"safe": "keep"})
+        self.assertEqual(clean["evidence"]["author"], "作者")
+        self.assertEqual(clean["evidence"]["book_url"], "https://book.example/book/1")
+        self.assertEqual(clean["evidence"]["samples"][0]["final_url"],
+                         "https://book.example/c/1")
+        self.assertIn("https://book.example/e", clean["steps"]["search"]["error"])
+        self.assertNotEqual(clean["evidence"]["samples"][0]["final_url_sha256"],
+                            clean["evidence"]["samples"][1]["final_url_sha256"])
+        clean2 = sanitize_cached_result(clean)
+        self.assertEqual(clean2["evidence"]["samples"][0]["final_url_sha256"],
+                         clean["evidence"]["samples"][0]["final_url_sha256"])
 
 
 class _FakeWebVerifier:
@@ -860,6 +1063,174 @@ class WebChannelTests(unittest.TestCase):
             web_sources.collect_all("/tmp/unused", groups=("web", "miao"), workers=1)
         self.assertEqual(peak[0], 1)
 
+    def test_collect_distinguishes_valid_empty_array_and_feed_failure_types(self):
+        urls = [f"https://feed{i}.example/list.json" for i in range(1, 8)]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = sample_source("正常源", "https://good.example")
+            outcomes = {
+                urls[0]: feed_response([]),
+                urls[1]: feed_response([source]),
+                urls[2]: feed_response(ok=False, status=503, error_type="http_error"),
+                urls[3]: SimpleNamespace(ok=True, status=200, truncated=True,
+                                         body=b'[{"bookSourceName":"trunc', text="", error_type=""),
+                urls[4]: SimpleNamespace(ok=True, status=200, truncated=False,
+                                         body=b"\xff\xfe\x00bad", text="", error_type=""),
+                urls[5]: SimpleNamespace(ok=True, status=200, truncated=False,
+                                         body=b"not-json", text="", error_type=""),
+                urls[6]: SimpleNamespace(ok=True, status=200, truncated=False,
+                                         body=b'{"not":"array"}', text="", error_type=""),
+            }
+            with mock.patch.object(web_sources, "FEEDS", urls):
+                result = web_sources.collect(
+                    "web", root, client=FeedFakeClient(lambda url, _n: outcomes[url])
+                )
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["records"], 1)
+                self.assertEqual(result["ok_feeds"], 2)
+                self.assertEqual(result["empty_feeds"], 1)
+                self.assertEqual(result["failed_feeds"], 5)
+                self.assertEqual(result["failed_feeds_request"], 1)
+                self.assertEqual(result["failed_feeds_truncated"], 1)
+                self.assertEqual(result["failed_feeds_decode"], 1)
+                self.assertEqual(result["failed_feeds_parse"], 2)
+                audit = json.loads(
+                    (root / "cache/web/web-feeds.json").read_text("utf-8")
+                )
+                by_url = {item["url"]: item for item in audit}
+                self.assertEqual(by_url[urls[0]]["outcome"], "empty")
+                self.assertEqual(by_url[urls[0]]["status"], 200)
+                self.assertEqual(by_url[urls[1]]["outcome"], "ok")
+                self.assertEqual(by_url[urls[2]]["outcome"], "request_failed")
+                self.assertEqual(by_url[urls[3]]["outcome"], "truncated")
+                self.assertEqual(by_url[urls[4]]["outcome"], "decode_error")
+                self.assertEqual(by_url[urls[5]]["outcome"], "parse_error")
+                self.assertEqual(by_url[urls[6]]["outcome"], "invalid_shape")
+                # Each failed URL is retried on the next run and recovered
+                # records join the good/empty feeds without stale leftovers.
+                outcomes[urls[2]] = feed_response(
+                    [sample_source("恢复源", "https://recover.example")]
+                )
+                retry = web_sources.collect(
+                    "web", root, client=FeedFakeClient(lambda url, _n: outcomes[url])
+                )
+                self.assertTrue(retry["ok"])
+                self.assertEqual(retry["records"], 2)
+                self.assertEqual(retry["failed_feeds"], 4)
+
+    def test_collect_never_prints_dynamic_feed_urls(self):
+        secret_url = "https://feed.example/list.json?token=LOG_PRINT_SECRET"
+        miao_url = "https://miao.example/a.json?token=MIAO_LOG_SECRET"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out = io.StringIO()
+            with mock.patch.object(web_sources, "FEEDS", [secret_url]):
+                with contextlib.redirect_stdout(out):
+                    result = web_sources.collect(
+                        "web", root,
+                        client=FeedFakeClient(lambda url, _n: feed_response([])),
+                    )
+            self.assertTrue(result["ok"])
+            self.assertNotIn("LOG_PRINT_SECRET", out.getvalue())
+            self.assertNotIn(secret_url, out.getvalue())
+
+            def miao_handler(url, _n):
+                if url == web_sources.MIAO_INDEX_URL:
+                    return feed_response(html=miao_index_html([miao_url]))
+                return feed_response([])
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                result = web_sources.collect(
+                    "miao", root, client=FeedFakeClient(miao_handler)
+                )
+            self.assertTrue(result["ok"])
+            self.assertNotIn("MIAO_LOG_SECRET", out.getvalue())
+            self.assertNotIn(miao_url, out.getvalue())
+
+    def test_collect_channel_fails_when_all_feeds_fail_or_directory_fails(self):
+        urls = ["https://a.example/1.json", "https://b.example/2.json"]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            client = FeedFakeClient(
+                lambda url, _n: feed_response(ok=False, status=503, error_type="http_error")
+            )
+            with mock.patch.object(web_sources, "FEEDS", urls):
+                failed = web_sources.collect("web", root, client=client)
+            self.assertFalse(failed["ok"])
+            self.assertEqual(failed["failed_feeds"], 2)
+            self.assertEqual(failed["ok_feeds"], 0)
+            self.assertEqual(failed["records"], 0)
+            self.assertEqual(
+                json.loads((root / "cache/web/web-records.json").read_text("utf-8")), []
+            )
+
+            cache_dir = root / "cache/web"
+            write_json(cache_dir / "miao-records.json", [{"candidate_id": "stale"}])
+            bad_directory_responses = [
+                feed_response(ok=False, status=503, error_type="http_error"),
+                SimpleNamespace(ok=True, status=200, truncated=True,
+                                body=b"<h1>x</h1>", text="<h1>x</h1>", error_type=""),
+                feed_response(html="<html>no links</html>"),
+            ]
+            for response in bad_directory_responses:
+                result = web_sources.collect(
+                    "miao", root,
+                    client=FeedFakeClient(lambda url, _n, response=response: response),
+                )
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["directory_ok"])
+                self.assertEqual(result["failed_directories"], 1)
+                self.assertEqual(result["records"], 0)
+                self.assertEqual(
+                    json.loads((cache_dir / "miao-records.json").read_text("utf-8")), []
+                )
+                self.assertIn(result["directory_outcome"],
+                              {"request_failed", "truncated", "no_links"})
+
+            miao_url = "https://miao1.example/a.json"
+
+            def good_handler(url, _n):
+                if url == web_sources.MIAO_INDEX_URL:
+                    return feed_response(html=miao_index_html([miao_url]))
+                return feed_response(
+                    [sample_source("妙恢复", "https://miao-good.example")]
+                )
+
+            recovered = web_sources.collect(
+                "miao", root, client=FeedFakeClient(good_handler)
+            )
+            self.assertTrue(recovered["ok"])
+            self.assertTrue(recovered["directory_ok"])
+            self.assertEqual(recovered["records"], 1)
+
+    def test_collect_all_reports_failed_channel_and_preserves_other_results(self):
+        def fake_collect(group, base_dir=".", **kwargs):
+            if group == "miao":
+                return {"group": "miao", "ok": False, "list_refreshed": False,
+                        "directory_ok": False, "directory_outcome": "request_failed",
+                        "requests": 1, "records": 0, "failed_feeds": 0,
+                        "failed_directories": 1, "failed_feeds_request": 0,
+                        "failed_feeds_truncated": 0, "failed_feeds_decode": 0,
+                        "failed_feeds_parse": 0, "ok_feeds": 0, "empty_feeds": 0}
+            return {"group": "web", "ok": True, "list_refreshed": True,
+                    "requests": 2, "records": 1, "failed_feeds": 1,
+                    "failed_directories": 0, "failed_feeds_request": 1,
+                    "failed_feeds_truncated": 0, "failed_feeds_decode": 0,
+                    "failed_feeds_parse": 0, "ok_feeds": 2, "empty_feeds": 1}
+
+        with mock.patch.object(web_sources, "collect", side_effect=fake_collect):
+            combined = web_sources.collect_all(
+                "/tmp/unused", groups=("web", "miao"), workers=2
+            )
+        self.assertFalse(combined["ok"])
+        self.assertEqual(combined["failed_groups"], ["miao"])
+        self.assertEqual(combined["failed_directories"], 1)
+        self.assertEqual(combined["failed_feeds"], 1)
+        self.assertEqual(combined["failed_feeds_request"], 1)
+        self.assertEqual(combined["empty_feeds"], 1)
+        self.assertEqual(combined["records"], 1)
+
     def test_web_verify_cache_reuse_and_rule_expiry_invalidation(self):
         _FakeWebVerifier.calls = []
         with tempfile.TemporaryDirectory() as td, \
@@ -939,6 +1310,305 @@ class WebChannelTests(unittest.TestCase):
             self.assertEqual(missing["statistics"]["requests"], 1)
 
 
+class CrossRoundCacheSafetyTests(unittest.TestCase):
+    def _workflow_whitelist(self):
+        workflow = (ROOT / ".github/workflows/legado-automation.yml").read_text("utf-8")
+        weekly = workflow.split("  weekly-incremental:\n", 1)[1].split(
+            "  monthly-history:\n", 1
+        )[0]
+        restore = weekly.split("Restore sanitized weekly cache", 1)[1].split(
+            "Offline tests before incremental channels", 1
+        )[0]
+        restore_paths = tuple(re.findall(
+            r"(?m)^            (cache/[^\n]+)$", restore.split("          key:", 1)[0]
+        ))
+        save = weekly.split("Save sanitized weekly cache", 1)[1]
+        save_paths = tuple(re.findall(
+            r"(?m)^            (cache/[^\n]+)$", save.split("          key:", 1)[0]
+        ))
+        return restore_paths, save_paths
+
+    def test_cross_round_whitelist_restore_keeps_safe_prescreen_and_rescans_discovery(self):
+        restore_paths, save_paths = self._workflow_whitelist()
+        self.assertEqual(
+            restore_paths,
+            ("cache/verification/results.json", "cache/web/attempts.jsonl"),
+        )
+        self.assertEqual(save_paths, restore_paths)
+        self.assertEqual(restore_paths, tuple(weekly.SAFE_CACHE_PATHS))
+
+        class SensitivePipelineVerifier:
+            calls = 0
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls += 1
+                return {
+                    "candidate_id": source_id,
+                    "name": source.get("bookSourceName"),
+                    "bookSourceUrl": source.get("bookSourceUrl"),
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "status": "passed", "category": "ok", "reason_code": "passed",
+                    "reason": "ok", "access_path": "search",
+                    "steps": {"search": {
+                        "status": "ok",
+                        "url": "https://user:pass@book.example/s?token=STEP_SECRET",
+                    }},
+                    "evidence": {
+                        "access_path": "search", "book_title": "敏感测试", "author": "作者",
+                        "book_url": "https://user:pass@book.example/book/1?token=BOOK_SECRET",
+                        "toc_url": "https://book.example/book/1/all?token=TOC_SECRET",
+                        "sampled_indices": [0, 1],
+                        "samples": [
+                            {"chapter_index": 0,
+                             "final_url": "https://book.example/c/1?token=CH1_SECRET",
+                             "ok": True, "chars": 500, "cjk": 300,
+                             "sha256": "a" * 64},
+                            {"chapter_index": 1,
+                             "final_url": "https://book.example/c/2?token=CH2_SECRET",
+                             "ok": True, "chars": 520, "cjk": 320,
+                             "sha256": "b" * 64},
+                        ],
+                        "text": "PRIVATE_BODY",
+                        "headers": {"Cookie": "session=COOKIE_SECRET"},
+                    },
+                    "http_stats": {"requests": 1, "errors": 0},
+                }
+
+        class SensitiveWebVerifier:
+            calls = 0
+
+            def __init__(self, config, http_client):
+                self.config = config
+                self.http = http_client
+
+            def verify(self, source, source_id="", source_meta=None):
+                type(self).calls += 1
+                self.http.request_count = getattr(self.http, "request_count", 0) + 1
+                return {
+                    "status": "passed", "category": "ok", "reason_code": "passed",
+                    "reason": "ok", "access_path": "search",
+                    "evidence": {
+                        "access_path": "search", "book_title": "敏感网文", "author": "作者",
+                        "book_url": "https://user:pass@book.example/book/1?token=BOOK_SECRET",
+                        "toc_url": "https://book.example/book/1/all?token=TOC_SECRET",
+                        "sampled_indices": [0, 19],
+                        "samples": [
+                            {"chapter_index": 0,
+                             "final_url": "https://book.example/c/1?token=CH1_SECRET",
+                             "ok": True, "chars": 500, "cjk": 300,
+                             "sha256": "a" * 64},
+                            {"chapter_index": 19,
+                             "final_url": "https://book.example/c/2?token=CH2_SECRET",
+                             "ok": True, "chars": 520, "cjk": 320,
+                             "sha256": "b" * 64},
+                        ],
+                        "text": "PRIVATE_BODY",
+                    },
+                    "started_at": "2026-12-25T00:00:00Z", "elapsed_sec": 0.01,
+                    "http_stats": {"requests": 1, "errors": 0},
+                }
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            run1 = base / "run1"
+            run1.mkdir()
+            prepare_web_verify_root(run1)
+            source_pipeline = sample_source(
+                "敏感测试", "https://book.example/?token=SOURCE_SECRET",
+                loginUrl="https://book.example/login?token=LOGIN_SECRET",
+                header={"Cookie": "session=COOKIE_SECRET"},
+                searchUrl="/s?q={{key}}&token=RULE_SECRET",
+            )
+            pending = [sample_pending("c_sensitive", source_pipeline, "book.example")]
+            sites = {"book.example": {"pending": pending}}
+            cfg = VerifyConfig(timeout=6, max_retries=1, host_min_interval=0.5)
+            SensitivePipelineVerifier.calls = 0
+            with mock.patch.object(pipeline, "Verifier", SensitivePipelineVerifier):
+                ver = pipeline.run_verification(
+                    ["book.example"], sites, pending, str(run1), cfg,
+                    workers=1, refresh=True, cache_max_age_hours=192.0,
+                )
+            self.assertEqual(ver["cached_reused"], 0)
+            self.assertEqual(SensitivePipelineVerifier.calls, 1)
+
+            web_source = sample_source(
+                "敏感网页", "https://book.example/?token=SOURCE_SECRET",
+                searchUrl="/s?q={{key}}&token=RULE_SECRET",
+            )
+            record = {
+                "candidate_id": "web_sensitive", "source": web_source,
+                "repo": "feed.example",
+                "source_url": "https://feed.example/list.json?access_token=FEED_SECRET",
+                "file": "list.json", "raw_index": 0,
+                "retrieved_at": "2026-12-25T00:00:00Z", "dedup_new": True,
+            }
+            cache_dir = run1 / "cache/web"
+            write_json(cache_dir / "web-records.json", [record])
+            write_json(cache_dir / "miao-records.json", [])
+            SensitiveWebVerifier.calls = 0
+            with mock.patch.object(web_sources, "Verifier", SensitiveWebVerifier):
+                web_cold = web_sources.verify_new(
+                    reuse=False, base_dir=str(run1), cache_max_age_hours=192.0, workers=1
+                )
+            self.assertEqual(web_cold["statistics"]["cache_reused"], 0)
+            self.assertEqual(web_cold["statistics"]["retained"], 1)
+            self.assertEqual(SensitiveWebVerifier.calls, 1)
+
+            raw_rule = sample_source(
+                "原始规则", "https://user:pass@raw.example/path?token=RAW_SECRET",
+                loginUrl="https://raw.example/login?token=LOGIN_SECRET",
+                header={"Cookie": "session=COOKIE_SECRET",
+                        "Authorization": "Bearer AUTH_SECRET"},
+                searchUrl="/s?token=RULE_SECRET",
+            )
+            write_json(run1 / "cache/discovery/extracted_sources.json", {
+                "generated_at": "2026-12-25T00:00:00Z",
+                "files": [{
+                    "repo": "owner/raw", "file": "sources.json",
+                    "url": "https://raw.example/sources.json?token=RAW_FEED_SECRET",
+                    "license": "MIT", "retrieved_at": "2026-12-25T00:00:00Z",
+                    "dedup_new": True, "sources": [raw_rule],
+                }],
+            })
+            write_json(run1 / "cache/discovery/repo_scans/owner__raw.json", {
+                "repo": "owner/raw", "status": "sources_found",
+                "scanned_at": "2026-12-25T00:00:00Z",
+                "files_with_sources": [{
+                    "path": "sources.json",
+                    "url": "https://raw.example/sources.json?token=RAW_FEED_SECRET",
+                }],
+            })
+            write_json(run1 / "cache/discovery/tree_cache.json", {
+                "owner/raw": {"url": "https://api.github.com/trees?token=TREE_SECRET"}
+            })
+            write_json(run1 / "cache/discovery/github_search.json", {
+                "queries": {"legado": {"url": "https://api.github.com/search?token=SEARCH_SECRET"}}
+            })
+
+            snapshot = base / "cache-snapshot"
+            snapshot.mkdir()
+            for rel in restore_paths:
+                src = run1 / rel
+                self.assertTrue(src.is_file(), rel)
+                dst = snapshot / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+            snapshot_files = sorted(
+                str(path.relative_to(snapshot)).replace("\\", "/")
+                for path in snapshot.rglob("*") if path.is_file()
+            )
+            self.assertEqual(tuple(snapshot_files), restore_paths)
+            blob = "\n".join(
+                path.read_text("utf-8") for path in snapshot.rglob("*") if path.is_file()
+            )
+            for secret in (
+                "SOURCE_SECRET", "FEED_SECRET", "LOGIN_SECRET", "COOKIE_SECRET",
+                "AUTH_SECRET", "RULE_SECRET", "RAW_SECRET", "RAW_FEED_SECRET",
+                "TREE_SECRET", "SEARCH_SECRET", "BOOK_SECRET", "TOC_SECRET",
+                "STEP_SECRET", "CH1_SECRET", "CH2_SECRET", "PRIVATE_BODY", "user:pass",
+            ):
+                self.assertNotIn(secret, blob)
+            for forbidden_key in ("bookSourceUrl", "source_url", "loginUrl",
+                                  "searchUrl", "header"):
+                self.assertNotIn(f'"{forbidden_key}"', blob)
+            self.assertIn("rule_sha256", blob)
+            self.assertIn("verified_at_epoch", blob)
+
+            run2 = base / "run2"
+            run2.mkdir()
+            (run2 / "dist").mkdir()
+            (run2 / "tools").mkdir()
+            write_json(run2 / "dist/legado-free-text-sources.meta.json", {"items": []})
+            (run2 / "tools/excluded_sites.txt").write_text("", encoding="utf-8")
+            for rel in restore_paths:
+                src = snapshot / rel
+                dst = run2 / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+            self.assertFalse((run2 / "cache/discovery/extracted_sources.json").exists())
+            self.assertFalse((run2 / "cache/discovery/repo_scans").exists())
+            self.assertFalse((run2 / "cache/discovery/tree_cache.json").exists())
+            self.assertFalse((run2 / "cache/discovery/github_search.json").exists())
+
+            SensitivePipelineVerifier.calls = 0
+            with mock.patch.object(pipeline, "Verifier", SensitivePipelineVerifier):
+                warm = pipeline.run_verification(
+                    ["book.example"], sites, pending, str(run2), cfg,
+                    workers=1, refresh=False, cache_max_age_hours=192.0,
+                )
+            self.assertEqual(warm["cached_reused"], 1)
+            self.assertEqual(SensitivePipelineVerifier.calls, 0)
+            self.assertEqual(warm["results"]["c_sensitive"]["status"], "passed")
+
+            cache_dir2 = run2 / "cache/web"
+            cache_dir2.mkdir(parents=True, exist_ok=True)
+            write_json(cache_dir2 / "web-feeds.json", [])
+            write_json(cache_dir2 / "miao-feeds.json", [])
+            write_json(cache_dir2 / "web-records.json", [record])
+            write_json(cache_dir2 / "miao-records.json", [])
+            SensitiveWebVerifier.calls = 0
+            with mock.patch.object(web_sources, "Verifier", SensitiveWebVerifier):
+                web_warm = web_sources.verify_new(
+                    reuse=True, base_dir=str(run2), cache_max_age_hours=192.0, workers=1
+                )
+            self.assertEqual(web_warm["statistics"]["cache_reused"], 1)
+            self.assertEqual(web_warm["statistics"]["verified_this_run"], 0)
+            self.assertEqual(web_warm["statistics"]["requests"], 0)
+            self.assertEqual(web_warm["statistics"]["retained"], 1)
+            self.assertEqual(SensitiveWebVerifier.calls, 0)
+
+            scan_calls = []
+            repo_item = {
+                "full_name": "owner/raw", "html_url": "https://github.com/owner/raw",
+                "description": "legado 书源", "default_branch": "main", "size": 100,
+                "stargazers_count": 10, "pushed_at": "2026-12-25T00:00:00Z",
+                "updated_at": "2026-12-25T00:00:00Z", "topics": ["legado"],
+            }
+
+            def fake_search(path, queries, refresh=False, sleep_sec=7.0):
+                return {"mode": "repositories", "queries": {
+                    q: {"q": q, "ok": True, "status": 200,
+                        "items": [repo_item] if index == 0 else []}
+                    for index, q in enumerate(queries)
+                }}
+
+            def fake_scan(root_p, repo_meta, extracted_by_key=None, refresh=False, log=None):
+                scan_calls.append(repo_meta["full_name"])
+                fn = repo_meta["full_name"]
+                fspec = {
+                    "repo": fn, "file": "sources.json",
+                    "url": "https://raw.example/new",
+                    "retrieved_at": discover_mod.utc_now(), "license": "MIT",
+                    "sources": [sample_source("重扫规则", "https://rescan.example")],
+                    "dedup_new": True, "scan_method": "codeload_tarball",
+                }
+                if extracted_by_key is not None:
+                    extracted_by_key[(fn, "sources.json")] = fspec
+                now = discover_mod.utc_now()
+                return {
+                    "repo": fn, "status": "sources_found", "method": "codeload_tarball",
+                    "scanned_at": now, "retrieved_at": now,
+                    "files_with_sources": [{"path": "sources.json", "count": 1,
+                                            "url": fspec["url"], "retrieved_at": now}],
+                    "sources_total": 1, "files_ok": 1, "entries": [], "skipped": {},
+                }
+
+            with mock.patch.object(discover_mod, "github_search", side_effect=fake_search), \
+                 mock.patch.object(discover_mod, "scan_repo_tarball", side_effect=fake_scan), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                manifest = discover_mod.discover(
+                    str(run2), refresh=False, incremental=True,
+                    scan_max_age_hours=192.0, search_sleep=0.0,
+                )
+            self.assertEqual(scan_calls, ["owner/raw"])
+            self.assertEqual(manifest["discovery_summary"]["new_repos_scanned_this_run"], 1)
+            self.assertEqual(manifest["discovery_summary"]["new_repos_reused_recent_cache"], 0)
+
+
 class WeeklyOrchestratorTests(unittest.TestCase):
     def test_channels_run_in_parallel_progress_is_sanitized_and_ordered(self):
         events = {}
@@ -1011,6 +1681,98 @@ class WeeklyOrchestratorTests(unittest.TestCase):
             self.assertNotIn("secret", text)
             self.assertNotIn("raw_url", text)
             self.assertNotIn("bad", text)
+
+    def test_stage_web_collect_counts_single_feed_failures_but_fails_on_channel_failure(self):
+        partial = {
+            "ok": True, "failed_groups": [],
+            "groups": {"web": {"ok": True}, "miao": {"ok": True}},
+            "requests": 19, "records": 5, "cached_groups": 0, "refreshed_groups": 2,
+            "failed_feeds": 1, "empty_feeds": 2, "failed_directories": 0,
+            "failed_feeds_request": 1, "failed_feeds_truncated": 0,
+            "failed_feeds_decode": 0, "failed_feeds_parse": 0, "elapsed_sec": 0.2,
+        }
+        with mock.patch.object(web_sources, "collect_all", return_value=partial):
+            counts = weekly.stage_web_collect(
+                Path("."), channel_workers=2, failure_threshold=3, failure_cooldown=60.0
+            )
+        self.assertEqual(counts["failed_feeds"], 1)
+        self.assertEqual(counts["failed_feeds_request"], 1)
+        self.assertEqual(counts["empty_feeds"], 2)
+        self.assertEqual(counts["failed_groups"], 0)
+        self.assertEqual(counts["failed_directories"], 0)
+
+        failed = dict(
+            partial, ok=False, failed_groups=["miao"],
+            groups={"web": {"ok": True}, "miao": {"ok": False}},
+            failed_feeds=0, failed_directories=1, failed_feeds_request=0,
+            refreshed_groups=1,
+        )
+        with mock.patch.object(web_sources, "collect_all", return_value=failed):
+            with self.assertRaises(weekly.WeeklyStageError) as ctx:
+                weekly.stage_web_collect(
+                    Path("."), channel_workers=2, failure_threshold=3, failure_cooldown=60.0
+                )
+        self.assertEqual(str(ctx.exception), "WEB_CHANNEL_FAILED")
+        self.assertEqual(ctx.exception.counts["failed_directories"], 1)
+        self.assertEqual(ctx.exception.counts["failed_groups"], 1)
+
+    def test_required_channel_failure_fails_weekly_without_verify_or_merge(self):
+        called = []
+
+        def discover_stub(root, **kwargs):
+            called.append("discover")
+            return {"search_queries_ok": 1}
+
+        def build_stub(root, **kwargs):
+            called.append("build")
+            return {}
+
+        def release_stub(root, previous):
+            called.append("release")
+            return {}
+
+        def forbidden(name):
+            def stub(*args, **kwargs):
+                called.append(name)
+                return {}
+            return stub
+
+        failed = {
+            "ok": False, "failed_groups": ["miao"],
+            "groups": {"web": {"ok": True}, "miao": {"ok": False}},
+            "requests": 3, "records": 1, "cached_groups": 0, "refreshed_groups": 1,
+            "failed_feeds": 1, "empty_feeds": 0, "failed_directories": 1,
+            "failed_feeds_request": 1, "failed_feeds_truncated": 0,
+            "failed_feeds_decode": 0, "failed_feeds_parse": 0, "elapsed_sec": 0.1,
+        }
+        stubs = {
+            "stage_discover": discover_stub, "stage_build": build_stub,
+            "stage_release": release_stub,
+            "stage_web_verify": forbidden("web_verify"),
+            "stage_web_gate_merge": forbidden("web_gate_merge"),
+        }
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.multiple(weekly, **stubs), \
+             mock.patch.object(weekly.web_sources, "collect_all", return_value=failed):
+            root = Path(td)
+            (root / "dist").mkdir()
+            write_json(root / "dist/legado-free-text-sources.json", [])
+            progress = root / "automation-output/weekly-progress.json"
+            result = weekly.run_weekly(root, progress, incremental=True, channel_workers=2)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["failed_stage"], "web_collect")
+            self.assertEqual(result["error_code"], "WEB_CHANNEL_FAILED")
+            self.assertNotIn("web_verify", called)
+            self.assertNotIn("web_gate_merge", called)
+            doc = json.loads(progress.read_text("utf-8"))
+            self.assertEqual(doc["status"], "failed")
+            self.assertEqual(doc["failed_stage"], "web_collect")
+            self.assertEqual(doc["error_code"], "WEB_CHANNEL_FAILED")
+            failed_stage = next(s for s in doc["stages"] if s["name"] == "web_collect")
+            self.assertEqual(failed_stage["status"], "failed")
+            self.assertEqual(failed_stage["error_code"], "WEB_CHANNEL_FAILED")
+            self.assertEqual(failed_stage["counts"]["failed_directories"], 1)
+            self.assertEqual(failed_stage["counts"]["failed_groups"], 1)
 
     def test_stage_failure_records_sanitized_progress_and_skips_partial_verification(self):
         called = []

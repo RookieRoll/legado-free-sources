@@ -39,15 +39,12 @@ PROGRESS_KIND = "legado-weekly-progress"
 STAGE_ORDER = (
     "discover", "build", "release", "web_collect", "web_verify", "web_gate_merge",
 )
-# Cross-run cache allowlist: weekly discovery/build pre-screen summaries only.
-# Feed lists/records are fetched fresh every run (never restored from a prior
-# week); raw probe binaries, reports, review rows, request logs and page bodies
-# are also intentionally never part of the persisted cache.
+# Cross-run cache allowlist: sanitized rule-level pre-screen results only.
+# Feed lists/records, raw discovery rules/extracted payloads, scan trees and
+# search metadata are never restored from a prior week; when safe reuse data is
+# absent discovery falls back to a full rescan. Raw probe binaries, reports,
+# review rows, request logs and page bodies are also never persisted.
 SAFE_CACHE_PATHS = (
-    "cache/discovery/github_search.json",
-    "cache/discovery/extracted_sources.json",
-    "cache/discovery/tree_cache.json",
-    "cache/discovery/repo_scans",
     "cache/verification/results.json",
     "cache/web/attempts.jsonl",
 )
@@ -66,6 +63,14 @@ def _error_code(exc: BaseException) -> str:
     name = type(exc).__name__.upper()
     name = re.sub(r"[^A-Z0-9_]", "_", name)[:60]
     return name or "STAGE_FAILED"
+
+
+class WeeklyStageError(RuntimeError):
+    """Explicit stage failure carrying sanitized numeric counts."""
+
+    def __init__(self, code: str, counts: dict[str, Any] | None = None):
+        super().__init__(code)
+        self.counts = counts or {}
 
 
 def _clean_counts(counts: Any) -> dict[str, int | float]:
@@ -183,10 +188,11 @@ class ProgressTracker:
         except Exception as exc:
             code = _error_code(exc)
             elapsed = round(time.monotonic() - t0, 3)
+            failed_counts = _clean_counts(getattr(exc, "counts", {}))
             with self.lock:
                 stage_ref.update({
                     "status": "failed", "elapsed_sec": elapsed,
-                    "error_code": code, "counts": {},
+                    "error_code": code, "counts": failed_counts,
                 })
                 self.active_stages = [s for s in self.active_stages if s != name]
                 self.current_stage = "+".join(self.active_stages) or None
@@ -307,15 +313,34 @@ def stage_web_collect(root: Path, *, channel_workers: int, failure_threshold: in
         str(root), workers=channel_workers,
         failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
     )
-    return {
+    groups = result.get("groups") or {}
+    failed_groups = sorted(
+        str(group) for group, item in groups.items()
+        if not isinstance(item, dict) or not item.get("ok", True)
+    )
+    if result.get("ok") is False and not failed_groups:
+        failed_groups = ["unknown"]
+    counts = {
         "requests": int(result.get("requests") or 0),
         "records": int(result.get("records") or 0),
         "cached_groups": int(result.get("cached_groups") or 0),
         "refreshed_groups": int(result.get("refreshed_groups") or 0),
         "failed_feeds": int(result.get("failed_feeds") or 0),
-        "groups": len(result.get("groups") or {}),
+        "empty_feeds": int(result.get("empty_feeds") or 0),
+        "failed_directories": int(result.get("failed_directories") or 0),
+        "failed_feeds_request": int(result.get("failed_feeds_request") or 0),
+        "failed_feeds_truncated": int(result.get("failed_feeds_truncated") or 0),
+        "failed_feeds_decode": int(result.get("failed_feeds_decode") or 0),
+        "failed_feeds_parse": int(result.get("failed_feeds_parse") or 0),
+        "failed_groups": len(failed_groups),
+        "groups": len(groups),
         "elapsed_sec": float(result.get("elapsed_sec") or 0.0),
     }
+    if failed_groups or result.get("ok") is False:
+        # Any required channel with a failed dynamic directory or no successful
+        # feed response fails the weekly task explicitly; no merge/publish runs.
+        raise WeeklyStageError("WEB_CHANNEL_FAILED", counts)
+    return counts
 
 
 def stage_web_verify(root: Path, *, incremental: bool, cache_max_age_hours: float,

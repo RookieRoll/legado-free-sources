@@ -304,7 +304,7 @@ def prepare_candidate_extension(
                 or len(indices) < 2
                 or indices[-1] <= indices[0]
                 or len({sample.get("sha256") for sample in samples}) < 2
-                or len({sample.get("final_url") for sample in samples}) < 2
+                or len({sample.get("final_url_sha256") or sample.get("final_url") for sample in samples}) < 2
             ):
                 reason = "READING_EVIDENCE_INCOMPLETE"
         if reason:
