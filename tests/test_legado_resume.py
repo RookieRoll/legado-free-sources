@@ -504,7 +504,7 @@ def _job_steps(text: str, name: str) -> list[str]:
 
 
 def run_entry_guard(workflow: Path, job_name: str, *, run_id: str, artifact: str,
-                    artifact_suffix: str | None = None):
+                    artifact_suffix: str | None = None, extra_env: dict[str, str] | None = None):
     """Execute the workflow's actual first-step guard in an isolated offline shell."""
     if not BASH:
         raise unittest.SkipTest("bash is required for workflow guard execution")
@@ -515,7 +515,9 @@ def run_entry_guard(workflow: Path, job_name: str, *, run_id: str, artifact: str
     step = matches[0]
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith("RESUME_") or key == "ARTIFACT_SUFFIX":
+        if key.startswith("RESUME_") or key in {
+            "ARTIFACT_SUFFIX", "SNAPSHOT_MODE", "CANDIDATE_KIND", "CANDIDATE_ARTIFACT",
+        }:
             env.pop(key)
     run_marker = "        run: |\n"
     env_block, run_block = step.split(run_marker, 1)
@@ -527,6 +529,8 @@ def run_entry_guard(workflow: Path, job_name: str, *, run_id: str, artifact: str
     env["RESUME_ARTIFACT"] = artifact
     if artifact_suffix is not None:
         env["ARTIFACT_SUFFIX"] = artifact_suffix
+    if extra_env:
+        env.update(extra_env)
     script_lines = []
     for line in run_block.splitlines():
         if line.startswith("          "):
@@ -695,6 +699,80 @@ class ResumeInputGuardTests(unittest.TestCase):
                         mode, run_id, artifact, ok=False,
                         code="RESUME_ARTIFACT_NAME_MISMATCH",
                     )
+
+    def test_daily_candidates_suffix_only_allows_production_candidates_only_new_run(self):
+        workflow = ROOT / ".github/workflows/legado-full.yml"
+        candidates_env = {
+            "SNAPSHOT_MODE": "candidates_only",
+            "CANDIDATE_KIND": "daily",
+            "CANDIDATE_ARTIFACT": "legado-daily-candidates-51633962742-1",
+        }
+        for job in ("android-full", "shard-plan"):
+            with self.subTest(job=job):
+                proc, forbidden, created = run_entry_guard(
+                    workflow, job, run_id="", artifact="",
+                    artifact_suffix="-daily-candidates", extra_env=candidates_env,
+                )
+                self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+                report = json.loads(proc.stdout)
+                self.assertEqual(report["mode"], "production")
+                self.assertFalse(report["resume_enabled"])
+                self.assertEqual(forbidden, "")
+                self.assertEqual(created, [])
+
+                wrong_mode_env = dict(candidates_env, SNAPSHOT_MODE="extended")
+                proc, forbidden, created = run_entry_guard(
+                    workflow, job, run_id="", artifact="",
+                    artifact_suffix="-daily-candidates", extra_env=wrong_mode_env,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("RESUME_SNAPSHOT_MODE_MISMATCH", proc.stderr)
+                self.assertEqual(forbidden, "")
+                self.assertEqual(created, [])
+
+                # Production base suffix rejects candidates_only mode.
+                proc, _forbidden, _created = run_entry_guard(
+                    workflow, job, run_id="", artifact="",
+                    artifact_suffix="-daily",
+                    extra_env={"SNAPSHOT_MODE": "candidates_only"},
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("RESUME_SNAPSHOT_MODE_MISMATCH", proc.stderr)
+
+                for field, value, code in (
+                    ("CANDIDATE_KIND", "weekly", "DAILY_CANDIDATES_KIND_INVALID"),
+                    ("CANDIDATE_ARTIFACT", "", "DAILY_CANDIDATES_ARTIFACT_REQUIRED"),
+                ):
+                    bad_env = dict(candidates_env)
+                    bad_env[field] = value
+                    proc, _forbidden, _created = run_entry_guard(
+                        workflow, job, run_id="", artifact="",
+                        artifact_suffix="-daily-candidates", extra_env=bad_env,
+                    )
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn(code, proc.stderr)
+
+                # Any resume parameter conflicts with production candidates-only.
+                for run_id, artifact in (
+                    ("51633962742", "legado-full-51633962742-1-daily-candidates"),
+                    ("51633962742", ""),
+                    ("", "legado-full-51633962742-1-daily-candidates"),
+                ):
+                    proc, _forbidden, _created = run_entry_guard(
+                        workflow, job, run_id=run_id, artifact=artifact,
+                        artifact_suffix="-daily-candidates", extra_env=candidates_env,
+                    )
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn("RESUME_DAILY_CANDIDATES_FORBIDDEN", proc.stderr)
+
+                proc, forbidden, created = run_entry_guard(
+                    workflow, job, run_id="", artifact="",
+                    artifact_suffix="-weekly", extra_env=candidates_env,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("RESUME_ARTIFACT_SUFFIX_INVALID", proc.stderr)
+                self.assertEqual(forbidden, "")
+                self.assertEqual(created, [])
 
     def test_full_workflow_rejects_unknown_artifact_suffix_at_entry(self):
         workflow, job = WORKFLOWS["standalone"]

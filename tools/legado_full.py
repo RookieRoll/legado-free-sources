@@ -15,9 +15,10 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ FULL_FREEZE_CONTEXT_KIND = "legado-full-freeze-context"
 FULL_SHARD_KIND = "legado-full-shard"
 FULL_SHARD_SCHEMA_VERSION = 1
 DEFAULT_MAX_SHARDS = 5
+SHARD_ARTIFACT_SUFFIXES = ("", "-daily", "-daily-candidates", "-trial")
 RESUME_CONTEXT_KEYS = {
     "schema_version", "kind", "git_commit", "upstream_commit",
     "snapshot_sha256", "seed", "batch_size", "batch_ids",
@@ -1008,6 +1010,7 @@ def stage_shard_artifacts(
     *,
     expected_apk_manifest_sha256: str | None = None,
     context_sha256: str | None = None,
+    resume_batch_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Bind frozen matrix shard directories, declarations, batches and gates."""
     verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
@@ -1083,6 +1086,29 @@ def stage_shard_artifacts(
             raise ValueError("SHARD_DOCUMENT_DUPLICATE: " + sid)
         _write_json_atomic(out_doc, document)
         staged_docs.append(document)
+    staged_resume_batches: list[str] = []
+    if resume_batch_dir is not None:
+        resume_batch_dir = Path(resume_batch_dir)
+        if not resume_batch_dir.is_dir():
+            raise ValueError("SHARD_RESUME_BATCH_DIR_MISSING")
+        expected_union = {
+            bid for assigned in expected_map.values() for bid in assigned
+        }
+        for batch in plan["batches"]:
+            bid = batch["batch_id"]
+            if bid in expected_union:
+                continue
+            summaries = sorted(resume_batch_dir.rglob(f"full-batch-{bid}.json"))
+            gates = sorted(resume_batch_dir.rglob(f"full-batch-{bid}.gate.json"))
+            if not summaries and not gates:
+                raise ValueError("SHARD_RESUME_BATCH_MISSING: " + bid)
+            if len(summaries) != 1 or len(gates) != 1:
+                raise ValueError("SHARD_RESUME_BATCH_AMBIGUOUS: " + bid)
+            _stage_shard_batch_pair(
+                plan, batch, summaries[0], gates[0], upstream_commit, batch_dir,
+            )
+            staged_batches.append(bid)
+            staged_resume_batches.append(bid)
     validation = validate_shard_documents(
         plan, staged_docs,
         expected_shards=expected_shards,
@@ -1096,6 +1122,7 @@ def stage_shard_artifacts(
         "ok": True,
         "staged_shards": [item["shard_id"] for item in staged_docs],
         "staged_batches": staged_batches,
+        "staged_resume_batches": staged_resume_batches,
         "missing_batches": missing_batches,
         "validation": validation,
     }
@@ -1855,11 +1882,91 @@ def resume_verified_batches(
     }
 
 
+def _find_resume_shard_files(root: Path, name: str) -> list[Path]:
+    return sorted(path for path in root.rglob(name) if path.is_file())
+
+
 def _find_resume_shard_file(root: Path, name: str) -> Path:
-    matches = sorted(path for path in root.rglob(name) if path.is_file())
+    matches = _find_resume_shard_files(root, name)
     if len(matches) != 1:
         raise ValueError(f"RESUME_SHARD_FILE_MISSING_OR_AMBIGUOUS: {name}")
     return matches[0]
+
+
+def _validate_legacy_resume_context(
+    context: Any,
+    plan: dict[str, Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    expected_git_commit: str,
+) -> None:
+    if not isinstance(context, dict):
+        raise ValueError("RESUME_SHARD_CONTEXT_INVALID")
+    extra = set(context) - RESUME_CONTEXT_KEYS
+    if extra:
+        raise ValueError("RESUME_SHARD_CONTEXT_EXTRA_FIELD: " + ",".join(sorted(extra)))
+    missing = RESUME_CONTEXT_KEYS - set(context)
+    if missing:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISSING_FIELD: " + ",".join(sorted(missing)))
+    if context.get("schema_version") != 1 or context.get("kind") != "legado-full-context":
+        raise ValueError("RESUME_SHARD_CONTEXT_INVALID")
+    if context.get("snapshot_sha256") != snapshot_sha256:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: snapshot_sha256")
+    if context.get("upstream_commit") != upstream_commit:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: upstream_commit")
+    commit = context.get("git_commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("RESUME_SHARD_CONTEXT_GIT_COMMIT_INVALID")
+    if not expected_git_commit or commit != expected_git_commit:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: git_commit")
+    if context.get("seed") != plan.get("seed") or context.get("batch_size") != plan.get("batch_size"):
+        raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: batch_params")
+    if context.get("batch_ids") != [batch["batch_id"] for batch in plan.get("batches", [])]:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: batch_ids")
+
+
+def adopt_legacy_fixed_resume_plan(
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    resume_dir: Path,
+    expected_git_commit: str,
+    output_plan: Path,
+) -> dict[str, Any]:
+    """Adopt a trusted pre-sharding fixed plan/context for compatible resume.
+
+    This path is intentionally limited to fixed plans with the legacy
+    ``legado-full-context`` document.  Balanced plans and their freeze context
+    continue through the normal fresh-plan comparison path.
+    """
+    resume_dir = Path(resume_dir)
+    if not resume_dir.is_dir():
+        raise ValueError("RESUME_SHARD_DIR_MISSING")
+    if _find_resume_shard_files(resume_dir, "full-freeze-context.json"):
+        raise ValueError("RESUME_SHARD_FREEZE_CONTEXT_PRESENT")
+    prior_plan_path = _find_resume_shard_file(resume_dir, "full-plan.json")
+    prior_context_path = _find_resume_shard_file(resume_dir, "full-validation-context.json")
+    try:
+        prior_plan = json.loads(prior_plan_path.read_text("utf-8"))
+        prior_context = json.loads(prior_context_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("RESUME_SHARD_PLAN_OR_CONTEXT_INVALID") from exc
+    verify_plan_against_snapshot(prior_plan, snapshot, snapshot_sha256)
+    if prior_plan.get("batch_mode", "fixed") != "fixed":
+        raise ValueError("RESUME_SHARD_LEGACY_PLAN_NOT_FIXED")
+    _validate_legacy_resume_context(
+        prior_context, prior_plan, snapshot_sha256, upstream_commit, expected_git_commit
+    )
+    _write_json_atomic(Path(output_plan), prior_plan)
+    return {
+        "schema_version": 1,
+        "kind": "legado-full-legacy-fixed-resume-plan",
+        "adopted": True,
+        "batch_mode": "fixed",
+        "plan_sha256": hashlib.sha256(_json_bytes(prior_plan)).hexdigest(),
+        "batch_count": len(prior_plan.get("batches", [])),
+        "batch_ids": [batch["batch_id"] for batch in prior_plan.get("batches", [])],
+    }
 
 
 def prepare_sharded_resume(
@@ -1875,17 +1982,33 @@ def prepare_sharded_resume(
 ) -> dict[str, Any]:
     """Verify trusted prior sharded plan/context and adapt verified batches.
 
-    Only missing batches remain to be executed.  The prior balanced plan must
-    equal the freshly frozen plan, and the prior freeze context must bind the
-    same snapshot, upstream, git commit, plan digest, seed/batch settings and
-    collection.  Only run_id/run_attempt/frozen_at may differ for this attempt.
+    Only missing batches remain to be executed.  The prior plan must equal the
+    frozen plan (balanced plans compare exactly against the fresh balanced plan;
+    legacy fixed plans are adopted by the workflow before freeze-context and
+    must match that fixed plan exactly).  The prior context must bind the same
+    snapshot, upstream, git commit, plan digest/params and collection.  Only
+    run_id/run_attempt/frozen_at may differ for this attempt.
     """
     verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    plan_mode = plan.get("batch_mode", "fixed")
+    if plan_mode not in ("balanced", "fixed"):
+        raise ValueError("RESUME_SHARD_PLAN_MODE_INVALID")
     resume_dir = Path(resume_dir)
     if not resume_dir.is_dir():
         raise ValueError("RESUME_SHARD_DIR_MISSING")
     prior_plan_path = _find_resume_shard_file(resume_dir, "full-plan.json")
-    prior_context_path = _find_resume_shard_file(resume_dir, "full-freeze-context.json")
+    freeze_paths = _find_resume_shard_files(resume_dir, "full-freeze-context.json")
+    legacy_paths = _find_resume_shard_files(resume_dir, "full-validation-context.json")
+    if len(freeze_paths) > 1 or len(legacy_paths) > 1:
+        raise ValueError("RESUME_SHARD_CONTEXT_AMBIGUOUS")
+    if freeze_paths:
+        prior_context_path = freeze_paths[0]
+        context_kind = "freeze"
+    elif legacy_paths:
+        prior_context_path = legacy_paths[0]
+        context_kind = "legacy"
+    else:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISSING")
     try:
         prior_plan = json.loads(prior_plan_path.read_text("utf-8"))
         prior_context = json.loads(prior_context_path.read_text("utf-8"))
@@ -1893,19 +2016,56 @@ def prepare_sharded_resume(
         raise ValueError("RESUME_SHARD_PLAN_OR_CONTEXT_INVALID") from exc
     verify_plan_against_snapshot(prior_plan, snapshot, snapshot_sha256)
     if prior_plan != plan:
-        raise ValueError("RESUME_SHARD_PLAN_MISMATCH")
-    if prior_plan.get("batch_mode") != "balanced" or plan.get("batch_mode") != "balanced":
-        raise ValueError("RESUME_SHARD_PLAN_NOT_BALANCED")
-    context_errors = _context_errors(prior_context, prior_plan, snapshot_sha256, upstream_commit)
-    if context_errors:
-        raise ValueError("RESUME_SHARD_CONTEXT_INVALID: " + ",".join(context_errors))
-    bindings = (
-        "snapshot_sha256", "upstream_commit", "git_commit", "plan_sha256",
-        "seed", "batch_size", "batch_mode", "batch_ids", "collection",
-    )
-    for key in bindings:
-        if prior_context.get(key) != current_context.get(key):
-            raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: " + key)
+        if (
+            context_kind == "legacy"
+            and prior_plan.get("batch_mode", "fixed") == "fixed"
+            and plan_mode == "balanced"
+        ):
+            # A fresh balanced plan may be compared against a trusted legacy
+            # fixed artifact (pre-sharding).  Adopt the prior fixed plan only
+            # through the strict legacy context checks below; any balanced
+            # mismatch or invalid context still fails closed.
+            plan = prior_plan
+            plan_mode = "fixed"
+            current_context = dict(current_context)
+            current_context.update({
+                "plan_sha256": hashlib.sha256(_json_bytes(plan)).hexdigest(),
+                "batch_mode": "fixed",
+                "seed": plan.get("seed"),
+                "batch_size": plan.get("batch_size"),
+                "batch_ids": [batch["batch_id"] for batch in plan.get("batches", [])],
+            })
+        else:
+            raise ValueError("RESUME_SHARD_PLAN_MISMATCH")
+    expected_git = expected_git_commit or current_context.get("git_commit") or ""
+    if context_kind == "freeze":
+        context_errors = _context_errors(prior_context, prior_plan, snapshot_sha256, upstream_commit)
+        if context_errors:
+            raise ValueError("RESUME_SHARD_CONTEXT_INVALID: " + ",".join(context_errors))
+        bindings = (
+            "snapshot_sha256", "upstream_commit", "git_commit", "plan_sha256",
+            "seed", "batch_size", "batch_mode", "batch_ids", "collection",
+        )
+        for key in bindings:
+            if prior_context.get(key) != current_context.get(key):
+                raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: " + key)
+    else:
+        if plan_mode != "fixed":
+            raise ValueError("RESUME_SHARD_LEGACY_PLAN_NOT_FIXED")
+        if current_context.get("collection") != "base":
+            raise ValueError("RESUME_SHARD_LEGACY_COLLECTION_UNSUPPORTED")
+        _validate_legacy_resume_context(
+            prior_context, prior_plan, snapshot_sha256, upstream_commit,
+            str(expected_git),
+        )
+        for key in (
+            "snapshot_sha256", "upstream_commit", "git_commit",
+            "seed", "batch_size", "batch_ids",
+        ):
+            if prior_context.get(key) != current_context.get(key):
+                raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: " + key)
+        if current_context.get("batch_mode") != "fixed":
+            raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: batch_mode")
     legacy_context = {
         "schema_version": 1,
         "kind": "legado-full-context",
@@ -1945,13 +2105,12 @@ def prepare_sharded_resume(
             raise ValueError("RESUME_SHARD_BATCH_AMBIGUOUS: " + path.name)
         seen_names.add(path.name)
         (source_batch_dir / path.name).write_bytes(path.read_bytes())
-    expected_git = expected_git_commit or current_context.get("git_commit") or ""
     if not expected_git:
         raise ValueError("RESUME_SHARD_EXPECTED_GIT_MISSING")
     check_batch_dir = Path(check_batch_dir)
     report = resume_verified_batches(
         plan, snapshot, snapshot_sha256, upstream_commit,
-        source_dir, check_batch_dir, expected_git_commit=expected_git,
+        source_dir, check_batch_dir, expected_git_commit=str(expected_git),
     )
     # Script-compatible normalized dir: plan + legacy context + clean batches.
     _write_json_atomic(normalized_dir / "full-plan.json", plan)
@@ -1964,8 +2123,102 @@ def prepare_sharded_resume(
     report["schema_version"] = 1
     report["kind"] = "legado-full-shard-resume"
     report["resumed_only"] = True
+    report["plan_mode"] = plan_mode
+    report["prior_context_kind"] = context_kind
     return report
 
+
+def build_shard_downloads(
+    plan: dict[str, Any],
+    frozen_shards: Any,
+    *,
+    run_id: str,
+    run_attempt: str,
+    artifact_suffix: str,
+) -> dict[str, Any]:
+    """Return exact shard artifact names/directories from the frozen matrix."""
+    if not isinstance(run_id, str) or not re.fullmatch(r"[1-9][0-9]*", run_id):
+        raise ValueError("SHARD_DOWNLOAD_RUN_ID_INVALID")
+    if not isinstance(run_attempt, str) or not re.fullmatch(r"[1-9][0-9]*", run_attempt):
+        raise ValueError("SHARD_DOWNLOAD_RUN_ATTEMPT_INVALID")
+    if artifact_suffix not in SHARD_ARTIFACT_SUFFIXES:
+        raise ValueError("SHARD_DOWNLOAD_SUFFIX_INVALID")
+    expected_shards = _expected_frozen_shards(plan, frozen_shards)
+    downloads = [
+        {
+            "shard_id": item["shard_id"],
+            "artifact_name": (
+                f"legado-full-shard-{item['shard_id']}-{run_id}-{run_attempt}{artifact_suffix}"
+            ),
+            "directory": item["shard_id"],
+        }
+        for item in expected_shards
+    ]
+    if not downloads:
+        raise ValueError("SHARD_DOWNLOAD_EMPTY")
+    return {
+        "schema_version": 1,
+        "kind": "legado-full-shard-downloads",
+        "plan_sha256": hashlib.sha256(_json_bytes(plan)).hexdigest(),
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "artifact_suffix": artifact_suffix,
+        "shard_ids": [item["shard_id"] for item in expected_shards],
+        "downloads": downloads,
+    }
+
+
+def download_shard_artifacts(
+    plan: dict[str, Any],
+    snapshot: list[Any],
+    snapshot_sha256: str,
+    upstream_commit: str,
+    frozen_shards: Any,
+    *,
+    run_id: str,
+    run_attempt: str,
+    artifact_suffix: str,
+    repository: str,
+    destination: Path,
+    command_runner: Any = subprocess.run,
+) -> dict[str, Any]:
+    verify_plan_against_snapshot(plan, snapshot, snapshot_sha256)
+    if not isinstance(repository, str) or not re.fullmatch(r"[^/\s]+/[^/\s]+", repository):
+        raise ValueError("SHARD_DOWNLOAD_REPOSITORY_INVALID")
+    specs = build_shard_downloads(
+        plan, frozen_shards,
+        run_id=run_id, run_attempt=run_attempt, artifact_suffix=artifact_suffix,
+    )
+    destination = Path(destination)
+    if destination.exists():
+        if not destination.is_dir() or any(destination.iterdir()):
+            raise ValueError("SHARD_DOWNLOAD_DESTINATION_NOT_EMPTY")
+    else:
+        destination.mkdir(parents=True)
+    for item in specs["downloads"]:
+        target = destination / item["directory"]
+        if target.exists():
+            raise ValueError("SHARD_DOWNLOAD_TARGET_EXISTS: " + item["shard_id"])
+        command = [
+            "gh", "run", "download", str(run_id),
+            "--repo", repository,
+            "--name", item["artifact_name"],
+            "--dir", str(target),
+        ]
+        try:
+            completed = command_runner(
+                command, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", check=False,
+            )
+        except OSError as exc:
+            raise ValueError("SHARD_DOWNLOAD_COMMAND_FAILED: " + item["shard_id"]) from exc
+        if completed.returncode != 0:
+            raise ValueError("SHARD_DOWNLOAD_FAILED: " + item["shard_id"])
+        if not target.is_dir() or not any(target.iterdir()):
+            raise ValueError("SHARD_DOWNLOAD_EMPTY_ARTIFACT: " + item["shard_id"])
+    specs["destination"] = str(destination)
+    specs["downloaded"] = [item["shard_id"] for item in specs["downloads"]]
+    return specs
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -2042,6 +2295,7 @@ def main(argv: list[str] | None = None) -> int:
     stage_parser.add_argument("--shard-docs-dir", type=Path, required=True)
     stage_parser.add_argument("--batch-dir", type=Path, required=True)
     stage_parser.add_argument("--apk-manifest-sha256", default="")
+    stage_parser.add_argument("--resume-batch-dir", type=Path)
     stage_parser.add_argument("--grid-output", type=Path)
     stage_parser.add_argument("--output", type=Path)
 
@@ -2111,6 +2365,44 @@ def main(argv: list[str] | None = None) -> int:
     resume_shard_parser.add_argument("--check-batch-dir", type=Path, required=True)
     resume_shard_parser.add_argument("--expected-git-commit", default="")
     resume_shard_parser.add_argument("--output", type=Path)
+    resume_shard_parser.add_argument("--github-output", type=Path)
+
+    adopt_legacy_parser = sub.add_parser(
+        "adopt-legacy-plan",
+        help="validate and adopt a trusted pre-sharding fixed plan for compatible resume",
+    )
+    adopt_legacy_parser.add_argument("--snapshot", type=Path, required=True)
+    adopt_legacy_parser.add_argument("--upstream-commit", required=True)
+    adopt_legacy_parser.add_argument("--resume-dir", type=Path, required=True)
+    adopt_legacy_parser.add_argument("--expected-git-commit", default="")
+    adopt_legacy_parser.add_argument("--output", type=Path, required=True)
+
+    shard_downloads_parser = sub.add_parser(
+        "shard-downloads",
+        help="resolve exact shard artifact names/directories from the frozen matrix",
+    )
+    shard_downloads_parser.add_argument("--plan", type=Path, required=True)
+    shard_downloads_parser.add_argument("--snapshot", type=Path, required=True)
+    shard_downloads_parser.add_argument("--frozen-shards", type=Path, required=True)
+    shard_downloads_parser.add_argument("--run-id", required=True)
+    shard_downloads_parser.add_argument("--run-attempt", required=True)
+    shard_downloads_parser.add_argument("--artifact-suffix", default="")
+    shard_downloads_parser.add_argument("--output", type=Path)
+
+    download_parser = sub.add_parser(
+        "download-shards",
+        help="download exact shard artifacts named by the frozen shard matrix",
+    )
+    download_parser.add_argument("--plan", type=Path, required=True)
+    download_parser.add_argument("--snapshot", type=Path, required=True)
+    download_parser.add_argument("--upstream-commit", required=True)
+    download_parser.add_argument("--frozen-shards", type=Path, required=True)
+    download_parser.add_argument("--run-id", required=True)
+    download_parser.add_argument("--run-attempt", required=True)
+    download_parser.add_argument("--artifact-suffix", default="")
+    download_parser.add_argument("--repository", required=True)
+    download_parser.add_argument("--destination", type=Path, required=True)
+    download_parser.add_argument("--output", type=Path)
 
     merge_parser = sub.add_parser("merge", help="merge verified results into local import JSON and report")
     merge_parser.add_argument("--snapshot", type=Path, required=True)
@@ -2306,6 +2598,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.artifacts_dir, args.shard_docs_dir, args.batch_dir,
                 expected_apk_manifest_sha256=args.apk_manifest_sha256 or None,
                 context_sha256=hashlib.sha256(context_raw).hexdigest(),
+                resume_batch_dir=args.resume_batch_dir,
             )
             if args.output:
                 _write_json_atomic(args.output, report)
@@ -2388,6 +2681,44 @@ def main(argv: list[str] | None = None) -> int:
                 plan, snapshot, sha, args.upstream_commit, context,
                 args.resume_dir, args.normalized_dir, args.check_batch_dir,
                 args.expected_git_commit,
+            )
+            if args.output:
+                _write_json_atomic(args.output, report)
+            if args.github_output:
+                with args.github_output.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write("missing_batches=" + ",".join(report["missing_batches"]) + "\n")
+                    handle.write("resume_complete=" + ("true" if report["complete"] else "false") + "\n")
+                    handle.write("resumed_batches=" + ",".join(report["resumed_batches"]) + "\n")
+            print(json.dumps(report, ensure_ascii=False))
+            return 0
+        if args.command == "adopt-legacy-plan":
+            snapshot, sha = _read_snapshot(args.snapshot)
+            report = adopt_legacy_fixed_resume_plan(
+                snapshot, sha, args.upstream_commit, args.resume_dir,
+                args.expected_git_commit, args.output,
+            )
+            print(json.dumps(report, ensure_ascii=False))
+            return 0
+        if args.command == "shard-downloads":
+            plan, _snapshot, _sha = _load_verified_plan(args.plan, args.snapshot)
+            frozen_shards = json.loads(args.frozen_shards.read_text("utf-8"))
+            report = build_shard_downloads(
+                plan, frozen_shards,
+                run_id=args.run_id, run_attempt=args.run_attempt,
+                artifact_suffix=args.artifact_suffix,
+            )
+            if args.output:
+                _write_json_atomic(args.output, report)
+            print(json.dumps(report, ensure_ascii=False))
+            return 0
+        if args.command == "download-shards":
+            plan, snapshot, sha = _load_verified_plan(args.plan, args.snapshot)
+            frozen_shards = json.loads(args.frozen_shards.read_text("utf-8"))
+            report = download_shard_artifacts(
+                plan, snapshot, sha, args.upstream_commit, frozen_shards,
+                run_id=args.run_id, run_attempt=args.run_attempt,
+                artifact_suffix=args.artifact_suffix, repository=args.repository,
+                destination=args.destination,
             )
             if args.output:
                 _write_json_atomic(args.output, report)

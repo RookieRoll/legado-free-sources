@@ -73,7 +73,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: legado-full-${{ github.ref }}
+  group: legado-full-${{ github.ref }}-${{ inputs.artifact_suffix || '' }}
   cancel-in-progress: false
 
 env:
@@ -102,20 +102,44 @@ jobs:
           ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix || '' }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id || '' }}
           RESUME_ARTIFACT: ${{ inputs.resume_artifact || '' }}
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+          CANDIDATE_KIND: ${{ inputs.candidate_kind || 'daily' }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact || '' }}
         run: |
           set -euo pipefail
-          case "${ARTIFACT_SUFFIX:-}" in
-            -trial) RESUME_MODE=trial ;;
-            -daily) RESUME_MODE=production ;;
-            '') RESUME_MODE=standalone ;;
+          ARTIFACT_SUFFIX="${ARTIFACT_SUFFIX:-}"
+          SNAPSHOT_MODE="${SNAPSHOT_MODE:-extended}"
+          CANDIDATE_KIND="${CANDIDATE_KIND:-daily}"
+          CANDIDATE_ARTIFACT="${CANDIDATE_ARTIFACT:-}"
+          case "${ARTIFACT_SUFFIX}" in
+            -trial) RESUME_MODE=trial; EXPECTED_SUFFIX=-trial; EXPECTED_SNAPSHOT=extended ;;
+            -daily) RESUME_MODE=production; EXPECTED_SUFFIX=-daily; EXPECTED_SNAPSHOT=extended ;;
+            -daily-candidates) RESUME_MODE=production; EXPECTED_SUFFIX=-daily-candidates; EXPECTED_SNAPSHOT=candidates_only ;;
+            '') RESUME_MODE=standalone; EXPECTED_SUFFIX=; EXPECTED_SNAPSHOT=extended ;;
             *) echo "RESUME_ARTIFACT_SUFFIX_INVALID" >&2; exit 1 ;;
           esac
           case "${RESUME_MODE:-}" in
-            trial) EXPECTED_SUFFIX=-trial ;;
-            production) EXPECTED_SUFFIX=-daily ;;
-            standalone) EXPECTED_SUFFIX= ;;
+            trial|production|standalone) ;;
             *) echo "RESUME_MODE_INVALID" >&2; exit 1 ;;
           esac
+          if [ "${SNAPSHOT_MODE}" != "${EXPECTED_SNAPSHOT}" ]; then
+            echo "RESUME_SNAPSHOT_MODE_MISMATCH" >&2
+            exit 1
+          fi
+          if [ "${ARTIFACT_SUFFIX}" = "-daily-candidates" ]; then
+            if [ "${CANDIDATE_KIND}" != "daily" ]; then
+              echo "DAILY_CANDIDATES_KIND_INVALID" >&2
+              exit 1
+            fi
+            if [ -z "${CANDIDATE_ARTIFACT}" ]; then
+              echo "DAILY_CANDIDATES_ARTIFACT_REQUIRED" >&2
+              exit 1
+            fi
+            if [ -n "${RESUME_RUN_ID:-}" ] || [ -n "${RESUME_ARTIFACT:-}" ]; then
+              echo "RESUME_DAILY_CANDIDATES_FORBIDDEN" >&2
+              exit 1
+            fi
+          fi
           if [ -z "${RESUME_RUN_ID:-}" ] && [ -z "${RESUME_ARTIFACT:-}" ]; then
             printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":false}\n' "$RESUME_MODE"
             exit 0
@@ -133,12 +157,14 @@ jobs:
             exit 1
           fi
           printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":true}\n' "$RESUME_MODE"
+
       - name: Record job elapsed budget origin
         run: |
           set -euo pipefail
           echo "FULL_JOB_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Verify dedicated full validation ref
+        id: verify-ref
         run: |
           set -euo pipefail
           case "$GITHUB_REF" in
@@ -243,6 +269,7 @@ jobs:
           case "$ARTIFACT_SUFFIX" in
             -trial) ISOLATION=trial ;;
             -daily) ISOLATION=production ;;
+            -daily-candidates) echo "RESUME_DAILY_CANDIDATES_FORBIDDEN" >&2; exit 1 ;;
             '') ISOLATION=standalone ;;
             *) echo "invalid artifact suffix for resume" >&2; exit 1 ;;
           esac
@@ -439,7 +466,7 @@ jobs:
           script: bash ci/md3-pilot/run-emulator-pilot.sh
 
       - name: Record sanitized full gate fallback
-        if: always() && steps.resume-input-guard.outcome == 'success'
+        if: always() && steps.resume-input-guard.outcome == 'success' && steps.verify-ref.outcome == 'success'
         run: |
           set -euo pipefail
           mkdir -p pilot-output
@@ -457,7 +484,7 @@ jobs:
           fi
 
       - name: Upload sanitized full validation evidence
-        if: always() && steps.resume-input-guard.outcome == 'success'
+        if: always() && steps.resume-input-guard.outcome == 'success' && steps.verify-ref.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
@@ -490,7 +517,7 @@ jobs:
       actions: read
       contents: read
     outputs:
-      matrix: ${{ steps.shards.outputs.matrix }}
+      matrix: ${{ steps.shards.outputs.matrix || '{"include":[]}' }}
       shard_count: ${{ steps.shards.outputs.shard_count }}
       plan_sha256: ${{ steps.freeze.outputs.plan_sha256 }}
       context_sha256: ${{ steps.freeze.outputs.context_sha256 }}
@@ -502,14 +529,44 @@ jobs:
           ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix || '' }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id || '' }}
           RESUME_ARTIFACT: ${{ inputs.resume_artifact || '' }}
+          SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
+          CANDIDATE_KIND: ${{ inputs.candidate_kind || 'daily' }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact || '' }}
         run: |
           set -euo pipefail
-          case "${ARTIFACT_SUFFIX:-}" in
-            -trial) RESUME_MODE=trial ;;
-            -daily) RESUME_MODE=production ;;
-            '') RESUME_MODE=standalone ;;
+          ARTIFACT_SUFFIX="${ARTIFACT_SUFFIX:-}"
+          SNAPSHOT_MODE="${SNAPSHOT_MODE:-extended}"
+          CANDIDATE_KIND="${CANDIDATE_KIND:-daily}"
+          CANDIDATE_ARTIFACT="${CANDIDATE_ARTIFACT:-}"
+          case "${ARTIFACT_SUFFIX}" in
+            -trial) RESUME_MODE=trial; EXPECTED_SUFFIX=-trial; EXPECTED_SNAPSHOT=extended ;;
+            -daily) RESUME_MODE=production; EXPECTED_SUFFIX=-daily; EXPECTED_SNAPSHOT=extended ;;
+            -daily-candidates) RESUME_MODE=production; EXPECTED_SUFFIX=-daily-candidates; EXPECTED_SNAPSHOT=candidates_only ;;
+            '') RESUME_MODE=standalone; EXPECTED_SUFFIX=; EXPECTED_SNAPSHOT=extended ;;
             *) echo "RESUME_ARTIFACT_SUFFIX_INVALID" >&2; exit 1 ;;
           esac
+          case "${RESUME_MODE:-}" in
+            trial|production|standalone) ;;
+            *) echo "RESUME_MODE_INVALID" >&2; exit 1 ;;
+          esac
+          if [ "${SNAPSHOT_MODE}" != "${EXPECTED_SNAPSHOT}" ]; then
+            echo "RESUME_SNAPSHOT_MODE_MISMATCH" >&2
+            exit 1
+          fi
+          if [ "${ARTIFACT_SUFFIX}" = "-daily-candidates" ]; then
+            if [ "${CANDIDATE_KIND}" != "daily" ]; then
+              echo "DAILY_CANDIDATES_KIND_INVALID" >&2
+              exit 1
+            fi
+            if [ -z "${CANDIDATE_ARTIFACT}" ]; then
+              echo "DAILY_CANDIDATES_ARTIFACT_REQUIRED" >&2
+              exit 1
+            fi
+            if [ -n "${RESUME_RUN_ID:-}" ] || [ -n "${RESUME_ARTIFACT:-}" ]; then
+              echo "RESUME_DAILY_CANDIDATES_FORBIDDEN" >&2
+              exit 1
+            fi
+          fi
           if [ -z "${RESUME_RUN_ID:-}" ] && [ -z "${RESUME_ARTIFACT:-}" ]; then
             printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":false}\n' "$RESUME_MODE"
             exit 0
@@ -521,15 +578,31 @@ jobs:
           case "$RESUME_RUN_ID" in
             ''|0*|*[!0-9]*) echo "RESUME_RUN_ID_INVALID" >&2; exit 1 ;;
           esac
-          EXPECTED_SUFFIX=-daily
-          if [ "$RESUME_MODE" = trial ]; then EXPECTED_SUFFIX=-trial; fi
-          if [ "$RESUME_MODE" = standalone ]; then EXPECTED_SUFFIX=; fi
           EXPECTED_PATTERN="^legado-full-${RESUME_RUN_ID}-[1-9][0-9]*${EXPECTED_SUFFIX}$"
           if [[ ! "$RESUME_ARTIFACT" =~ $EXPECTED_PATTERN ]]; then
             echo "RESUME_ARTIFACT_NAME_MISMATCH" >&2
             exit 1
           fi
           printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":true}\n' "$RESUME_MODE"
+
+      - name: Verify dedicated full validation ref
+        id: verify-ref
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/ci/md3-pilot-full)
+              ;;
+            refs/heads/main)
+              test "$GITHUB_EVENT_NAME" = "schedule" || test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+              ;;
+            refs/heads/ci/md3-automation-trial)
+              test "$GITHUB_EVENT_NAME" = "push" || test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+              ;;
+            *)
+              echo "unsupported full validation ref/event" >&2
+              exit 1
+              ;;
+          esac
       - name: Check out source catalogue
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -553,6 +626,7 @@ jobs:
           case "$ARTIFACT_SUFFIX" in
             -trial) ISOLATION=trial ;;
             -daily) ISOLATION=production ;;
+            -daily-candidates) echo "RESUME_DAILY_CANDIDATES_FORBIDDEN" >&2; exit 1 ;;
             '') ISOLATION=standalone ;;
             *) echo "invalid artifact suffix for resume" >&2; exit 1 ;;
           esac
@@ -628,7 +702,22 @@ jobs:
             SNAPSHOT=pilot-output/candidate-snapshot.json
           fi
           echo "FULL_SNAPSHOT=$SNAPSHOT" >> "$GITHUB_ENV"
-      - name: Freeze balanced plan and run context
+      - name: Adopt trusted legacy fixed resume plan before freezing context
+        if: inputs.resume_artifact != ''
+        run: |
+          set -euo pipefail
+          if find "$RUNNER_TEMP/resume-full" -type f -name full-freeze-context.json -print -quit | grep -q .; then
+            echo "RESUME_PLAN_SOURCE=balanced" >> "$GITHUB_ENV"
+          else
+            python -B tools/legado_full.py adopt-legacy-plan \
+              --snapshot "$FULL_SNAPSHOT" \
+              --upstream-commit "$UPSTREAM_COMMIT" \
+              --resume-dir "$RUNNER_TEMP/resume-full" \
+              --expected-git-commit "$GITHUB_SHA" \
+              --output pilot-output/full-plan.json
+            echo "RESUME_PLAN_SOURCE=legacy-fixed" >> "$GITHUB_ENV"
+          fi
+      - name: Freeze plan and run context
         id: freeze
         env:
           SNAPSHOT_MODE: ${{ inputs.snapshot_mode || 'extended' }}
@@ -638,13 +727,15 @@ jobs:
           if [ -f reports/full-batch-history.json ]; then
             HISTORY_ARGS+=(--history reports/full-batch-history.json)
           fi
-          python -B tools/legado_full.py plan \
-            --snapshot "$FULL_SNAPSHOT" \
-            --seed 20261224 \
-            --batch-size 20 \
-            --balanced \
-            "${HISTORY_ARGS[@]}" \
-            --output pilot-output/full-plan.json
+          if [ "${RESUME_PLAN_SOURCE:-}" != "legacy-fixed" ]; then
+            python -B tools/legado_full.py plan \
+              --snapshot "$FULL_SNAPSHOT" \
+              --seed 20261224 \
+              --batch-size 20 \
+              --balanced \
+              "${HISTORY_ARGS[@]}" \
+              --output pilot-output/full-plan.json
+          fi
           python -B tools/legado_full.py verify-plan \
             --plan pilot-output/full-plan.json \
             --snapshot "$FULL_SNAPSHOT"
@@ -678,20 +769,8 @@ jobs:
               encoding="utf-8", newline="\n",
           )
           PY
-      - name: Compute deterministic shard matrix
-        id: shards
-        run: |
-          set -euo pipefail
-          SELECT_ARGS=()
-          if [ -n "${FULL_BATCHES:-}" ]; then SELECT_ARGS+=(--select "$FULL_BATCHES"); fi
-          python -B tools/legado_full.py shards \
-            --plan pilot-output/full-plan.json \
-            --snapshot "$FULL_SNAPSHOT" \
-            --max-shards 5 \
-            "${SELECT_ARGS[@]}" \
-            --output pilot-output/full-shards.json \
-            --github-output "$GITHUB_OUTPUT"
-      - name: Verify prior balanced plan and freeze context, adapt verified batches only
+      - name: Verify prior plan/context and adapt verified batches only
+        id: resume-shard
         if: inputs.resume_artifact != ''
         run: |
           set -euo pipefail
@@ -704,7 +783,50 @@ jobs:
             --normalized-dir pilot-output/resume-batches \
             --check-batch-dir "$RUNNER_TEMP/resume-check-batches" \
             --expected-git-commit "$GITHUB_SHA" \
-            --output pilot-output/full-resume.json
+            --output pilot-output/full-resume.json \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Compute deterministic shard matrix
+        id: shards
+        env:
+          RESUME_COMPLETE: ${{ steps.resume-shard.outputs.resume_complete || '' }}
+          RESUME_MISSING: ${{ steps.resume-shard.outputs.missing_batches || '' }}
+        run: |
+          set -euo pipefail
+          SELECT_ARGS=()
+          if [ "${{ inputs.resume_artifact != '' }}" = "true" ]; then
+            if [ "${RESUME_COMPLETE}" = "true" ] || [ -z "${RESUME_MISSING}" ]; then
+              echo "RESUME_SHARD_NO_MISSING_BATCHES" >&2
+              exit 1
+            fi
+            TARGET="$RESUME_MISSING"
+            if [ -n "${FULL_BATCHES:-}" ]; then
+              TARGET=$(python - "$RESUME_MISSING" "$FULL_BATCHES" <<'PY'
+          import sys
+          missing = {b.strip() for b in sys.argv[1].split(",") if b.strip()}
+          requested = [b.strip() for b in sys.argv[2].split(",") if b.strip()]
+          print(",".join(b for b in requested if b in missing))
+          PY
+              )
+              if [ -z "$TARGET" ]; then
+                echo "RESUME_SHARD_NO_SELECTED_MISSING_BATCHES" >&2
+                exit 1
+              fi
+            fi
+            python -B tools/legado_full.py batch-list \
+              --plan pilot-output/full-plan.json \
+              --snapshot "$FULL_SNAPSHOT" \
+              --select "$TARGET" >/dev/null
+            SELECT_ARGS+=(--select "$TARGET")
+          elif [ -n "${FULL_BATCHES:-}" ]; then
+            SELECT_ARGS+=(--select "$FULL_BATCHES")
+          fi
+          python -B tools/legado_full.py shards \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --max-shards 5 \
+            "${SELECT_ARGS[@]}" \
+            --output pilot-output/full-shards.json \
+            --github-output "$GITHUB_OUTPUT"
       - name: Upload sanitized frozen plan and context
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -732,6 +854,24 @@ jobs:
     outputs:
       apk_key: ${{ steps.apk-key.outputs.key }}
     steps:
+      - name: Verify dedicated full validation ref
+        id: verify-ref
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/ci/md3-pilot-full)
+              ;;
+            refs/heads/main)
+              test "$GITHUB_EVENT_NAME" = "schedule" || test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+              ;;
+            refs/heads/ci/md3-automation-trial)
+              test "$GITHUB_EVENT_NAME" = "push" || test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+              ;;
+            *)
+              echo "unsupported full validation ref/event" >&2
+              exit 1
+              ;;
+          esac
       - name: Check out source catalogue
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -856,6 +996,7 @@ jobs:
     if: |
       always() &&
       vars.LEGADO_SHARDING_ENABLED != '0' &&
+      needs.shard-plan.result == 'success' &&
       (needs.apk-prepare.result == 'success' || (needs.apk-prepare.result == 'skipped' && inputs.apk_pair_artifact != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1177,36 +1318,22 @@ jobs:
         with:
           name: ${{ inputs.apk_pair_artifact != '' && inputs.apk_pair_artifact || format('legado-apk-pair-{0}-{1}{2}', github.run_id, github.run_attempt, inputs.artifact_suffix) }}
           path: ${{ runner.temp }}/apk-pair
-      - name: Download shard_01 artifact into its own directory
-        if: fromJson(needs.shard-plan.outputs.shard_count) >= 1
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-shard-shard_01-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
-          path: ${{ runner.temp }}/shards/shard_01
-      - name: Download shard_02 artifact into its own directory
-        if: fromJson(needs.shard-plan.outputs.shard_count) >= 2
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-shard-shard_02-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
-          path: ${{ runner.temp }}/shards/shard_02
-      - name: Download shard_03 artifact into its own directory
-        if: fromJson(needs.shard-plan.outputs.shard_count) >= 3
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-shard-shard_03-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
-          path: ${{ runner.temp }}/shards/shard_03
-      - name: Download shard_04 artifact into its own directory
-        if: fromJson(needs.shard-plan.outputs.shard_count) >= 4
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-shard-shard_04-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
-          path: ${{ runner.temp }}/shards/shard_04
-      - name: Download shard_05 artifact into its own directory
-        if: fromJson(needs.shard-plan.outputs.shard_count) >= 5
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-shard-shard_05-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
-          path: ${{ runner.temp }}/shards/shard_05
+      - name: Download exact frozen shard artifacts by immutable shard id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -B tools/legado_full.py download-shards \
+            --plan pilot-output/full-plan.json \
+            --snapshot "$FULL_SNAPSHOT" \
+            --upstream-commit "$UPSTREAM_COMMIT" \
+            --frozen-shards pilot-output/full-shards.json \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --artifact-suffix="${{ inputs.artifact_suffix || '' }}" \
+            --repository "$GITHUB_REPOSITORY" \
+            --destination "$RUNNER_TEMP/shards" \
+            --output "$RUNNER_TEMP/shard-downloads.json"
       - name: Stage frozen-matrix shard dirs and batch/gate proof without overwrite
         run: |
           set -euo pipefail
@@ -1222,6 +1349,10 @@ jobs:
             echo "APK_PAIR_MANIFEST_DIGEST_MISMATCH" >&2
             exit 1
           fi
+          RESUME_STAGE_ARGS=()
+          if [ -d pilot-output/resume-batches/full-batches ]; then
+            RESUME_STAGE_ARGS+=(--resume-batch-dir pilot-output/resume-batches/full-batches)
+          fi
           python -B tools/legado_full.py stage-shards \
             --plan pilot-output/full-plan.json \
             --snapshot "$FULL_SNAPSHOT" \
@@ -1232,6 +1363,7 @@ jobs:
             --shard-docs-dir pilot-output/shard-docs \
             --batch-dir pilot-output/full-batches \
             --apk-manifest-sha256 "$APK_MANIFEST_SHA256" \
+            "${RESUME_STAGE_ARGS[@]}" \
             --output pilot-output/shard-staging.json
           python -B tools/legado_full.py verify-shards \
             --plan pilot-output/full-plan.json \

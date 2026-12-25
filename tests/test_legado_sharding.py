@@ -1,7 +1,10 @@
 import copy
 import hashlib
 import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -440,12 +443,50 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertIn("prepare-shard-resume", shard_plan)
         self.assertIn("--select \"$FULL_BATCHES\"", shard_plan)
         self.assertIn("FULL_RESUME_DIR", shard_job)
-        self.assertIn("shard_01", agg_job)
-        self.assertIn("shard_05", agg_job)
+        self.assertNotIn("Download shard_01 artifact", agg_job)
+        self.assertNotIn("Download shard_05 artifact", agg_job)
+        self.assertIn("legado_full.py download-shards", agg_job)
+        self.assertIn("--frozen-shards pilot-output/full-shards.json", agg_job)
+        self.assertIn("--destination \"$RUNNER_TEMP/shards\"", agg_job)
         self.assertIn("legado_full.py stage-shards", agg_job)
+        self.assertIn("--resume-batch-dir pilot-output/resume-batches/full-batches", agg_job)
         self.assertIn("--shards-manifest pilot-output/full-shards.json", agg_job)
         self.assertIn("--frozen-shards pilot-output/full-shards.json", agg_job)
         self.assertIn("--apk-manifest-sha256", agg_job)
+        # Production candidate-only new runs are accepted only with the exact
+        # suffix/mode/no-resume combination; wrong mode/suffix and resume conflict
+        # are rejected at the earliest guard.
+        self.assertIn("-daily-candidates) RESUME_MODE=production; EXPECTED_SUFFIX=-daily-candidates; EXPECTED_SNAPSHOT=candidates_only ;;", full_text)
+        self.assertIn("RESUME_SNAPSHOT_MODE_MISMATCH", full_text)
+        self.assertIn("RESUME_DAILY_CANDIDATES_FORBIDDEN", full_text)
+        self.assertIn("DAILY_CANDIDATES_KIND_INVALID", full_text)
+        self.assertIn("DAILY_CANDIDATES_ARTIFACT_REQUIRED", full_text)
+        # Branch/event protection covers default sharded mode before plan and
+        # both prepare/plan jobs; APK failure and plan failure block downstream.
+        self.assertIn("Verify dedicated full validation ref", full_text)
+        self.assertGreaterEqual(full_text.count("Verify dedicated full validation ref"), 3)
+        sp = full_text.split("  shard-plan:\n", 1)[1].split("  apk-prepare:\n", 1)[0]
+        self.assertLess(sp.index("Verify dedicated full validation ref"),
+                        sp.index("tools/legado_full.py plan"))
+        self.assertLess(sp.index("Verify dedicated full validation ref"),
+                        sp.index("actions/checkout@"))
+        apk = full_text.split("  apk-prepare:\n", 1)[1].split("  android-shard:\n", 1)[0]
+        self.assertLess(apk.index("Verify dedicated full validation ref"),
+                        apk.index("actions/checkout@"))
+        self.assertIn("needs.shard-plan.result == 'success'", shard_job)
+        self.assertIn("needs.apk-prepare.result == 'success'", full_job)
+        self.assertIn("needs.apk-prepare.result == 'success'", candidate_job)
+        self.assertIn("group: legado-full-${{ github.ref }}-${{ inputs.artifact_suffix || '' }}", full_text)
+        self.assertIn("cancel-in-progress: false", full_text.split("\njobs:\n", 1)[0])
+        # Balanced prior plans stay equal to the fresh plan; trusted legacy fixed
+        # plans are adopted before freeze and missing-only shard selection.
+        self.assertLess(sp.index("Adopt trusted legacy fixed resume plan before freezing context"),
+                        sp.index("id: freeze"))
+        self.assertLess(sp.index("id: freeze"), sp.index("id: resume-shard"))
+        self.assertLess(sp.index("id: resume-shard"), sp.index("id: shards"))
+        self.assertIn("adopt-legacy-plan", sp)
+        self.assertIn("RESUME_SHARD_NO_MISSING_BATCHES", sp)
+        self.assertIn("--github-output \"$GITHUB_OUTPUT\"", sp)
         # Zero candidate count is never inferred from a failed parse.
         count_step = auto_text.split("Read daily candidate count for split validation", 1)[1].split(
             "Upload one combined daily candidate source", 1
@@ -453,6 +494,50 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertNotIn("except Exception", count_step)
         self.assertIn("DAILY_CANDIDATE_COUNT_INVALID", count_step)
         self.assertIn("DAILY_CANDIDATE_COUNT_MISMATCH", count_step)
+
+    def test_ref_event_guard_executes_before_work_and_rejects_unsupported_branch_events(self):
+        full_text = (ROOT / ".github/workflows/legado-full.yml").read_text("utf-8")
+        bash = r"D:\Program Files\Git\bin\bash.exe"
+        if not Path(bash).exists():
+            bash = shutil.which("bash") or ""
+        if not bash:
+            self.skipTest("bash is required for workflow ref guard execution")
+        for job in ("shard-plan", "apk-prepare"):
+            block = full_text.split(f"  {job}:\n", 1)[1]
+            match = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", block)
+            if match:
+                block = block[:match.start()]
+            step = block.split("      - name: Verify dedicated full validation ref\n", 1)[1].split(
+                "\n      - ", 1
+            )[0]
+            script_lines = []
+            for line in step.split("        run: |\n", 1)[1].splitlines():
+                if line.startswith("          "):
+                    script_lines.append(line[10:])
+                elif line == "":
+                    script_lines.append("")
+                else:
+                    break
+            script = "\n".join(script_lines) + "\n"
+            for ref, event, ok in (
+                ("refs/heads/main", "schedule", True),
+                ("refs/heads/main", "workflow_dispatch", True),
+                ("refs/heads/main", "push", False),
+                ("refs/heads/ci/md3-automation-trial", "push", True),
+                ("refs/heads/ci/md3-automation-trial", "schedule", False),
+                ("refs/heads/ci/md3-pilot-full", "push", True),
+                ("refs/heads/feature", "push", False),
+            ):
+                with self.subTest(job=job, ref=ref, event=event):
+                    env = os.environ.copy()
+                    env.update({"GITHUB_REF": ref, "GITHUB_EVENT_NAME": event})
+                    proc = subprocess.run(
+                        [bash, "-c", script], capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", env=env, timeout=30, check=False,
+                    )
+                    self.assertEqual(proc.returncode == 0, ok, (proc.stdout, proc.stderr))
+                    if not ok and ref == "refs/heads/feature":
+                        self.assertIn("unsupported full validation ref/event", proc.stderr)
 
 
 class ApkPairManifestTests(unittest.TestCase):
@@ -1016,6 +1101,447 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
                 legado_full.prepare_sharded_resume(
                     plan, snapshot, sha, self.UPSTREAM, context,
                     tampered, tmp / "tamper-norm", tmp / "tamper-check",
+                    expected_git_commit=self.GIT,
+                )
+
+    def _cli(self, *args):
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "tools" / "legado_full.py"), *map(str, args)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            check=False,
+        )
+
+    def test_freeze_context_cli_without_frozen_at_uses_utc(self):
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            snapshot = tf.synthetic_snapshot()
+            snap_path = tmp / "snapshot.json"
+            snap_path.write_bytes(legado_full._json_bytes(snapshot))
+            plan_path = tmp / "full-plan.json"
+            plan_proc = self._cli(
+                "plan", "--snapshot", snap_path, "--seed", "20261224",
+                "--batch-size", "20", "--balanced", "--output", plan_path,
+            )
+            self.assertEqual(plan_proc.returncode, 0, plan_proc.stderr)
+            before = datetime.now(timezone.utc).timestamp()
+            ctx_path = tmp / "full-freeze-context.json"
+            gh_out = tmp / "github-output.txt"
+            proc = self._cli(
+                "freeze-context", "--plan", plan_path, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--git-commit", self.GIT,
+                "--run-id", self.RUN_ID, "--run-attempt", self.RUN_ATTEMPT,
+                "--collection", "base", "--output", ctx_path,
+                "--github-output", gh_out,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            context = json.loads(ctx_path.read_text("utf-8"))
+            frozen_at = context["frozen_at"]
+            self.assertRegex(frozen_at, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+            parsed = datetime.fromisoformat(frozen_at.replace("Z", "+00:00"))
+            self.assertIsNotNone(parsed.tzinfo)
+            self.assertLess(abs(parsed.timestamp() - before), 120)
+            self.assertEqual(parsed.utcoffset(), timezone.utc.utcoffset(None))
+            output_text = gh_out.read_text("utf-8")
+            self.assertIn("plan_sha256=", output_text)
+            self.assertIn("context_sha256=", output_text)
+
+    def test_download_shards_uses_exact_frozen_ids_for_03_0205_full_and_missing_resume(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            snapshot = tf.synthetic_snapshot()
+            snap_path = tmp / "snapshot.json"
+            snap_path.write_bytes(legado_full._json_bytes(snapshot))
+            sha = hashlib.sha256(snap_path.read_bytes()).hexdigest()
+            plan_path = tmp / "full-plan.json"
+            plan_proc = self._cli(
+                "plan", "--snapshot", snap_path, "--seed", "20261224",
+                "--batch-size", "1", "--balanced", "--output", plan_path,
+            )
+            self.assertEqual(plan_proc.returncode, 0, plan_proc.stderr)
+            plan = json.loads(plan_path.read_text("utf-8"))
+
+            def frozen_for(name, select=""):
+                out = tmp / f"frozen-{name}.json"
+                args = [
+                    "shards", "--plan", plan_path, "--snapshot", snap_path,
+                    "--max-shards", "5",
+                ]
+                if select:
+                    args += ["--select", select]
+                args += ["--output", out]
+                proc = self._cli(*args)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return out
+
+            def specs_for(name, select, *, run_id=self.RUN_ID, attempt=self.RUN_ATTEMPT,
+                          suffix="-daily"):
+                frozen = frozen_for(name, select)
+                out = tmp / f"specs-{name}.json"
+                proc = self._cli(
+                    "shard-downloads", "--plan", plan_path, "--snapshot", snap_path,
+                    "--frozen-shards", frozen, "--run-id", run_id,
+                    "--run-attempt", attempt, "--artifact-suffix=" + suffix,
+                    "--output", out,
+                )
+                return proc, out, frozen
+
+            # Only batch_003 is owned by shard_03; count=1 must not select shard_01.
+            proc, out, frozen_03 = specs_for("only03", "batch_003")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            spec03 = json.loads(out.read_text("utf-8"))
+            self.assertEqual(spec03["shard_ids"], ["shard_03"])
+            self.assertEqual(
+                spec03["downloads"][0]["artifact_name"],
+                f"legado-full-shard-shard_03-{self.RUN_ID}-{self.RUN_ATTEMPT}-daily",
+            )
+            self.assertEqual(spec03["downloads"][0]["directory"], "shard_03")
+
+            # shard_02 + shard_05 has count=2 but must download shard_02/shard_05.
+            proc, out, _frozen_0205 = specs_for("0205", "batch_002,batch_005")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            spec0205 = json.loads(out.read_text("utf-8"))
+            self.assertEqual(spec0205["shard_ids"], ["shard_02", "shard_05"])
+            self.assertEqual(
+                [item["artifact_name"] for item in spec0205["downloads"]],
+                [
+                    f"legado-full-shard-shard_02-{self.RUN_ID}-{self.RUN_ATTEMPT}-daily",
+                    f"legado-full-shard-shard_05-{self.RUN_ID}-{self.RUN_ATTEMPT}-daily",
+                ],
+            )
+
+            proc, out, frozen_full = specs_for("full", "")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            spec_full = json.loads(out.read_text("utf-8"))
+            self.assertEqual(
+                spec_full["shard_ids"],
+                ["shard_01", "shard_02", "shard_03", "shard_04", "shard_05"],
+            )
+
+            # Missing-only resume: four verified batches leave batch_003 and
+            # batch_005 missing; shard matrix selects only shard_03/shard_05.
+            prior = tmp / "prior"
+            prior_batches = prior / "full-batches"
+            prior_batches.mkdir(parents=True)
+            (prior / "full-plan.json").write_bytes(legado_full._json_bytes(plan))
+            prior_context = legado_full.freeze_full_context(
+                plan, sha, self.UPSTREAM, self.GIT,
+                run_id="123", run_attempt="1", collection="base",
+                frozen_at="2026-12-24T00:00:00Z",
+            )
+            (prior / "full-freeze-context.json").write_bytes(
+                legado_full._json_bytes(prior_context)
+            )
+            batch_map = {batch["batch_id"]: batch for batch in plan["batches"]}
+            missing_expected = ["batch_003", "batch_005"]
+            for bid, batch in batch_map.items():
+                if bid in missing_expected:
+                    continue
+                summary, gate = self._batch_pair(plan, batch)
+                (prior_batches / f"full-batch-{bid}.json").write_text(
+                    json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8", newline="\n",
+                )
+                (prior_batches / f"full-batch-{bid}.gate.json").write_text(
+                    json.dumps(gate, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8", newline="\n",
+                )
+            current_context = legado_full.freeze_full_context(
+                plan, sha, self.UPSTREAM, self.GIT,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                collection="base", frozen_at="2026-12-25T00:00:00Z",
+            )
+            resume_report = legado_full.prepare_sharded_resume(
+                plan, snapshot, sha, self.UPSTREAM, current_context,
+                prior, tmp / "resume-norm", tmp / "resume-check",
+                expected_git_commit=self.GIT,
+            )
+            self.assertEqual(resume_report["missing_batches"], missing_expected)
+            proc, out, _frozen_missing = specs_for(
+                "missing", ",".join(resume_report["missing_batches"])
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            spec_missing = json.loads(out.read_text("utf-8"))
+            self.assertEqual(spec_missing["shard_ids"], ["shard_03", "shard_05"])
+
+            # Missing-only shard artifacts carry missing batches; prior verified
+            # batches are staged from the resume directory without overwrite so
+            # aggregation still sees every plan batch exactly once.
+            frozen_missing_doc = json.loads(_frozen_missing.read_text("utf-8"))
+            art_root = tmp / "shard-artifacts-missing"
+            self._write_shard_artifacts(
+                art_root, plan, current_context, frozen_missing_doc,
+                selected_ids={"shard_03", "shard_05"},
+            )
+            ctx_sha = hashlib.sha256(legado_full._json_bytes(current_context)).hexdigest()
+            stage_report = legado_full.stage_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM, current_context,
+                frozen_missing_doc, art_root, tmp / "resume-docs",
+                tmp / "resume-staged-batches",
+                expected_apk_manifest_sha256=self.APK_SHA,
+                context_sha256=ctx_sha,
+                resume_batch_dir=prior / "full-batches",
+            )
+            self.assertEqual(stage_report["staged_shards"], ["shard_03", "shard_05"])
+            self.assertEqual(
+                sorted(stage_report["staged_resume_batches"]),
+                sorted(["batch_001", "batch_002", "batch_004", "batch_006"]),
+            )
+            self.assertEqual(
+                sorted(stage_report["staged_batches"]),
+                sorted(batch["batch_id"] for batch in plan["batches"]),
+            )
+            docs = [
+                json.loads(path.read_text("utf-8"))
+                for path in sorted((tmp / "resume-docs").glob("full-shard-*.json"))
+            ]
+            full_doc, full_gate = legado_full.aggregate_full_results(
+                plan, snapshot, sha, self.UPSTREAM,
+                legado_full._load_batch_summaries(plan, tmp / "resume-staged-batches"),
+                shard_documents=docs, context=current_context,
+                expected_shards=legado_full._expected_frozen_shards(plan, frozen_missing_doc),
+                expected_apk_manifest_sha256=self.APK_SHA,
+                context_sha256=ctx_sha,
+            )
+            self.assertTrue(full_gate["ok"], full_gate)
+            self.assertIsNotNone(full_doc)
+            empty_resume_dir = tmp / "empty-resume-batches"
+            empty_resume_dir.mkdir()
+            with self.assertRaisesRegex(ValueError, "SHARD_RESUME_BATCH_MISSING"):
+                legado_full.stage_shard_artifacts(
+                    plan, snapshot, sha, self.UPSTREAM, current_context,
+                    frozen_missing_doc, art_root, tmp / "bad-resume-docs",
+                    tmp / "bad-resume-staged",
+                    expected_apk_manifest_sha256=self.APK_SHA,
+                    context_sha256=ctx_sha,
+                    resume_batch_dir=empty_resume_dir,
+                )
+
+            # Positive download via injected command runner records exact names.
+            calls = []
+            download_root = tmp / "downloads"
+
+            def fake_runner(command, **kwargs):
+                calls.append(command)
+                target = Path(command[command.index("--dir") + 1])
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "full-shard.json").write_text("{}\n", encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            download_report = legado_full.download_shard_artifacts(
+                plan, snapshot, sha, self.UPSTREAM,
+                json.loads(frozen_03.read_text("utf-8")),
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                destination=download_root, command_runner=fake_runner,
+            )
+            self.assertEqual(download_report["downloaded"], ["shard_03"])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(
+                calls[0],
+                [
+                    "gh", "run", "download", self.RUN_ID,
+                    "--repo", "RookieRoll/legado-free-sources",
+                    "--name", f"legado-full-shard-shard_03-{self.RUN_ID}-{self.RUN_ATTEMPT}-daily",
+                    "--dir", str(download_root / "shard_03"),
+                ],
+            )
+            self.assertTrue((download_root / "shard_03" / "full-shard.json").is_file())
+
+            # Negative: failed command, empty artifact, invalid suffix/run id and
+            # tampered frozen matrix are all rejected (never silent full run).
+            def failing_runner(command, **kwargs):
+                return subprocess.CompletedProcess(command, 1, "", "")
+
+            with self.assertRaisesRegex(ValueError, "SHARD_DOWNLOAD_FAILED"):
+                legado_full.download_shard_artifacts(
+                    plan, snapshot, sha, self.UPSTREAM,
+                    json.loads(frozen_03.read_text("utf-8")),
+                    run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                    artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                    destination=tmp / "downloads-fail", command_runner=failing_runner,
+                )
+            def empty_runner(command, **kwargs):
+                Path(command[command.index("--dir") + 1]).mkdir(parents=True)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with self.assertRaisesRegex(ValueError, "SHARD_DOWNLOAD_EMPTY_ARTIFACT"):
+                legado_full.download_shard_artifacts(
+                    plan, snapshot, sha, self.UPSTREAM,
+                    json.loads(frozen_03.read_text("utf-8")),
+                    run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                    artifact_suffix="-daily", repository="RookieRoll/legado-free-sources",
+                    destination=tmp / "downloads-empty", command_runner=empty_runner,
+                )
+            for bad_name, bad_kwargs in (
+                ("bad-run", {"run_id": "0", "attempt": self.RUN_ATTEMPT, "suffix": "-daily"}),
+                ("bad-attempt", {"run_id": self.RUN_ID, "attempt": "0", "suffix": "-daily"}),
+                ("bad-suffix", {"run_id": self.RUN_ID, "attempt": self.RUN_ATTEMPT, "suffix": "-weekly"}),
+            ):
+                proc, _out, _frozen = specs_for(
+                    bad_name, "batch_003", run_id=bad_kwargs["run_id"],
+                    attempt=bad_kwargs["attempt"], suffix=bad_kwargs["suffix"],
+                )
+                self.assertNotEqual(proc.returncode, 0, bad_name)
+            tampered_frozen = json.loads(frozen_full.read_text("utf-8"))
+            tampered_frozen["shards"] = tampered_frozen["shards"][:-1]
+            tampered_path = tmp / "frozen-tampered.json"
+            tampered_path.write_bytes(legado_full._json_bytes(tampered_frozen))
+            proc = self._cli(
+                "shard-downloads", "--plan", plan_path, "--snapshot", snap_path,
+                "--frozen-shards", tampered_path, "--run-id", self.RUN_ID,
+                "--run-attempt", self.RUN_ATTEMPT, "--artifact-suffix=-daily",
+                "--output", tmp / "tampered-specs.json",
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+    def test_legacy_fixed_plan_resume_adopts_compatible_and_rejects_mismatch(self):
+        snapshot = tf.synthetic_snapshot()
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        fixed = legado_full.build_full_plan(snapshot, sha, "20261224", 2)
+        self.assertNotIn("batch_mode", fixed)
+        current_context = legado_full.freeze_full_context(
+            fixed, sha, self.UPSTREAM, self.GIT,
+            run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+            collection="base", frozen_at="2026-12-25T00:00:00Z",
+        )
+        legacy_context = {
+            "schema_version": 1, "kind": "legado-full-context",
+            "git_commit": self.GIT, "upstream_commit": self.UPSTREAM,
+            "snapshot_sha256": sha, "seed": fixed["seed"],
+            "batch_size": fixed["batch_size"],
+            "batch_ids": [batch["batch_id"] for batch in fixed["batches"]],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            snap_path = tmp / "snapshot.json"
+            snap_path.write_bytes(legado_full._json_bytes(snapshot))
+            prior = tmp / "prior"
+            batch_dir = prior / "full-batches"
+            batch_dir.mkdir(parents=True)
+            (prior / "full-plan.json").write_bytes(legado_full._json_bytes(fixed))
+            (prior / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(legacy_context)
+            )
+            first = fixed["batches"][0]
+            summary, gate = self._batch_pair(fixed, first)
+            (batch_dir / f"full-batch-{first['batch_id']}.json").write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+            (batch_dir / f"full-batch-{first['batch_id']}.gate.json").write_text(
+                json.dumps(gate, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+            ctx_path = tmp / "current-context.json"
+            ctx_path.write_bytes(legado_full._json_bytes(current_context))
+            adopted_path = tmp / "adopted-plan.json"
+            proc = self._cli(
+                "adopt-legacy-plan", "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--resume-dir", prior,
+                "--expected-git-commit", self.GIT, "--output", adopted_path,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(adopted_path.read_text("utf-8")), fixed)
+            out_gh = tmp / "resume-gh.txt"
+            proc = self._cli(
+                "prepare-shard-resume", "--plan", adopted_path,
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--context", ctx_path, "--resume-dir", prior,
+                "--normalized-dir", tmp / "norm", "--check-batch-dir", tmp / "check",
+                "--expected-git-commit", self.GIT,
+                "--output", tmp / "resume-report.json", "--github-output", out_gh,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            report = json.loads((tmp / "resume-report.json").read_text("utf-8"))
+            self.assertEqual(report["plan_mode"], "fixed")
+            self.assertEqual(report["prior_context_kind"], "legacy")
+            self.assertEqual(report["resumed_batches"], [first["batch_id"]])
+            self.assertEqual(
+                report["missing_batches"],
+                [batch["batch_id"] for batch in fixed["batches"][1:]],
+            )
+            self.assertFalse(report["complete"])
+            self.assertIn("missing_batches=", out_gh.read_text("utf-8"))
+            adapted = json.loads((tmp / "norm" / "full-validation-context.json").read_text("utf-8"))
+            self.assertEqual(adapted["kind"], "legado-full-context")
+
+            # Tampered legacy context and mismatched fixed plan are rejected.
+            bad_context = copy.deepcopy(legacy_context)
+            bad_context["batch_ids"] = ["batch_999"]
+            bad = tmp / "bad-context"
+            shutil.copytree(prior, bad)
+            (bad / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(bad_context)
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_CONTEXT_MISMATCH"):
+                legado_full.adopt_legacy_fixed_resume_plan(
+                    snapshot, sha, self.UPSTREAM, bad, self.GIT, tmp / "bad-plan.json"
+                )
+            other_fixed = legado_full.build_full_plan(snapshot, sha, "20261224", 3)
+            other_prior = tmp / "other-fixed"
+            shutil.copytree(prior, other_prior)
+            (other_prior / "full-plan.json").write_bytes(
+                legado_full._json_bytes(other_fixed)
+            )
+            other_ctx = legado_full.freeze_full_context(
+                other_fixed, sha, self.UPSTREAM, self.GIT,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                collection="base", frozen_at="2026-12-25T00:00:00Z",
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_PLAN_MISMATCH"):
+                legado_full.prepare_sharded_resume(
+                    fixed, snapshot, sha, self.UPSTREAM, current_context,
+                    other_prior, tmp / "other-norm", tmp / "other-check",
+                    expected_git_commit=self.GIT,
+                )
+
+            # Balanced plan cannot use legacy context-only resume; missing-all
+            # artifacts are rejected instead of silently running everything.
+            balanced = legado_full.build_full_plan(
+                snapshot, sha, "20261224", 2, batch_mode="balanced",
+            )
+            bal_prior = tmp / "balanced-legacy"
+            (bal_prior / "full-batches").mkdir(parents=True)
+            (bal_prior / "full-plan.json").write_bytes(legado_full._json_bytes(balanced))
+            bal_context = copy.deepcopy(legacy_context)
+            bal_context["batch_ids"] = [batch["batch_id"] for batch in balanced["batches"]]
+            (bal_prior / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(bal_context)
+            )
+            bal_current = legado_full.freeze_full_context(
+                balanced, sha, self.UPSTREAM, self.GIT,
+                run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+                collection="base", frozen_at="2026-12-25T00:00:00Z",
+            )
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_LEGACY_PLAN_NOT_FIXED"):
+                legado_full.adopt_legacy_fixed_resume_plan(
+                    snapshot, sha, self.UPSTREAM, bal_prior, self.GIT, tmp / "nope.json"
+                )
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_LEGACY_PLAN_NOT_FIXED"):
+                legado_full.prepare_sharded_resume(
+                    balanced, snapshot, sha, self.UPSTREAM, bal_current,
+                    bal_prior, tmp / "bal-norm", tmp / "bal-check",
+                    expected_git_commit=self.GIT,
+                )
+            # A fresh balanced current plan also adopts a compatible fixed prior
+            # through the legacy path; wrong plan/context still fails closed.
+            adopted_report = legado_full.prepare_sharded_resume(
+                balanced, snapshot, sha, self.UPSTREAM, bal_current,
+                prior, tmp / "balanced-to-fixed-norm", tmp / "balanced-to-fixed-check",
+                expected_git_commit=self.GIT,
+            )
+            self.assertEqual(adopted_report["plan_mode"], "fixed")
+            self.assertEqual(adopted_report["resumed_batches"], [first["batch_id"]])
+            self.assertFalse(adopted_report["complete"])
+            empty_batches = tmp / "empty-batches"
+            shutil.copytree(prior, empty_batches)
+            for child in (empty_batches / "full-batches").iterdir():
+                child.unlink()
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_BATCHES_MISSING"):
+                legado_full.prepare_sharded_resume(
+                    fixed, snapshot, sha, self.UPSTREAM, current_context,
+                    empty_batches, tmp / "empty-norm", tmp / "empty-check",
                     expected_git_commit=self.GIT,
                 )
 
