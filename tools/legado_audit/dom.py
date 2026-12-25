@@ -24,6 +24,13 @@ class UnsupportedXPath(ValueError):
     pass
 
 
+class HtmlParseError(ValueError):
+    """Input HTML that the stdlib parser cannot tokenize."""
+
+
+_TEXT_BREAK = object()
+
+
 class Node:
     __slots__ = ("tag", "attrs", "children", "parent")
 
@@ -41,25 +48,32 @@ class Node:
         return [c for c in self.children if isinstance(c, Node)]
 
     def iter_elements(self):
-        for c in self.children:
-            if isinstance(c, Node):
-                yield c
-                yield from c.iter_elements()
+        stack = [c for c in reversed(self.children) if isinstance(c, Node)]
+        while stack:
+            node = stack.pop()
+            yield node
+            for c in reversed(node.children):
+                if isinstance(c, Node):
+                    stack.append(c)
 
     def iter_text(self, out: list[str] | None = None, skip_script=True):
         if out is None:
             out = []
-        for c in self.children:
-            if isinstance(c, str):
+        stack = list(reversed(self.children))
+        while stack:
+            c = stack.pop()
+            if c is _TEXT_BREAK:
+                out.append("\n")
+            elif isinstance(c, str):
                 out.append(c)
             elif isinstance(c, Node):
                 if skip_script and c.tag in ("script", "style", "noscript"):
                     continue
                 if c.tag in BLOCK_TAGS:
                     out.append("\n")
-                c.iter_text(out, skip_script=skip_script)
-                if c.tag in BLOCK_TAGS:
-                    out.append("\n")
+                    stack.append(_TEXT_BREAK)
+                for ch in reversed(c.children):
+                    stack.append(ch)
         return out
 
     def raw_text(self, skip_script=True) -> str:
@@ -73,22 +87,37 @@ class Node:
         return "".join(parts)
 
     def inner_html(self) -> str:
-        out = []
-        for c in self.children:
-            if isinstance(c, str):
-                out.append(escape_html_text(c))
-            else:
-                out.append(c.outer_html())
-        return "".join(out)
+        return _serialize_children(self)
 
     def outer_html(self) -> str:
-        attrs = "".join(f' {k}="{escape_html_attr(v)}"' for k, v in self.attrs.items())
-        if self.tag in VOID_TAGS:
-            return f"<{self.tag}{attrs}>"
-        return f"<{self.tag}{attrs}>{self.inner_html()}</{self.tag}>"
+        return _serialize_nodes([self])
 
     def get(self, name, default=""):
         return self.attrs.get(str(name).lower(), default)
+
+
+def _serialize_children(node: Node) -> str:
+    stack = [escape_html_text(c) if isinstance(c, str) else c
+             for c in reversed(node.children)]
+    return _serialize_nodes(stack)
+
+
+def _serialize_nodes(stack: list) -> str:
+    parts: list[str] = []
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            parts.append(item)
+            continue
+        attrs = "".join(f' {k}="{escape_html_attr(v)}"' for k, v in item.attrs.items())
+        if item.tag in VOID_TAGS:
+            parts.append(f"<{item.tag}{attrs}>")
+            continue
+        parts.append(f"<{item.tag}{attrs}>")
+        stack.append(f"</{item.tag}>")
+        for c in reversed(item.children):
+            stack.append(escape_html_text(c) if isinstance(c, str) else c)
+    return "".join(parts)
 
 
 def escape_html_text(s: str) -> str:
@@ -152,9 +181,11 @@ def parse_html(text: str) -> Node:
     try:
         b.feed(text or "")
         b.close()
-    except Exception:
-        # Keep whatever was parsed from malformed markup.
-        pass
+    except AssertionError as e:
+        # stdlib HTMLParser raises AssertionError on certain malformed markup
+        # (for example unclosed declaration names). Attribute it to the input
+        # so callers can keep it pending instead of treating it as internal.
+        raise HtmlParseError("malformed HTML markup") from e
     return b.root
 
 

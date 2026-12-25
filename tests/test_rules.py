@@ -118,6 +118,21 @@ class RuleEngineTests(unittest.TestCase):
         nodes2, _ = legacy_query_nodes(root, "tag.dd!-1@text")
         self.assertEqual([n.raw_text() for n in nodes2], ["0", "1", "2"])
 
+    def test_deep_dom_traversal_and_serialization_are_iterative(self):
+        depth = 2000
+        html = '<div>' * depth + '<span class="target">正文</span>' + '</div>' * depth
+        root = parse_html(html)
+        self.assertEqual(len(list(root.iter_elements())), depth + 1)
+        nodes = query_selector_all(root, ".target")
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0].raw_text(), "正文")
+        self.assertEqual(root.raw_text().strip(), "正文")
+        self.assertEqual(root.inner_html().count("<div>"), depth)
+        serialized = root.outer_html()
+        self.assertEqual(serialized.count("<div>"), depth)
+        self.assertEqual(serialized.count("</div>"), depth)
+        self.assertIn("<span class=\"target\">正文</span>", serialized)
+
 
 if __name__ == "__main__":
     unittest.main()

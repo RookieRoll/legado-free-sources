@@ -195,6 +195,60 @@ class VerifierTests(unittest.TestCase):
         # fetch strips headers internally; verify source meta evidence does not retain values
         self.assertNotIn("Bearer x", json.dumps(res, ensure_ascii=False))
 
+    def test_deep_html_fixture_passes_without_recursion(self):
+        depth = 2000
+        pages = build_pages(2)
+        search_url = "https://example.test/search?q=%E5%89%91"
+        pages[search_url] = (
+            "<div>" * depth + '<ul class="results"><li><a href="/book/1">Test Book</a>'
+            '<span class="author">Author A</span></li></ul>' + "</div>" * depth)
+        pages["https://example.test/book/1"] = (
+            '<html><head><meta property="og:novel:name" content="Test Book">'
+            '<meta property="og:novel:author" content="Author A"></head><body>'
+            + "<div>" * depth + '<a class="toc-link" href="/toc/1">目录</a>'
+            + "</div>" * depth + "</body></html>")
+        lis = "".join(f'<li><a href="/chapter/{i+1}">Chapter {i+1}</a></li>' for i in range(2))
+        pages["https://example.test/toc/1"] = (
+            "<html><body>" + "<div>" * depth + f'<ul class="chapters">{lis}</ul>'
+            + "</div>" * depth + "</body></html>")
+        for i in range(2):
+            pages[f"https://example.test/chapter/{i+1}"] = (
+                '<div class="content"><p>' + "<span>" * depth + VALID
+                + f" 第{i+1}章 秘密正文不应落盘" + "</span>" * depth + "</p></div>")
+        v = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), FakeHttp(pages))
+        res = v.verify(make_source(), "deep-html")
+        self.assertEqual(res["status"], "passed", res)
+        self.assertIsNone(res.get("error_kind"))
+
+    def test_malformed_html_input_is_pending_parse_not_internal(self):
+        pages = build_pages(2)
+        pages["https://example.test/book/1"] = "<![["
+        v = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), FakeHttp(pages))
+        res = v.verify(make_source(), "malformed-input")
+        self.assertEqual(res["status"], "unsupported", res)
+        self.assertEqual(res["category"], "unsupported", res)
+        self.assertEqual(res["reason_code"], "input_parse_error", res)
+        self.assertIsNone(res.get("error_kind"))
+
+    def test_real_internal_exception_still_blocks_as_verifier_error(self):
+        pages = build_pages(10)
+        pages["https://example.test/book/1"] = lambda _url: (_ for _ in ()).throw(
+            RuntimeError("injected verifier internal failure"))
+        v = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), FakeHttp(pages))
+        res = v.verify(make_source(), "internal")
+        self.assertEqual(res["status"], "failed", res)
+        self.assertEqual(res["reason_code"], "verifier_error", res)
+        self.assertEqual(res["error_kind"], "internal_exception", res)
+
 
 if __name__ == "__main__":
     unittest.main()

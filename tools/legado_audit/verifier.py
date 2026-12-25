@@ -17,7 +17,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .dom import parse_html
+from .dom import HtmlParseError, parse_html
 from .rules import (
     JsRuleError, Resource, RuleError, UnsupportedRule, build_url_request,
     detect_js_unsupported, eval_rule_list, eval_rule_text, eval_rule_values,
@@ -815,6 +815,10 @@ class Verifier:
                         "http_status": fr.status, "error": code,
                     })
                     search_failures.append((cat, code, detail))
+                except HtmlParseError as e:
+                    search_failures.append(("input", "input_parse_error", str(e)))
+                    _attach_step(result, "search", {"status": "failed", "error": str(e)[:200], "keyword": kw})
+                    break
                 except JsRuleError as e:
                     search_unsupported = ("js_unsupported", str(e)); break
                 except UnsupportedRule as e:
@@ -867,6 +871,10 @@ class Verifier:
                         "error": code,
                     })
                     search_failures.append((cat, code, detail))
+                except HtmlParseError as e:
+                    search_failures.append(("input", "input_parse_error", str(e)))
+                    _attach_step(result, "explore", {"status": "failed", "error": str(e)[:200]})
+                    break
                 except JsRuleError as e:
                     state["unsupported_seen"] = ("js_unsupported", str(e)); break
                 except UnsupportedRule as e:
@@ -887,6 +895,9 @@ class Verifier:
             if not search_url and not source.get("exploreUrl"):
                 return finish("failed", "other", "missing_rule", "no searchUrl/exploreUrl")
             if search_failures:
+                input_fail = [f for f in search_failures if f[1] == "input_parse_error"]
+                if input_fail:
+                    return finish("unsupported", "unsupported", "input_parse_error", input_fail[-1][2])
                 # Prefer the most informative failure category.
                 net = [f for f in search_failures if f[0] == "network"]
                 parse = [f for f in search_failures if f[0] == "parse"]
@@ -954,6 +965,9 @@ class Verifier:
                 "final_url": fr.final_url, "title": detail_name[:120],
                 "author": detail_author[:80], "elapsed": round(fr.elapsed, 3),
             })
+        except HtmlParseError as e:
+            _attach_step(result, "detail", {"status": "failed", "error": str(e)[:200]})
+            return finish("unsupported", "unsupported", "input_parse_error", str(e))
         except JsRuleError as e:
             return finish("unsupported", "js_unsupported", "js_unsupported", str(e))
         except UnsupportedRule as e:
@@ -1036,6 +1050,9 @@ class Verifier:
                 "sample_chapter_names": [c["name"][:80] for c in chapters[:2] + chapters[-1:]],
                 "elapsed": round(fr.elapsed, 3),
             })
+        except HtmlParseError as e:
+            _attach_step(result, "toc", {"status": "failed", "error": str(e)[:200]})
+            return finish("unsupported", "unsupported", "input_parse_error", str(e))
         except JsRuleError as e:
             return finish("unsupported", "js_unsupported", "js_unsupported", str(e))
         except UnsupportedRule as e:
@@ -1159,6 +1176,9 @@ class Verifier:
                 "status": "ok", "sampled_indices": indices,
                 "sample_count": len(samples),
             })
+        except HtmlParseError as e:
+            _attach_step(result, "content", {"status": "failed", "error": str(e)[:200]})
+            return finish("unsupported", "unsupported", "input_parse_error", str(e))
         except JsRuleError as e:
             return finish("unsupported", "js_unsupported", "js_unsupported", str(e))
         except UnsupportedRule as e:
