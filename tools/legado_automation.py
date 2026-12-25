@@ -382,6 +382,8 @@ def prepare_publish_candidate(
     expected_run_id: str = "",
     expected_run_attempt: str = "",
     expected_git_commit: str = "",
+    expected_seed: str = "",
+    require_lightweight: bool = False,
 ) -> dict[str, Any]:
     """Re-merge sanitized full results and write fixed-whitelist candidate files.
 
@@ -410,23 +412,29 @@ def prepare_publish_candidate(
     if not isinstance(snapshot, list):
         raise ValueError("FULL_SNAPSHOT_NOT_ARRAY")
 
+    _raw_results = None
     if results_path is not None and Path(results_path).is_file():
         try:
             _raw_results = json.loads(Path(results_path).read_text("utf-8"))
         except (OSError, ValueError):
             _raw_results = None
-        if isinstance(_raw_results, dict) and _raw_results.get("kind") == "legado-light-results":
-            import legado_light  # local import avoids an import cycle at start-up
-            if gate_path is None or not Path(gate_path).is_file():
-                raise ValueError("LIGHT_GATE_MISSING")
-            return legado_light.prepare_light_publish(
-                base_dir, results_path, gate_path, out_dir,
-                candidate_packages=candidate_packages,
-                expected_base_sha=expected_base_sha,
-                expected_run_id=expected_run_id,
-                expected_run_attempt=expected_run_attempt,
-                expected_git_commit=expected_git_commit,
-            )
+    if isinstance(_raw_results, dict) and _raw_results.get("kind") == "legado-light-results":
+        import legado_light  # local import avoids an import cycle at start-up
+        if gate_path is None or not Path(gate_path).is_file():
+            raise ValueError("LIGHT_GATE_MISSING")
+        return legado_light.prepare_light_publish(
+            base_dir, results_path, gate_path, out_dir,
+            candidate_packages=candidate_packages,
+            expected_base_sha=expected_base_sha,
+            expected_run_id=expected_run_id,
+            expected_run_attempt=expected_run_attempt,
+            expected_git_commit=expected_git_commit,
+            expected_seed=expected_seed,
+        )
+    if require_lightweight:
+        # Production publish accepts only engine-less lightweight results;
+        # legacy full-results evidence remains historical/pre-screen only.
+        raise ValueError("LIGHTWEIGHT_RESULTS_REQUIRED")
 
     candidate_summary = None
     if candidate_packages:
@@ -935,6 +943,8 @@ def main(argv: list[str] | None = None) -> int:
     prep_parser.add_argument("--expected-run-id", default="")
     prep_parser.add_argument("--expected-run-attempt", default="")
     prep_parser.add_argument("--expected-git-commit", default="")
+    prep_parser.add_argument("--expected-seed", default="")
+    prep_parser.add_argument("--require-lightweight", action="store_true")
     for flag in (
         "--candidate-results", "--candidate-gate", "--candidate-manifest",
         "--candidate-source-export", "--candidate-source-meta", "--candidate-kind",
@@ -1025,6 +1035,8 @@ def main(argv: list[str] | None = None) -> int:
             expected_run_id=args.expected_run_id,
             expected_run_attempt=args.expected_run_attempt,
             expected_git_commit=args.expected_git_commit,
+            expected_seed=args.expected_seed,
+            require_lightweight=args.require_lightweight,
         )
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0

@@ -337,36 +337,54 @@ class WorkflowShardingContractTests(unittest.TestCase):
         auto_text = (ROOT / ".github/workflows/legado-automation.yml").read_text("utf-8")
         full_text = (ROOT / ".github/workflows/legado-full.yml").read_text("utf-8")
         script = (ROOT / "ci/md3-pilot/run-emulator-pilot.sh").read_text("utf-8")
-        # Production daily validation is one engine-less lightweight job after
-        # same-day weekly/monthly candidate merge and dedupe.  The historical
+        # Production daily validation is split: stock validation runs in
+        # parallel with weekly/monthly collection; only after dedupe does a
+        # separate job validate deduplicated candidates-only. The historical
         # official engine flow is never called or dual-run.
-        full_job = auto_text.split("  full-validation:\n", 1)[1].split("  publish:\n", 1)[0]
+        full_job = auto_text.split("  full-validation:\n", 1)[1].split("  daily-candidates-validation:\n", 1)[0]
+        cand_job = auto_text.split("  daily-candidates-validation:\n", 1)[1].split("  publish:\n", 1)[0]
         self.assertNotIn("uses: ./.github/workflows/legado-full.yml", auto_text)
         self.assertNotIn("apk-prepare", auto_text)
-        self.assertNotIn("daily-candidates-validation", auto_text)
         self.assertNotIn("legacy-full-validation", auto_text)
-        self.assertIn("needs:\n      - plan\n      - prepare-daily-candidates", full_job)
-        self.assertIn("needs.prepare-daily-candidates.result == 'success'", full_job)
+        self.assertIn("daily-candidates-validation", auto_text)
+        self.assertIn("needs:\n      - plan", full_job)
+        self.assertNotIn("prepare-daily-candidates", full_job)
         self.assertIn("tools/legado_light.py validate", full_job)
-        self.assertIn("--collection daily_extended", full_job)
-        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", full_job)
+        self.assertIn("--collection base", full_job)
+        self.assertIn("-base", full_job)
         self.assertIn("light-results.json", full_job)
         self.assertIn("light-gate.json", full_job)
-        self.assertIn("candidate-manifest.json", full_job)
+        self.assertNotIn("--source-export", full_job)
         self.assertIn("if: always()", full_job)
         for forbidden in ("run-emulator-pilot.sh", "source-browser-test", "setup-java",
                           "LegadoParser", "uses: ./.github/workflows/legado-full.yml"):
             self.assertNotIn(forbidden, full_job)
+        self.assertIn("- plan", cand_job)
+        self.assertIn("- prepare-daily-candidates", cand_job)
+        self.assertIn("needs.prepare-daily-candidates.result == 'success'", cand_job)
+        self.assertIn("tools/legado_light.py validate", cand_job)
+        self.assertIn("--candidates-only", cand_job)
+        self.assertIn("--collection candidates", cand_job)
+        self.assertIn("--source-export", cand_job)
+        self.assertIn("-candidates", cand_job)
+        self.assertIn("light-results.json", cand_job)
+        self.assertIn("light-gate.json", cand_job)
+        self.assertIn("candidate-manifest.json", cand_job)
         publish = auto_text.split("  publish:\n", 1)[1]
         self.assertIn("needs.full-validation.result == 'success'", publish)
+        self.assertIn("needs.daily-candidates-validation.result == 'success'", publish)
         self.assertIn("PUBLISH_EXPECTED_ARTIFACT_MISSING", publish)
         self.assertIn("CAND_MANIFEST", publish)
+        self.assertIn("--require-lightweight", publish)
+        self.assertIn("--expected-seed \"$PLAN_RUN_KEY\"", publish)
         self.assertIn("--results \"$RESULTS\"", publish)
         self.assertIn("--gate \"$GATE\"", publish)
+        self.assertIn("--candidate-results \"$CAND_RESULTS\"", publish)
+        self.assertIn("--candidate-gate \"$CAND_GATE\"", publish)
         self.assertIn("--candidate-manifest \"$CAND_MANIFEST\"", publish)
         self.assertIn("--candidate-kind daily", publish)
-        self.assertNotIn("CANDIDATE_COUNT", publish)
-        self.assertNotIn("--candidate-results \"$CAND_RESULTS\"", publish)
+        self.assertIn("CANDIDATE_COUNT", publish)
+        self.assertNotIn("light-${{ github.run_id }}-${{ github.run_attempt }}-daily", publish)
         # Sharded weekly job still passes 6 collect + 6 prescreen shards.
         weekly = auto_text.split("  weekly-incremental:\n", 1)[1].split("  monthly-history:\n", 1)[0]
         self.assertIn("--web-shards \"$WEEKLY_WEB_SHARDS\"", weekly)
@@ -468,41 +486,64 @@ class WorkflowShardingContractTests(unittest.TestCase):
 
         self.assertTrue(all(visit(name) for name in graph))
         full_block = blocks["full-validation"]
+        cand_block = blocks["daily-candidates-validation"]
         publish_block = blocks["publish"]
         prepare_block = blocks["prepare-daily-candidates"]
-        self.assertEqual(job_needs(full_block), ["plan", "prepare-daily-candidates"])
+        self.assertEqual(job_needs(full_block), ["plan"])
+        self.assertEqual(job_needs(cand_block), ["plan", "prepare-daily-candidates"])
         self.assertIn("weekly-incremental", job_needs(prepare_block))
         self.assertIn("monthly-history", job_needs(prepare_block))
         self.assertEqual(
             job_needs(publish_block),
             ["plan", "prepare-daily-candidates", "full-validation",
-             "weekly-incremental", "monthly-history"],
+             "daily-candidates-validation", "weekly-incremental", "monthly-history"],
         )
         self.assertNotIn("full-validation", job_needs(prepare_block))
+        self.assertNotIn("prepare-daily-candidates", job_needs(full_block))
         full_if = job_if(full_block)
+        cand_if = job_if(cand_block)
         publish_if = job_if(publish_block)
         main_gh = {"ref": "refs/heads/main", "event_name": "schedule"}
         base_results = {
             "plan": "success", "prepare-daily-candidates": "success",
-            "full-validation": "success",
+            "full-validation": "success", "daily-candidates-validation": "success",
             "weekly-incremental": "skipped", "monthly-history": "skipped",
         }
-        outputs = {"plan": {"has_full": "true"}}
+        outputs = {
+            "plan": {"has_full": "true"},
+            "prepare-daily-candidates": {"candidate_count": "1"},
+        }
+        # Stock validation runs immediately after plan, in parallel with
+        # collection, and does not wait for prepare-daily-candidates.
         self.assertTrue(evaluate(
-            full_if, results={"plan": "success", "prepare-daily-candidates": "success"},
+            full_if, results={"plan": "success"},
             outputs=outputs, github=main_gh,
         ))
         self.assertFalse(evaluate(
-            full_if, results={"plan": "failure", "prepare-daily-candidates": "success"},
+            full_if, results={"plan": "failure"},
             outputs=outputs, github=main_gh,
         ))
         self.assertFalse(evaluate(
-            full_if, results={"plan": "success", "prepare-daily-candidates": "failure"},
-            outputs=outputs, github=main_gh,
-        ))
-        self.assertFalse(evaluate(
-            full_if, results={"plan": "success", "prepare-daily-candidates": "success"},
+            full_if, results={"plan": "success"},
             outputs={"plan": {"has_full": "false"}}, github=main_gh,
+        ))
+        # Candidate-only validation runs only after dedupe and only when count>0.
+        self.assertTrue(evaluate(
+            cand_if,
+            results={"plan": "success", "prepare-daily-candidates": "success"},
+            outputs=outputs, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            cand_if,
+            results={"plan": "success", "prepare-daily-candidates": "success"},
+            outputs={"plan": {"has_full": "true"},
+                     "prepare-daily-candidates": {"candidate_count": "0"}},
+            github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            cand_if,
+            results={"plan": "success", "prepare-daily-candidates": "failure"},
+            outputs=outputs, github=main_gh,
         ))
         self.assertTrue(evaluate(
             publish_if, results=base_results, outputs=outputs, github=main_gh,
@@ -534,6 +575,23 @@ class WorkflowShardingContractTests(unittest.TestCase):
             outputs=outputs, github=main_gh,
         ))
         self.assertFalse(evaluate(
+            publish_if, results=dict(base_results, **{"daily-candidates-validation": "failure"}),
+            outputs=outputs, github=main_gh,
+        ))
+        # Zero candidates: candidate job skipped is allowed only for count 0.
+        self.assertTrue(evaluate(
+            publish_if,
+            results=dict(base_results, **{"daily-candidates-validation": "skipped"}),
+            outputs={"plan": {"has_full": "true"},
+                     "prepare-daily-candidates": {"candidate_count": "0"}},
+            github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            publish_if,
+            results=dict(base_results, **{"daily-candidates-validation": "skipped"}),
+            outputs=outputs, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
             publish_if, results=base_results, outputs=outputs,
             github={"ref": "refs/heads/other", "event_name": "schedule"},
         ))
@@ -542,11 +600,21 @@ class WorkflowShardingContractTests(unittest.TestCase):
             github={"ref": "refs/heads/main", "event_name": "workflow_dispatch"},
         ))
         self.assertIn("tools/legado_light.py validate", full_block)
-        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", full_block)
+        self.assertIn("--collection base", full_block)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-base", full_block)
         self.assertIn("if: always()", full_block)
         self.assertNotIn("uses: ./.github/workflows/legado-full.yml", full_block)
         self.assertNotIn("setup-java", full_block)
         self.assertNotIn("run-emulator-pilot.sh", full_block)
+        # Candidate-only validation after dedupe; missing/failure blocks publish.
+        self.assertIn("tools/legado_light.py validate", cand_block)
+        self.assertIn("--candidates-only", cand_block)
+        self.assertIn("--collection candidates", cand_block)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-candidates", cand_block)
+        self.assertIn("if: always()", cand_block)
+        self.assertNotIn("uses: ./.github/workflows/legado-full.yml", cand_block)
+        self.assertIn("PUBLISH_EXPECTED_ARTIFACT_MISSING", publish_block)
+        self.assertNotIn("light-${{ github.run_id }}-${{ github.run_attempt }}-daily", auto_text)
 
     def test_ref_event_guard_executes_before_work_and_rejects_unsupported_branch_events(self):
         full_text = (ROOT / ".github/workflows/legado-full.yml").read_text("utf-8")

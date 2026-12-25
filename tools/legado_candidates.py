@@ -233,6 +233,7 @@ def prepare_candidate_extension(
     history_recovery: dict[str, Any] | None = None,
     *,
     candidates_only: bool = False,
+    require_random_sampling: bool = False,
 ) -> tuple[list[Any], dict[str, Any]]:
     """Build an extended-snapshot candidate list using existing strict gates.
 
@@ -324,6 +325,11 @@ def prepare_candidate_extension(
                     or not (samples[0].get("final_url_sha256") or samples[0].get("final_url"))
                 ):
                     reason = "READING_EVIDENCE_INCOMPLETE"
+            elif require_random_sampling:
+                # Current production lightweight path accepts only the new
+                # one-reproducible-random-chapter evidence; legacy evidence is
+                # retained only for historical pre-screen compatibility.
+                reason = "READING_EVIDENCE_INCOMPLETE"
             elif (
                 len(samples) < 2
                 or not all(sample.get("ok") for sample in samples)
@@ -1093,6 +1099,34 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
     if not str((source_dir / "SITES.md").read_text("utf-8")).strip():
         raise ValueError("DEFAULT_SITES_EMPTY")
     baseline_export = json.loads((base_dir / DEFAULT_EXPORT).read_text("utf-8"))
+    if not isinstance(baseline_export, list):
+        raise ValueError("DEFAULT_BASELINE_EXPORT_INVALID")
+
+    def _identities(sources: Any) -> list[tuple[str, str]]:
+        out = []
+        for source in sources or []:
+            if isinstance(source, dict):
+                out.append((
+                    str(source.get("bookSourceUrl") or "").strip().lower(),
+                    str(source.get("bookSourceName") or "").strip(),
+                ))
+        return out
+
+    baseline_ids = _identities(baseline_export)
+    new_ids = _identities(export)
+    missing_stock = sorted(set(baseline_ids) - set(new_ids))
+    if len(new_ids) < len(baseline_ids):
+        raise ValueError(
+            "WEEKLY_DEFAULT_SHRINK: missing=" + str(len(missing_stock))
+        )
+    if len(new_ids) == len(baseline_ids) and sorted(new_ids) != sorted(baseline_ids):
+        raise ValueError(
+            "WEEKLY_DEFAULT_IDENTITY_REPLACED: missing=" + str(len(missing_stock))
+        )
+    if missing_stock:
+        raise ValueError(
+            "WEEKLY_DEFAULT_STOCK_MISSING: " + str(len(missing_stock))
+        )
     return {
         "schema_version": 1,
         "kind": "legado-default-artifact-check",
@@ -1101,6 +1135,9 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
         "count": len(export),
         "sha256": export_sha,
         "base_count": len(baseline_export),
+        "existing_stock_preserved": True,
+        "existing_stock_count": len(baseline_ids),
+        "new_source_count": max(0, len(new_ids) - len(baseline_ids)),
     }
 
 

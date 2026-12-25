@@ -698,7 +698,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("needs.full-validation.result == 'success'", publish)
         self.assertIn("environment: legado-automation-publish", publish)
         self.assertIn("tools/legado_automation.py publish-guard", publish)
-        self.assertIn("tools/legado_automation.py publish-prepare", publish)
+        self.assertIn("publish-prepare", publish)
+        self.assertIn('tools/legado_automation.py "${ARGS[@]}"', publish)
+        self.assertIn("--require-lightweight", publish)
+        self.assertIn('--expected-seed "$PLAN_RUN_KEY"', publish)
         self.assertIn("tools/legado_automation.py publish-apply", publish)
         # The snapshot file digest (checked against SHA256SUMS) binds publish
         # preparation; the Git commit SHA is used only for version-conflict
@@ -717,16 +720,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 0)
         self.assertNotIn("weekly-candidate-validation", automation)
         self.assertNotIn("monthly-history-validation", automation)
-        self.assertNotIn("daily-candidates-validation", automation)
+        self.assertIn("daily-candidates-validation", automation)
         self.assertNotIn("legacy-full-validation", automation)
         self.assertIn("prepare-daily-candidates", automation)
         self.assertIn("merge-sources", automation)
         self.assertIn("recover-history", automation)
         self.assertIn("tools/legado_light.py validate", automation)
-        self.assertIn("--collection daily_extended", automation)
+        self.assertIn("--collection base", automation)
+        self.assertIn("--collection candidates", automation)
+        self.assertIn("--candidates-only", automation)
         self.assertIn("--candidate-kind daily", automation)
         self.assertIn("legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}", automation)
-        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", automation)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-base", automation)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-candidates", automation)
+        self.assertNotIn("light-${{ github.run_id }}-${{ github.run_attempt }}-daily", automation)
         self.assertIn("light-results.json", automation)
         self.assertIn("light-gate.json", automation)
         self.assertIn("candidate-manifest.json", automation)
@@ -739,7 +746,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("history-candidate-manifest.json", monthly)
         self.assertNotIn("if: steps.history.outputs.available", monthly)
         self.assertIn("legado-daily-candidates", automation.split("  publish:", 1)[1])
-        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", publish)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-base", publish)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-candidates", publish)
+        self.assertIn("--candidate-results \"$CAND_RESULTS\"", publish)
         self.assertIn("PUBLISH_EXPECTED_ARTIFACT_MISSING", publish)
         self.assertIn("--candidate-kind daily", publish)
         self.assertNotIn("full-weekly-download", publish)
@@ -801,7 +810,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("uses: ./.github/workflows/legado-full.yml", automation_text)
         self.assertIn("tools/legado_light.py validate", automation_text)
         expected_action_jobs = {
-            "automation": {"full-validation", "prepare-daily-candidates"},
+            "automation": {"full-validation", "daily-candidates-validation", "prepare-daily-candidates"},
             "trial": {"full-validation", "prepare-candidates"},
         }
         for path, label in (
@@ -958,10 +967,10 @@ class WorkflowContractTests(unittest.TestCase):
         # succeed; a failed weekly run never persists cache state.
         self.assertLess(
             weekly.index("Run staged weekly collection with sanitized progress"),
-            weekly.index("Validate candidate export and tests"),
+            weekly.index("Validate candidate export and fast contracts"),
         )
         self.assertLess(
-            weekly.index("Validate candidate export and tests"),
+            weekly.index("Validate candidate export and fast contracts"),
             weekly.index("Upload fixed-whitelist weekly candidate for publisher"),
         )
         self.assertLess(
@@ -991,7 +1000,7 @@ class WorkflowContractTests(unittest.TestCase):
             weekly,
         )
         restore = weekly.split("Restore sanitized weekly cache", 1)[1].split(
-            "Offline tests before incremental channels", 1
+            "Offline fast contract preflight before incremental channels", 1
         )[0]
         restore_keys = re.findall(r"(?m)^            (legado-weekly-safe-[^\n]+)$", restore)
         self.assertEqual(len(restore_keys), 1)
@@ -1023,11 +1032,24 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(automation.count("uses: ./.github/workflows/legado-full.yml"), 0)
         full_job = job_block(automation, "full-validation")
         self.assertIn("tools/legado_light.py validate", full_job)
-        self.assertIn("needs.prepare-daily-candidates.result == 'success'", full_job)
+        self.assertIn("--collection base", full_job)
+        self.assertNotIn("prepare-daily-candidates", full_job)
+        cand_job = job_block(automation, "daily-candidates-validation")
+        self.assertIn("tools/legado_light.py validate", cand_job)
+        self.assertIn("--candidates-only", cand_job)
+        self.assertIn("needs.prepare-daily-candidates.result == 'success'", cand_job)
         publish = job_block(automation, "publish")
         self.assertIn("github.event_name == 'schedule'", publish)
+        self.assertIn("needs.daily-candidates-validation.result == 'success'", publish)
         self.assertNotIn("resume_artifact", publish)
         self.assertIn("contents: write", publish)
+        # Production keeps fast contracts/output/publish checks only, never
+        # the full suite or old Shell/emulator slow tests.
+        self.assertNotIn("unittest discover", automation)
+        self.assertNotIn("tests.test_legado_full -v", automation)
+        self.assertNotIn("tests.test_legado_weekly -v", automation)
+        self.assertNotIn("tests.test_legado_candidates -v", automation)
+        self.assertNotIn("run-emulator-pilot.sh", automation)
 
     def test_resume_input_pair_guard_is_earliest_and_blocks_always_downstream(self):
         def job_block(text, name):
@@ -1041,7 +1063,6 @@ class WorkflowContractTests(unittest.TestCase):
 
         for path, label, mode in (
             (TRIAL_WORKFLOW, "trial", "trial"),
-            (AUTOMATION_WORKFLOW, "automation", "production"),
         ):
             with self.subTest(caller=label):
                 text = path.read_text("utf-8")
@@ -1106,6 +1127,24 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertIn("- plan", dry)
                     self.assertIn("- full-validation", dry)
 
+        # Production explicitly disabled the old official-engine recovery
+        # inputs/steps for lightweight failure artifacts; historical trial/full
+        # retain the original flow.
+        automation = AUTOMATION_WORKFLOW.read_text("utf-8")
+        plan = job_block(automation, "plan")
+        self.assertNotIn("resume-input-guard", plan)
+        self.assertNotIn("resume_run_id", automation)
+        self.assertNotIn("resume_artifact", automation)
+        self.assertNotIn("legado_resume.py", automation)
+        self.assertNotIn("resume-metadata", automation)
+        self.assertNotIn("resume-input-guard", automation)
+        full_job = job_block(automation, "full-validation")
+        self.assertIn("id: plan", plan)
+        self.assertIn("tools/legado_automation.py plan", plan)
+        self.assertIn("needs.plan.result == 'success'", full_job)
+        self.assertIn("--collection base", full_job)
+        self.assertIn("tools/legado_light.py validate", full_job)
+        self.assertNotIn("uses: ./.github/workflows/legado-full.yml", full_job)
         full_text = FULL_WORKFLOW.read_text("utf-8")
         callee = job_block(full_text, "android-full")
         callee_steps = steps(callee)
@@ -1143,7 +1182,7 @@ class WorkflowContractTests(unittest.TestCase):
         trial = TRIAL_WORKFLOW.read_text("utf-8")
         full_text = FULL_WORKFLOW.read_text("utf-8")
 
-        for label, text in (("automation", automation), ("trial", trial)):
+        for label, text in (("trial", trial),):
             with self.subTest(caller=label):
                 for name in ("resume_run_id", "resume_artifact"):
                     blocks = re.findall(
@@ -1184,25 +1223,20 @@ class WorkflowContractTests(unittest.TestCase):
             formal_prepare,
             r"(?m)^    permissions:\n      actions: read\n      contents: read\n",
         )
-        self.assertIn("if: github.event_name == 'schedule' || github.event.inputs.resume_artifact == ''", formal_prepare)
-        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''", formal_prepare)
-        self.assertIn("--isolation production", formal_prepare)
+        # Production always dedupes new candidates; old official-engine resume
+        # metadata/download/recollection-bypass steps are disabled there.
+        self.assertIn("merge-sources", formal_prepare)
+        self.assertIn("--candidates-only", formal_prepare)
+        self.assertNotIn("resume_", formal_prepare)
+        self.assertNotIn("--isolation production", formal_prepare)
+        self.assertNotIn("Verify trusted prior run metadata", formal_prepare)
+        self.assertNotIn("reuse-candidate", formal_prepare)
+        self.assertNotIn("from trusted prior candidate source without recollection", formal_prepare)
         trial_prepare = trial.split("  prepare-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
         self.assertLess(
             trial_prepare.index("Verify trusted prior trial run metadata"),
             trial_prepare.index("Download trusted prior trial candidate source"),
         )
-        formal_prepare = automation.split("  prepare-daily-candidates:\n", 1)[1].split("  full-validation:", 1)[0]
-        self.assertLess(
-            formal_prepare.index("Verify trusted prior run metadata"),
-            formal_prepare.index("Download trusted prior daily candidate source"),
-        )
-        normal_formal = formal_prepare.split("      - name: Verify trusted prior run metadata", 1)[0]
-        self.assertIn("merge-sources", normal_formal)
-        resume_formal = formal_prepare.split("      - name: Verify trusted prior run metadata", 1)[1]
-        self.assertNotIn("merge-sources", resume_formal)
-        self.assertNotIn("recover-history", resume_formal)
-        self.assertIn("from trusted prior candidate source without recollection", resume_formal)
         full_call_formal = automation.split("  full-validation:\n", 1)[1].split("  publish:", 1)[0]
         # The production lightweight validation job does not call the official
         # engine workflow and carries no engine resume artifact inputs.

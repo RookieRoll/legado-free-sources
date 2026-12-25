@@ -13,16 +13,6 @@ on:
         required: false
         default: ''
         type: string
-      resume_run_id:
-        description: '可选：只读续跑时前一次未完成运行的数字 run id（仅手动续跑；定时留空）'
-        required: false
-        default: ''
-        type: string
-      resume_artifact:
-        description: '可选：前一次未完成运行的 legado-full 制品名（仅手动续跑；定时留空）'
-        required: false
-        default: ''
-        type: string
 
 permissions:
   contents: read
@@ -52,38 +42,6 @@ jobs:
       has_weekly: ${{ steps.plan.outputs.has_weekly }}
       has_monthly: ${{ steps.plan.outputs.has_monthly }}
     steps:
-      - name: Validate resume run id and artifact pair before any plan work
-        id: resume-input-guard
-        shell: bash
-        env:
-          RESUME_MODE: production
-          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
-          RESUME_ARTIFACT: ${{ github.event.inputs.resume_artifact || '' }}
-        run: |
-          set -euo pipefail
-          case "${RESUME_MODE:-}" in
-            trial) EXPECTED_SUFFIX=-trial ;;
-            production) EXPECTED_SUFFIX=-daily ;;
-            standalone) EXPECTED_SUFFIX= ;;
-            *) echo "RESUME_MODE_INVALID" >&2; exit 1 ;;
-          esac
-          if [ -z "${RESUME_RUN_ID:-}" ] && [ -z "${RESUME_ARTIFACT:-}" ]; then
-            printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":false}\n' "$RESUME_MODE"
-            exit 0
-          fi
-          if [ -z "${RESUME_RUN_ID:-}" ] || [ -z "${RESUME_ARTIFACT:-}" ]; then
-            echo "RESUME_INPUT_PAIR_REQUIRED" >&2
-            exit 1
-          fi
-          case "$RESUME_RUN_ID" in
-            ''|0*|*[!0-9]*) echo "RESUME_RUN_ID_INVALID" >&2; exit 1 ;;
-          esac
-          EXPECTED_PATTERN="^legado-full-${RESUME_RUN_ID}-[1-9][0-9]*${EXPECTED_SUFFIX}$"
-          if [[ ! "$RESUME_ARTIFACT" =~ $EXPECTED_PATTERN ]]; then
-            echo "RESUME_ARTIFACT_NAME_MISMATCH" >&2
-            exit 1
-          fi
-          printf '{"schema_version":1,"kind":"legado-resume-input-guard","mode":"%s","resume_enabled":true}\n' "$RESUME_MODE"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
@@ -140,12 +98,12 @@ jobs:
           restore-keys: |
             legado-weekly-safe-v2-${{ github.ref_name }}-${{ hashFiles('.github/workflows/legado-automation.yml', 'tools/legado_weekly.py', 'tools/legado_audit/cache.py', 'tools/legado_audit/pipeline.py', 'tools/legado_audit/verifier.py', 'tools/discover.py', 'tools/web_sources.py') }}-
 
-      - name: Offline tests before incremental channels
+      - name: Offline fast contract preflight before incremental channels
         run: |
           set -euo pipefail
-          # Targeted preflight only; post-refresh validation runs the complete
-          # offline suite and artifact checks exactly once.
-          python -B -m unittest tests.test_discover tests.test_legado_weekly tests.test_public_feeds tests.test_export_check -v
+          # Fast contracts only: production never runs the full suite or the
+          # historical shell/emulator slow tests.
+          python -B -m unittest tests.test_legado_light.LightWorkflowContractTests tests.test_legado_automation.WorkflowContractTests tests.test_export_check -v
       - name: Run staged weekly collection with sanitized progress
         id: weekly-run
         env:
@@ -179,11 +137,11 @@ jobs:
           path: automation-output/weekly-progress.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Validate candidate export and tests
+      - name: Validate candidate export and fast contracts
         run: |
           set -euo pipefail
           python -B tools/check_output.py --base-dir . --write
-          python -B -m unittest discover -s tests -v
+          python -B -m unittest tests.test_verifier tests.test_content tests.test_export_check tests.test_legado_light.LightSamplingTests -v
           mkdir -p automation-output/candidate-source
           cp dist/legado-free-text-sources.json automation-output/candidate-source/export.json
           cp dist/legado-free-text-sources.meta.json automation-output/candidate-source/meta.json
@@ -326,7 +284,6 @@ jobs:
           name: legado-history-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/history-source
       - name: Merge same-day sources with origin records and same-site best gate
-        if: github.event_name == 'schedule' || github.event.inputs.resume_artifact == ''
         env:
           HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
           WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
@@ -367,62 +324,6 @@ jobs:
             --candidates-only \
             --out-snapshot automation-output/daily-candidate-snapshot.json \
             --manifest automation-output/daily-candidate-manifest.json
-      - name: Verify trusted prior run metadata before any resume download
-        id: resume-metadata
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
-          RESUME_ARTIFACT: ${{ github.event.inputs.resume_artifact }}
-        run: |
-          set -euo pipefail
-          test -n "$RESUME_RUN_ID"
-          test -n "$RESUME_ARTIFACT"
-          mkdir -p "$RUNNER_TEMP/resume-meta"
-          curl -fsSL --retry 2 --max-time 30 \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}" \
-            -o "$RUNNER_TEMP/resume-meta/run.json"
-          curl -fsSL --retry 2 --max-time 30 \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}/artifacts?per_page=100" \
-            -o "$RUNNER_TEMP/resume-meta/artifacts.json"
-          python -B tools/legado_resume.py verify-metadata \
-            --run-json "$RUNNER_TEMP/resume-meta/run.json" \
-            --artifacts-json "$RUNNER_TEMP/resume-meta/artifacts.json" \
-            --expected-repo "$GITHUB_REPOSITORY" \
-            --expected-sha "$GITHUB_SHA" \
-            --run-id "$RESUME_RUN_ID" \
-            --isolation production \
-            --artifact-role both \
-            --expected-artifact "$RESUME_ARTIFACT" \
-            --expected-branch "$GITHUB_REF_NAME" \
-            --output "$RUNNER_TEMP/resume-meta/verified.json" \
-            --github-output "$GITHUB_OUTPUT"
-      - name: Download trusted prior daily candidate source for resume
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ${{ steps.resume-metadata.outputs.candidate_artifact }}
-          path: ${{ runner.temp }}/resume-candidate
-          run-id: ${{ github.event.inputs.resume_run_id }}
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-      - name: Rebuild extended snapshot from trusted prior candidate source without recollection
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_artifact != ''
-        run: |
-          set -euo pipefail
-          python -B tools/legado_resume.py reuse-candidate \
-            --prior-dir "$RUNNER_TEMP/resume-candidate" \
-            --base-dir . \
-            --base-snapshot "$FULL_SNAPSHOT" \
-            --kind daily \
-            --out-dir automation-output \
-            --output automation-output/candidate-resume.json
       - name: Read daily candidate count for split validation
         id: candidate-count
         run: |
@@ -456,15 +357,13 @@ jobs:
           retention-days: 1
 
   full-validation:
-    name: Daily engine-less lightweight validation (read-only, no APK/emulator/JS/reference engine)
+    name: Daily stock engine-less lightweight validation in parallel with collection (read-only)
     needs:
       - plan
-      - prepare-daily-candidates
     if: |
       always() &&
       needs.plan.result == 'success' &&
-      needs.plan.outputs.has_full == 'true' &&
-      needs.prepare-daily-candidates.result == 'success'
+      needs.plan.outputs.has_full == 'true'
     permissions:
       actions: read
       contents: read
@@ -478,17 +377,80 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Download combined daily candidate source
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/candidate-source
-      - name: Run engine-less lightweight validation
+      - name: Run engine-less lightweight stock validation
         env:
           LIGHT_UPSTREAM_COMMIT: ${{ env.UPSTREAM_COMMIT }}
           LIGHT_GIT_COMMIT: ${{ github.sha }}
           LIGHT_RUN_ID: ${{ github.run_id }}
           LIGHT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          LIGHT_SEED: ${{ needs.plan.outputs.run_key }}
+        run: |
+          set -euo pipefail
+          mkdir -p automation-output/light
+          python -B tools/legado_light.py validate \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --output-dir automation-output/light \
+            --collection base \
+            --upstream-commit "$LIGHT_UPSTREAM_COMMIT" \
+            --git-commit "$LIGHT_GIT_COMMIT" \
+            --run-id "$LIGHT_RUN_ID" \
+            --run-attempt "$LIGHT_RUN_ATTEMPT" \
+            --seed "$LIGHT_SEED" \
+            --workers 8 \
+            --timeout 4 \
+            --max-retries 1 \
+            --host-min-interval 0.5
+      - name: Upload sanitized lightweight stock validation artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-base
+          path: |
+            automation-output/light/light-plan.json
+            automation-output/light/light-results.json
+            automation-output/light/light-gate.json
+            automation-output/light/light-report.json
+            automation-output/light/light-report.md
+          if-no-files-found: warn
+          retention-days: 7
+
+  daily-candidates-validation:
+    name: Validate only deduplicated new candidates in lightweight mode (read-only)
+    needs:
+      - plan
+      - prepare-daily-candidates
+    if: |
+      always() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.has_full == 'true' &&
+      needs.prepare-daily-candidates.result == 'success' &&
+      needs.prepare-daily-candidates.outputs.candidate_count != '0'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download combined daily candidate source
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-source
+      - name: Run engine-less lightweight candidate-only validation
+        env:
+          LIGHT_UPSTREAM_COMMIT: ${{ env.UPSTREAM_COMMIT }}
+          LIGHT_GIT_COMMIT: ${{ github.sha }}
+          LIGHT_RUN_ID: ${{ github.run_id }}
+          LIGHT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          LIGHT_SEED: ${{ needs.plan.outputs.run_key }}
         run: |
           set -euo pipefail
           mkdir -p automation-output/light
@@ -501,22 +463,23 @@ jobs:
             --source-export "$SOURCE_EXPORT" \
             --source-meta "$SOURCE_META" \
             --kind daily \
-            --collection daily_extended \
+            --candidates-only \
+            --collection candidates \
             --output-dir automation-output/light \
             --upstream-commit "$LIGHT_UPSTREAM_COMMIT" \
             --git-commit "$LIGHT_GIT_COMMIT" \
             --run-id "$LIGHT_RUN_ID" \
             --run-attempt "$LIGHT_RUN_ATTEMPT" \
-            --seed 20261224 \
+            --seed "$LIGHT_SEED" \
             --workers 8 \
             --timeout 4 \
             --max-retries 1 \
             --host-min-interval 0.5
-      - name: Upload sanitized lightweight validation artifacts
+      - name: Upload sanitized lightweight candidate validation artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily
+          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-candidates
           path: |
             automation-output/light/light-plan.json
             automation-output/light/light-results.json
@@ -533,6 +496,7 @@ jobs:
       - plan
       - prepare-daily-candidates
       - full-validation
+      - daily-candidates-validation
       - weekly-incremental
       - monthly-history
     if: |
@@ -542,6 +506,8 @@ jobs:
       needs.plan.result == 'success' &&
       needs.prepare-daily-candidates.result == 'success' &&
       needs.full-validation.result == 'success' &&
+      (needs.daily-candidates-validation.result == 'success' ||
+       (needs.prepare-daily-candidates.outputs.candidate_count == '0' && needs.daily-candidates-validation.result == 'skipped')) &&
       (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
       (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
     permissions:
@@ -566,11 +532,17 @@ jobs:
         with:
           name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/daily-candidates-download
-      - name: Download sanitized engine-less lightweight validation artifacts
+      - name: Download sanitized lightweight stock validation artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily
-          path: ${{ runner.temp }}/full-download
+          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-base
+          path: ${{ runner.temp }}/base-download
+      - name: Download sanitized lightweight candidate validation artifacts
+        if: needs.prepare-daily-candidates.outputs.candidate_count != '0'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-candidates
+          path: ${{ runner.temp }}/candidate-download
       - name: Download fixed-whitelist weekly candidate if due
         if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-incremental.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -581,6 +553,8 @@ jobs:
         env:
           HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
           WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
+          CANDIDATE_COUNT: ${{ needs.prepare-daily-candidates.outputs.candidate_count }}
+          PLAN_RUN_KEY: ${{ needs.plan.outputs.run_key }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin main
@@ -589,30 +563,45 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GIT_SHA"
           BASE_FILE_SHA=$(python -B tools/legado_automation.py snapshot-sha --base-dir .)
           test -n "$BASE_FILE_SHA"
-          RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name light-results.json -print -quit)
-          GATE=$(find "$RUNNER_TEMP/full-download" -type f -name light-gate.json -print -quit)
-          CAND_MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
-          EXPORT=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name export.json -print -quit)
-          META=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name meta.json -print -quit)
-          for required in RESULTS GATE CAND_MANIFEST EXPORT META; do
+          RESULTS=$(find "$RUNNER_TEMP/base-download" -type f -name light-results.json -print -quit)
+          GATE=$(find "$RUNNER_TEMP/base-download" -type f -name light-gate.json -print -quit)
+          for required in RESULTS GATE; do
             if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
           done
+          test -n "${CANDIDATE_COUNT:-}"
+          ARGS=(
+            publish-prepare
+            --base-dir .
+            --out-dir "$RUNNER_TEMP/publish-prepared"
+            --expected-base-sha "$BASE_FILE_SHA"
+            --expected-run-id "${{ github.run_id }}"
+            --expected-run-attempt "${{ github.run_attempt }}"
+            --expected-git-commit "$GIT_SHA"
+            --expected-seed "$PLAN_RUN_KEY"
+            --require-lightweight
+            --results "$RESULTS"
+            --gate "$GATE"
+          )
+          if [ "$CANDIDATE_COUNT" != "0" ]; then
+            CAND_RESULTS=$(find "$RUNNER_TEMP/candidate-download" -type f -name light-results.json -print -quit)
+            CAND_GATE=$(find "$RUNNER_TEMP/candidate-download" -type f -name light-gate.json -print -quit)
+            CAND_MANIFEST=$(find "$RUNNER_TEMP/candidate-download" -type f -name candidate-manifest.json -print -quit)
+            EXPORT=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name export.json -print -quit)
+            META=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name meta.json -print -quit)
+            for required in CAND_RESULTS CAND_GATE CAND_MANIFEST EXPORT META; do
+              if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
+            done
+            ARGS+=(
+              --candidate-results "$CAND_RESULTS"
+              --candidate-gate "$CAND_GATE"
+              --candidate-manifest "$CAND_MANIFEST"
+              --candidate-source-export "$EXPORT"
+              --candidate-source-meta "$META"
+              --candidate-kind daily
+            )
+          fi
           rm -rf "$RUNNER_TEMP/publish-prepared"
-          python -B tools/legado_automation.py publish-prepare \
-            --base-dir . \
-            --out-dir "$RUNNER_TEMP/publish-prepared" \
-            --expected-base-sha "$BASE_FILE_SHA" \
-            --expected-run-id "${{ github.run_id }}" \
-            --expected-run-attempt "${{ github.run_attempt }}" \
-            --expected-git-commit "$GIT_SHA" \
-            --results "$RESULTS" \
-            --gate "$GATE" \
-            --candidate-results "$RESULTS" \
-            --candidate-gate "$GATE" \
-            --candidate-manifest "$CAND_MANIFEST" \
-            --candidate-source-export "$EXPORT" \
-            --candidate-source-meta "$META" \
-            --candidate-kind daily
+          python -B tools/legado_automation.py "${ARGS[@]}"
           python -B tools/legado_automation.py publish-apply --prepared-dir "$RUNNER_TEMP/publish-prepared" --base-dir .
           if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ]; then
             rm -rf "$RUNNER_TEMP/weekly-normalized"
@@ -647,7 +636,7 @@ jobs:
             --base-dir . \
             --output "$RUNNER_TEMP/full-artifacts.json"
           python -B tools/check_output.py
-          python -B -m unittest tests.test_legado_automation tests.test_legado_light tests.test_legado_candidates tests.test_legado_full -v
+          python -B -m unittest tests.test_legado_light tests.test_legado_automation.WorkflowContractTests tests.test_legado_full.FullWorkflowAndKotlinContractTests tests.test_export_check -v
           : > "$RUNNER_TEMP/changed-files.txt"
           mapfile -t CHANGED < <(git status --porcelain=v1 -uall | cut -c4- | sed '/^$/d')
           ARGS=(

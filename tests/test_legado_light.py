@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +17,7 @@ import legado_automation as auto  # noqa: E402
 import legado_candidates as candidates  # noqa: E402
 import legado_light as light  # noqa: E402
 from legado_audit.verifier import (  # noqa: E402
-    Verifier, VerifyConfig, select_random_chapter_index,
+    Verifier, VerifyConfig, select_random_chapter_index, source_identity_digest,
 )
 
 FIX = ROOT / "tests/fixtures"
@@ -34,8 +35,9 @@ def write_json(path, value):
                     encoding="utf-8", newline="\n")
 
 
-def fake_passed(index, seed="20261224"):
-    idx = select_random_chapter_index(30, seed, f"source-{index}")
+def fake_passed(index, seed="20261224", source=None):
+    key = source_identity_digest(source) if source is not None else "b" * 64
+    idx = select_random_chapter_index(30, seed, key)
     return {
         "status": "passed", "category": "ok", "reason_code": "passed",
         "access_path": "search",
@@ -48,7 +50,7 @@ def fake_passed(index, seed="20261224"):
         "evidence": {
             "sampling": {
                 "mode": "random_one", "seed": seed,
-                "source_key_sha256": "b" * 64, "chapter_count": 30,
+                "source_key_sha256": key, "chapter_count": 30,
                 "index": idx,
                 "algorithm": "sha256(seed|source_key_sha256) mod chapter_count",
             },
@@ -56,6 +58,7 @@ def fake_passed(index, seed="20261224"):
                        "toc": "ok", "content": "ok"},
             "samples": [{
                 "chapter_index": idx, "ok": True, "chars": 500, "cjk": 320,
+                "text_ratio": 0.8,
                 "sha256": "a" * 64,
                 "final_url": f"https://s{index}.example/chapter/{idx}.html",
             }],
@@ -94,7 +97,7 @@ def fake_failed_parse():
     }
 
 
-def build_211_documents():
+def build_211_documents(exception_index=7):
     raw = SNAPSHOT.read_bytes()
     snapshot = json.loads(raw.decode("utf-8"))
     sha = hashlib.sha256(raw).hexdigest()
@@ -110,7 +113,7 @@ def build_211_documents():
 
     def verify(source, source_id):
         index = int(source_id.split("_")[-1])
-        if index == 7:
+        if exception_index is not None and index == exception_index:
             raise RuntimeError("injected source exception")
         if index % 31 == 0:
             return fake_failed_network()
@@ -118,7 +121,7 @@ def build_211_documents():
             return fake_unsupported()
         if index % 19 == 0:
             return fake_failed_parse()
-        return fake_passed(index)
+        return fake_passed(index, source=source)
 
     bundle = light.run_validation(
         snapshot, snapshot_sha256=sha,
@@ -233,11 +236,175 @@ class LightSamplingTests(unittest.TestCase):
             self.assertEqual(manifest["candidate_count"], 1)
 
 
+    def test_default_seed_is_plan_date_beijing_and_matches_plan_run_key(self):
+        utc = datetime(2026, 12, 24, 19, 17, tzinfo=timezone.utc)
+        self.assertEqual(light.default_light_seed(utc), "20261225")
+        plan = auto.build_schedule_plan("2026-12-24T19:17:00Z")
+        self.assertEqual(light.default_light_seed(utc), plan["run_key"])
+
+    def test_real_verifier_positive_requires_search_and_records_recomputable_sample(self):
+        from tests.test_verifier import build_pages, FakeHttp, make_source
+        pages = build_pages(100)
+        pages_a = {k.replace("https://example.test", "https://example.org"): v
+                   for k, v in pages.items()}
+        src = make_source(bookSourceUrl="https://example.org", enabled=True)
+        http = FakeHttp(pages_a)
+        v = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), http)
+        res = v.verify(src, "cid-real")
+        self.assertEqual(res["status"], "passed", res)
+        self.assertEqual(res["access_path"], "search")
+        self.assertEqual(res["steps"]["search"]["status"], "ok")
+        ev = res["evidence"]
+        key = source_identity_digest(src)
+        self.assertEqual(ev["sampling"]["source_key_sha256"], key)
+        expected_idx = select_random_chapter_index(100, "20261224", key)
+        self.assertEqual(ev["sampling"]["index"], expected_idx)
+        self.assertEqual(len(ev["samples"]), 1)
+        self.assertEqual(ev["samples"][0]["chapter_index"], expected_idx)
+        self.assertGreaterEqual(ev["samples"][0]["text_ratio"], 0.35)
+        # Search URL really called, not an explore/discovery page.
+        self.assertTrue(any("/search?" in c[0] for c in http.calls))
+
+    def test_real_verifier_lightweight_missing_search_capability_is_pending_not_explore_pass(self):
+        from tests.test_verifier import build_pages, FakeHttp, make_source
+        pages = build_pages(5)
+        pages["https://example.org/list/1.html"] = (
+            '<ul class="list"><li><a href="/book/1">Test Book</a>'
+            '<span class="author">Author A</span></li></ul>')
+        src = make_source(
+            bookSourceUrl="https://example.org", enabled=True,
+            searchUrl="",
+            exploreUrl="分类::/list/{{page}}.html",
+            ruleExplore={"bookList": "class.list@li", "name": "tag.a@text",
+                         "author": "class.author@text", "bookUrl": "tag.a@href"},
+        )
+        http = FakeHttp(pages)
+        v = Verifier(VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        ), http)
+        res = v.verify(src, "cid-explore-only")
+        self.assertEqual(res["status"], "unsupported", res)
+        self.assertEqual(res["reason_code"], "search_capability_missing")
+        self.assertEqual(http.request_count, 0)
+        # In a lightweight round it stays explicit pending_review, never pass,
+        # with an independent network probe and the source retained.
+        raw_sha = hashlib.sha256(light._json_bytes([src])).hexdigest()
+        plan = light.build_light_plan(1, raw_sha, "20261224", 50)
+        context = {
+            "collection": "base", "git_commit": "a" * 40,
+            "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+            "snapshot_sha256": raw_sha, "plan_sha256": light.plan_sha256(plan),
+            "run_id": "123", "run_attempt": "2",
+            "frozen_at": "2026-12-25T00:00:00Z",
+        }
+        bundle = light.run_validation(
+            [src], snapshot_sha256=raw_sha, context=context,
+            generated_at="2026-12-25T00:00:00Z", workers=1,
+            verify_fn=lambda source, sid: res,
+            probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
+                                  "reason_code": "http_200", "http_status": 200},
+        )
+        self.assertTrue(bundle["gate"]["ok"], bundle["gate"])
+        entry = bundle["results"]["results"][0]
+        self.assertEqual(entry["verification"]["status"], light.VERIFY_PENDING)
+        self.assertEqual(entry["network"]["status"], light.NETWORK_REACHABLE)
+        self.assertNotEqual(entry["verification"]["status"], light.VERIFY_PASSED)
+        merged, report = light.merge_light_entries(
+            [src], {0: entry}, snapshot_sha256=raw_sha,
+            upstream_commit=light.LIGHT_DEFAULT_UPSTREAM)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["bookSourceUrl"], src["bookSourceUrl"])
+        self.assertEqual(merged[0]["bookSourceName"], src["bookSourceName"])
+        self.assertIn("网络可达", merged[0]["bookSourceGroup"])
+        self.assertEqual(len(report["pending_review"]), 1)
+
+    def test_real_verifier_search_failure_isolated_from_other_successful_source(self):
+        from tests.test_verifier import build_pages, FakeHttp, make_source
+        pages = build_pages(100)
+        pages_a = {k.replace("https://example.test", "https://example.org"): v
+                   for k, v in pages.items()}
+        pages_a["https://example.org/search?q=%E5%89%91"] = '<ul class="results"></ul>'
+        pages_b = {k.replace("https://example.test", "https://b.example.org"): v
+                   for k, v in pages.items()}
+        http = FakeHttp({**pages_a, **pages_b})
+        src_a = make_source(bookSourceUrl="https://example.org", enabled=True,
+                            bookSourceName="A Empty Search")
+        src_b = make_source(bookSourceUrl="https://b.example.org", enabled=True,
+                            bookSourceName="B Good Search")
+        self.assertTrue(light.md3_pilot._eligible(src_a))
+        self.assertTrue(light.md3_pilot._eligible(src_b))
+        snapshot = [src_a, src_b]
+        sha = hashlib.sha256(light._json_bytes(snapshot)).hexdigest()
+        plan = light.build_light_plan(2, sha, "20261224", 50)
+        context = {
+            "collection": "base", "git_commit": "a" * 40,
+            "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+            "snapshot_sha256": sha, "plan_sha256": light.plan_sha256(plan),
+            "run_id": "123", "run_attempt": "2",
+            "frozen_at": "2026-12-25T00:00:00Z",
+        }
+        config = VerifyConfig(
+            timeout=1, max_retries=0, keywords=("剑",), max_search_keywords=1,
+            sampling_mode="random_one", sampling_seed="20261224",
+        )
+
+        def verify_fn(source, sid):
+            return Verifier(config, http).verify(source, sid)
+
+        bundle = light.run_validation(
+            snapshot, snapshot_sha256=sha, context=context,
+            generated_at="2026-12-25T00:00:00Z", workers=1,
+            verify_fn=verify_fn,
+        )
+        self.assertTrue(bundle["gate"]["ok"], bundle["gate"])
+        entries = bundle["results"]["results"]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["verification"]["status"], light.VERIFY_FAILED)
+        self.assertIsNone(entries[0].get("error_kind"))
+        self.assertEqual(entries[1]["verification"]["status"], light.VERIFY_PASSED)
+        self.assertEqual(entries[1]["verification"]["access_path"], "search")
+
+    def test_candidate_gate_random_sampling_false_keeps_legacy_only_for_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exp, meta_p, _source = make_candidate_source(tmp)
+            meta = json.loads(meta_p.read_text("utf-8"))
+            ev = meta["items"][0]["evidence"]
+            ev.pop("sampling", None)
+            ev["sampled_indices"] = [0, 19]
+            ev["samples"] = [
+                {"ok": True, "chapter_index": 0, "chars": 500, "cjk": 320,
+                 "sha256": "1" * 64, "final_url": "https://lightcandidate.example.org/c/1"},
+                {"ok": True, "chapter_index": 19, "chars": 500, "cjk": 320,
+                 "sha256": "2" * 64, "final_url": "https://lightcandidate.example.org/c/20"},
+            ]
+            meta_p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            snap, hist = candidates.prepare_candidate_extension(
+                SNAPSHOT, exp, meta_p, "daily", candidates_only=True)
+            self.assertEqual(hist["candidate_count"], 1)
+            self.assertEqual(len(snap), 1)
+            snap_new, production = candidates.prepare_candidate_extension(
+                SNAPSHOT, exp, meta_p, "daily", candidates_only=True,
+                require_random_sampling=True)
+            self.assertEqual(production["candidate_count"], 0)
+            self.assertEqual(snap_new, [])
+            self.assertEqual(production["rejected_reasons"].get("READING_EVIDENCE_INCOMPLETE"), 1)
+
+
 class LightValidationTests(unittest.TestCase):
     def test_211_snapshot_coverage_separates_network_and_retains_pending_and_errors(self):
         snapshot, sha, context, bundle = build_211_documents()
         results, gate = bundle["results"], bundle["gate"]
-        self.assertTrue(gate["ok"], gate)
+        # New rule: an internal exception marks the batch abnormal and blocks
+        # publication, while preserving all other source results.
+        self.assertFalse(gate["ok"], gate)
+        self.assertIn("LIGHT_INTERNAL_EXCEPTION: light_batch_001", gate["errors"])
+        self.assertIn("LIGHT_BATCH_ABNORMAL: light_batch_001", gate["errors"])
+        self.assertEqual(results["batches"][0]["internal_exception_count"], 1)
+        self.assertEqual(results["batches"][0]["status"], "error")
         self.assertEqual(results["total_sources"], 211)
         self.assertEqual(results["eligible_sources"] + results["rejected_sources"], 211)
         self.assertEqual(results["rejected_sources"], 16)
@@ -261,7 +428,9 @@ class LightValidationTests(unittest.TestCase):
         exc = entries[7]
         self.assertEqual(exc["network"]["status"], light.NETWORK_UNKNOWN)
         self.assertEqual(exc["network"]["verdict"], "未判定")
-        self.assertIn("verifier_exception", exc["verification"]["reason_code"])
+        self.assertEqual(exc["error_kind"], "internal_exception")
+        self.assertEqual(exc["verification"]["category"], "internal_exception")
+        self.assertIn("internal_exception", exc["verification"]["reason_code"])
         pending = entries[[i for i, e in enumerate(entries)
                            if e.get("verification") and e["verification"].get("status") == light.VERIFY_PENDING][0]]
         self.assertEqual(pending["network"]["verdict"], "网络可达")
@@ -283,7 +452,7 @@ class LightValidationTests(unittest.TestCase):
         self.assertEqual(light.md3_pilot._scan_summary(results), [])
 
     def test_fault_injection_missing_duplicate_misattributed_empty_and_false_pass_rejected(self):
-        snapshot, sha, context, bundle = build_211_documents()
+        snapshot, sha, context, bundle = build_211_documents(exception_index=None)
         base_results, base_gate, plan = bundle["results"], bundle["gate"], bundle["plan"]
         args = (snapshot, sha, plan)
         with self.assertRaisesRegex(ValueError, "LIGHT_RESULTS_INDEX_COUNT_MISMATCH"):
@@ -349,6 +518,86 @@ class LightValidationTests(unittest.TestCase):
                                      expected_git_commit="b" * 40)
 
 
+    def test_unknown_network_verdict_does_not_clear_original_group(self):
+        snapshot, sha, context, bundle = build_211_documents(exception_index=7)
+        snap = copy.deepcopy(snapshot)
+        snap[7]["bookSourceGroup"] = "网络可达,人工保留"
+        merged, report = light.merge_light_entries(
+            snap, {e["snapshot_index"]: e for e in bundle["results"]["results"]},
+            snapshot_sha256=sha, upstream_commit=light.LIGHT_DEFAULT_UPSTREAM)
+        self.assertEqual(bundle["results"]["results"][7]["network"]["verdict"], "未判定")
+        self.assertEqual(merged[7]["bookSourceGroup"], "网络可达,人工保留")
+        # Explicit reachable still updates as before; unknown entries are listed.
+        self.assertEqual(report["network_groups"]["未判定"], 1)
+
+    def test_default_overwrite_requires_original_stock_identities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = fixture_workspace(tmp)
+            src = Path(tmp) / "weekly"
+            shutil.copytree(ws, src)
+            original_meta = json.loads((src / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            base_meta_items = original_meta["items"]
+
+            def update_set(export, count):
+                export_p = src / "dist/legado-free-text-sources.json"
+                meta_p = src / "dist/legado-free-text-sources.meta.json"
+                export_p.write_text(json.dumps(export, ensure_ascii=False), encoding="utf-8")
+                meta = copy.deepcopy(original_meta)
+                if count == len(base_meta_items):
+                    items = copy.deepcopy(base_meta_items)
+                elif count < len(base_meta_items):
+                    items = copy.deepcopy(base_meta_items[:count])
+                else:
+                    extra = copy.deepcopy(base_meta_items[0])
+                    items = copy.deepcopy(base_meta_items) + [extra]
+                meta["count"] = count
+                meta["items"] = items
+                meta_p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+                digest = hashlib.sha256(export_p.read_bytes()).hexdigest()
+                verified_p = src / "reports/verified_sources.json"
+                verified = json.loads(verified_p.read_text("utf-8"))
+                verified["sha256"] = digest
+                verified_p.write_text(json.dumps(verified, ensure_ascii=False), encoding="utf-8")
+                val_p = src / "reports/export_validation.json"
+                val = json.loads(val_p.read_text("utf-8"))
+                val["sha256"] = digest
+                val["count"] = count
+                val["errors"] = []
+                val_p.write_text(json.dumps(val, ensure_ascii=False), encoding="utf-8")
+
+            original = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+            # Unchanged stock passes and reports preserved identities.
+            ok = candidates.verify_default_artifacts(src, ws)
+            self.assertTrue(ok["existing_stock_preserved"])
+            self.assertEqual(ok["existing_stock_count"], len(original))
+            self.assertEqual(ok["new_source_count"], 0)
+            # Equal-count replacement rejected.
+            replaced = copy.deepcopy(original)
+            replaced[-1] = copy.deepcopy(original[0])
+            replaced[-1]["bookSourceName"] = "换名替换"
+            replaced[-1]["bookSourceUrl"] = "https://replacement.example.org"
+            update_set(replaced, len(replaced))
+            with self.assertRaisesRegex(ValueError, "WEEKLY_DEFAULT_IDENTITY_REPLACED"):
+                candidates.verify_default_artifacts(src, ws)
+            # Shrink rejected.
+            shrunk = copy.deepcopy(original)[:-1]
+            update_set(shrunk, len(shrunk))
+            with self.assertRaisesRegex(ValueError, "WEEKLY_DEFAULT_SHRINK"):
+                candidates.verify_default_artifacts(src, ws)
+            # Keeping all original identities while appending one new source is
+            # allowed (stock preserved, new item still passes original filters).
+            appended = copy.deepcopy(original)
+            extra = copy.deepcopy(original[0])
+            extra["bookSourceName"] = "新增源"
+            extra["bookSourceUrl"] = "https://newstock.example.org"
+            appended.append(extra)
+            update_set(appended, len(appended))
+            res = candidates.verify_default_artifacts(src, ws)
+            self.assertEqual(res["existing_stock_count"], len(original))
+            self.assertEqual(res["new_source_count"], 1)
+            self.assertTrue(res["existing_stock_preserved"])
+
+
 def fixture_workspace(tmp):
     ws = Path(tmp) / "workspace"
     files = {
@@ -409,68 +658,91 @@ class LightPublishContractTests(unittest.TestCase):
         ws = fixture_workspace(tmp)
         exp, meta_p, candidate_source = make_candidate_source(tmp)
         base_snapshot_path = ws / light.FULL_SNAPSHOT
-        base_sha = hashlib.sha256(base_snapshot_path.read_bytes()).hexdigest()
-        extended, manifest = candidates.prepare_candidate_extension(
-            base_snapshot_path, exp, meta_p, "daily", candidates_only=False)
-        self.assertEqual(len(extended), 212)
+        base_raw = base_snapshot_path.read_bytes()
+        base_sha = hashlib.sha256(base_raw).hexdigest()
+        base_snapshot = json.loads(base_raw.decode("utf-8"))
+        candidate_snapshot, manifest = candidates.prepare_candidate_extension(
+            base_snapshot_path, exp, meta_p, "daily",
+            candidates_only=True, require_random_sampling=True)
+        self.assertEqual(len(candidate_snapshot), 1)
         manifest_p = Path(tmp) / "candidate-manifest.json"
         write_json(manifest_p, manifest)
-        ext_sha = manifest["snapshot_sha256"]
-        plan_probe = light.build_light_plan(len(extended), ext_sha, "20261224", 50)
-        context = {
-            "collection": "daily_extended", "git_commit": "a" * 40,
-            "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
-            "snapshot_sha256": ext_sha,
-            "plan_sha256": light.plan_sha256(plan_probe),
-            "run_id": "123", "run_attempt": "2",
-            "frozen_at": "2026-12-25T00:00:00Z",
-        }
+        cand_sha = manifest["snapshot_sha256"]
 
-        def verify(source, source_id):
+        def make_docs(snapshot, sha, collection, verify_fn):
+            plan_probe = light.build_light_plan(len(snapshot), sha, "20261224", 50)
+            context = {
+                "collection": collection, "git_commit": "a" * 40,
+                "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+                "snapshot_sha256": sha,
+                "plan_sha256": light.plan_sha256(plan_probe),
+                "run_id": "123", "run_attempt": "2",
+                "frozen_at": "2026-12-25T00:00:00Z",
+            }
+            bundle = light.run_validation(
+                snapshot, snapshot_sha256=sha, context=context,
+                generated_at="2026-12-25T00:00:00Z", workers=4,
+                verify_fn=verify_fn,
+                probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
+                                      "reason_code": "http_200", "http_status": 200},
+            )
+            self.assertTrue(bundle["gate"]["ok"], bundle["gate"])
+            return bundle
+
+        def verify_base(source, source_id):
             index = int(source_id.split("_")[-1])
-            if index == 211:
-                return candidate_verify
-            return fake_passed(index)
+            return fake_passed(index, source=source)
 
-        bundle = light.run_validation(
-            extended, snapshot_sha256=ext_sha, context=context,
-            generated_at="2026-12-25T00:00:00Z", workers=4,
-            verify_fn=verify,
-            probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
-                                  "reason_code": "http_200", "http_status": 200},
-        )
+        def verify_cand(source, source_id):
+            if callable(candidate_verify):
+                return candidate_verify(source)
+            return candidate_verify
+
+        base_bundle = make_docs(base_snapshot, base_sha, "base", verify_base)
+        cand_bundle = make_docs(candidate_snapshot, cand_sha, "candidates", verify_cand)
         results_p = Path(tmp) / "light-results.json"
         gate_p = Path(tmp) / "light-gate.json"
-        write_json(results_p, bundle["results"])
-        write_json(gate_p, bundle["gate"])
+        cand_results_p = Path(tmp) / "light-candidate-results.json"
+        cand_gate_p = Path(tmp) / "light-candidate-gate.json"
+        write_json(results_p, base_bundle["results"])
+        write_json(gate_p, base_bundle["gate"])
+        write_json(cand_results_p, cand_bundle["results"])
+        write_json(cand_gate_p, cand_bundle["gate"])
         return {
             "ws": ws, "base_sha": base_sha, "base_snapshot_path": base_snapshot_path,
             "exp": exp, "meta_p": meta_p, "manifest_p": manifest_p,
-            "results_p": results_p, "gate_p": gate_p, "candidate_source": candidate_source,
-            "manifest": manifest,
+            "results_p": results_p, "gate_p": gate_p,
+            "cand_results_p": cand_results_p, "cand_gate_p": cand_gate_p,
+            "candidate_source": candidate_source, "manifest": manifest,
         }
+
+    def _pkg(self, case):
+        return [{
+            "results": case["cand_results_p"], "gate": case["cand_gate_p"],
+            "manifest": case["manifest_p"],
+            "source_export": case["exp"], "source_meta": case["meta_p"],
+            "kind": "daily",
+        }]
 
     def test_publish_prepare_accepts_only_passed_reachable_candidate_and_preserves_base(self):
         with tempfile.TemporaryDirectory() as tmp:
-            case = self._prepare_case(tmp, fake_passed(211))
+            case = self._prepare_case(tmp, lambda source: fake_passed(0, source=source))
             prepared = Path(tmp) / "prepared"
             manifest = auto.prepare_publish_candidate(
                 case["ws"], case["results_p"], case["gate_p"], prepared,
                 expected_base_sha=case["base_sha"],
-                candidate_packages=[{
-                    "results": case["results_p"], "gate": case["gate_p"],
-                    "manifest": case["manifest_p"],
-                    "source_export": case["exp"], "source_meta": case["meta_p"],
-                    "kind": "daily",
-                }],
+                candidate_packages=self._pkg(case),
                 expected_run_id="123", expected_run_attempt="2",
                 expected_git_commit="a" * 40,
+                expected_seed="20261224", require_lightweight=True,
             )
             self.assertEqual(manifest["validation_mode"], light.LIGHT_MODE)
             self.assertEqual(manifest["total_sources"], 212)
             self.assertEqual(manifest["candidate_accepted_total"], 1)
             self.assertEqual(manifest["tested_existing_count"], 211)
             self.assertEqual(manifest["tested_candidate_count"], 1)
+            self.assertEqual(manifest["candidate_summary"]["mode"],
+                             "split_base_plus_candidates_lightweight")
             published = json.loads((prepared / light.FULL_SNAPSHOT).read_text("utf-8"))
             self.assertEqual(len(published), 212)
             self.assertEqual(published[-1]["bookSourceUrl"],
@@ -501,12 +773,7 @@ class LightPublishContractTests(unittest.TestCase):
             manifest = auto.prepare_publish_candidate(
                 case["ws"], case["results_p"], case["gate_p"], prepared,
                 expected_base_sha=case["base_sha"],
-                candidate_packages=[{
-                    "results": case["results_p"], "gate": case["gate_p"],
-                    "manifest": case["manifest_p"],
-                    "source_export": case["exp"], "source_meta": case["meta_p"],
-                    "kind": "daily",
-                }],
+                candidate_packages=self._pkg(case),
                 expected_run_id="123", expected_run_attempt="2",
                 expected_git_commit="a" * 40,
             )
@@ -525,14 +792,9 @@ class LightPublishContractTests(unittest.TestCase):
 
     def test_publish_prepare_fails_closed_on_missing_or_bad_gate_and_wrong_run(self):
         with tempfile.TemporaryDirectory() as tmp:
-            case = self._prepare_case(tmp, fake_passed(211))
+            case = self._prepare_case(tmp, lambda source: fake_passed(0, source=source))
             prepared = Path(tmp) / "prepared"
-            pkg = [{
-                "results": case["results_p"], "gate": case["gate_p"],
-                "manifest": case["manifest_p"],
-                "source_export": case["exp"], "source_meta": case["meta_p"],
-                "kind": "daily",
-            }]
+            pkg = self._pkg(case)
             with self.assertRaisesRegex(ValueError, "LIGHT_CONTEXT_RUN_ID_MISMATCH"):
                 auto.prepare_publish_candidate(
                     case["ws"], case["results_p"], case["gate_p"], prepared,
@@ -540,7 +802,7 @@ class LightPublishContractTests(unittest.TestCase):
                     expected_run_id="999", expected_run_attempt="2",
                     expected_git_commit="a" * 40,
                 )
-            gate = json.loads(case["gate_p"].read_text("utf-8"))
+            gate = json.loads(case["cand_gate_p"].read_text("utf-8"))
             gate["ok"] = False
             gate["errors"] = ["LIGHT_BATCH_ABNORMAL: light_batch_001"]
             bad_gate = Path(tmp) / "bad-gate.json"
@@ -549,14 +811,28 @@ class LightPublishContractTests(unittest.TestCase):
             bad_pkg[0]["gate"] = str(bad_gate)
             with self.assertRaisesRegex(ValueError, "LIGHT_GATE_FAILED"):
                 auto.prepare_publish_candidate(
-                    case["ws"], case["results_p"], bad_gate, prepared,
+                    case["ws"], case["results_p"], case["gate_p"], prepared,
                     expected_base_sha=case["base_sha"], candidate_packages=bad_pkg,
                     expected_run_id="123", expected_run_attempt="2",
                     expected_git_commit="a" * 40,
                 )
-            with self.assertRaisesRegex(ValueError, "LIGHT_CANDIDATE_RESULTS_OR_GATE_MISMATCH"):
-                bad_pkg = copy.deepcopy(pkg)
-                bad_pkg[0]["gate"] = str(Path(tmp) / "other-gate.json")
+            bad_pkg = copy.deepcopy(pkg)
+            bad_pkg[0]["gate"] = str(Path(tmp) / "missing-gate.json")
+            with self.assertRaisesRegex(ValueError, "LIGHT_CANDIDATE_ARTIFACT_MISSING"):
+                auto.prepare_publish_candidate(
+                    case["ws"], case["results_p"], case["gate_p"], prepared,
+                    expected_base_sha=case["base_sha"], candidate_packages=bad_pkg,
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40,
+                )
+            # Fake pass: tampered candidate result evidence is rejected.
+            bad_results = json.loads(case["cand_results_p"].read_text("utf-8"))
+            bad_results["results"][0]["verification"]["sampling"]["index"] = 0
+            bad_results_p = Path(tmp) / "bad-cand-results.json"
+            write_json(bad_results_p, bad_results)
+            bad_pkg = copy.deepcopy(pkg)
+            bad_pkg[0]["results"] = str(bad_results_p)
+            with self.assertRaisesRegex(ValueError, "LIGHT_GATE_FAILED|LIGHT_SAMPLING_INDEX_MISMATCH"):
                 auto.prepare_publish_candidate(
                     case["ws"], case["results_p"], case["gate_p"], prepared,
                     expected_base_sha=case["base_sha"], candidate_packages=bad_pkg,
@@ -564,10 +840,9 @@ class LightPublishContractTests(unittest.TestCase):
                     expected_git_commit="a" * 40,
                 )
 
-
     def test_publish_prepare_cli_roundtrip_and_nonzero_on_bad_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            case = self._prepare_case(tmp, fake_passed(211))
+            case = self._prepare_case(tmp, lambda source: fake_passed(0, source=source))
             prepared = Path(tmp) / "cli-prepared"
             args = [
                 sys.executable, "-B", "tools/legado_automation.py", "publish-prepare",
@@ -577,10 +852,12 @@ class LightPublishContractTests(unittest.TestCase):
                 "--expected-run-id", "123",
                 "--expected-run-attempt", "2",
                 "--expected-git-commit", "a" * 40,
+                "--expected-seed", "20261224",
+                "--require-lightweight",
                 "--results", str(case["results_p"]),
                 "--gate", str(case["gate_p"]),
-                "--candidate-results", str(case["results_p"]),
-                "--candidate-gate", str(case["gate_p"]),
+                "--candidate-results", str(case["cand_results_p"]),
+                "--candidate-gate", str(case["cand_gate_p"]),
                 "--candidate-manifest", str(case["manifest_p"]),
                 "--candidate-source-export", str(case["exp"]),
                 "--candidate-source-meta", str(case["meta_p"]),
@@ -593,13 +870,12 @@ class LightPublishContractTests(unittest.TestCase):
             self.assertEqual(out_manifest["candidate_accepted_total"], 1)
             self.assertEqual(out_manifest["validation_mode"], light.LIGHT_MODE)
             self.assertTrue((prepared / light.FULL_SNAPSHOT).is_file())
-            gate = json.loads(case["gate_p"].read_text("utf-8"))
+            gate = json.loads(case["cand_gate_p"].read_text("utf-8"))
             gate["ok"] = False
             gate["errors"] = ["LIGHT_BATCH_ABNORMAL: light_batch_001"]
             bad_gate = Path(tmp) / "cli-bad-gate.json"
             write_json(bad_gate, gate)
             bad_args = list(args)
-            bad_args[bad_args.index("--gate") + 1] = str(bad_gate)
             bad_args[bad_args.index("--candidate-gate") + 1] = str(bad_gate)
             bad_args[bad_args.index("--out-dir") + 1] = str(Path(tmp) / "cli-bad-prepared")
             proc2 = subprocess.run(bad_args, cwd=ROOT, capture_output=True)
@@ -607,6 +883,135 @@ class LightPublishContractTests(unittest.TestCase):
             self.assertNotEqual(proc2.returncode, 0)
             self.assertIn("LIGHT_GATE_FAILED", stderr2)
             self.assertFalse((Path(tmp) / "cli-bad-prepared" / "publish-manifest.json").exists())
+
+    def test_publish_recomputes_sampling_rejects_index_swap_wrong_digest_quality_and_seed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self._prepare_case(tmp, lambda source: fake_passed(0, source=source))
+            prepared = Path(tmp) / "prepared"
+            base_results = json.loads(case["results_p"].read_text("utf-8"))
+            base_gate = json.loads(case["gate_p"].read_text("utf-8"))
+            # Choose a base passing entry whose source identity yields a
+            # different random chapter index than its neighbour's index.
+            passed = [e for e in base_results["results"]
+                      if (e.get("verification") or {}).get("status") == "passed"]
+            victim = passed[0]
+            other = next(e for e in passed[1:]
+                         if e["verification"]["sampling"]["index"] !=
+                         victim["verification"]["sampling"]["index"])
+            swapped = copy.deepcopy(base_results)
+            target = swapped["results"][victim["snapshot_index"]]
+            target["verification"]["sampling"] = copy.deepcopy(
+                other["verification"]["sampling"])
+            target["verification"]["samples"] = copy.deepcopy(
+                other["verification"]["samples"])
+            swapped_p = Path(tmp) / "swapped-index.json"
+            write_json(swapped_p, swapped)
+            # Self-check allows non-publishable results; production publish
+            # recomputes from source identity + trusted seed and refuses swap.
+            with self.assertRaisesRegex(ValueError,
+                                        "LIGHT_SAMPLING_SOURCE_MISMATCH|LIGHT_SAMPLING_INDEX_MISMATCH"):
+                light.prepare_light_publish(
+                    case["ws"], swapped_p, case["gate_p"], prepared,
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261224",
+                )
+            # Wrong source digest is rejected even with same index.
+            wrong_key = copy.deepcopy(base_results)
+            bad = wrong_key["results"][victim["snapshot_index"]]
+            bad["verification"]["sampling"]["source_key_sha256"] = "f" * 64
+            wrong_key_p = Path(tmp) / "wrong-key.json"
+            write_json(wrong_key_p, wrong_key)
+            with self.assertRaisesRegex(ValueError, "LIGHT_SAMPLING_SOURCE_MISMATCH"):
+                light.prepare_light_publish(
+                    case["ws"], wrong_key_p, case["gate_p"], prepared,
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261224",
+                )
+            # Low quality / bad digest fake pass rejected.
+            low_quality = copy.deepcopy(base_results)
+            bad = low_quality["results"][victim["snapshot_index"]]
+            bad["verification"]["samples"][0]["text_ratio"] = 0.01
+            low_p = Path(tmp) / "low-quality.json"
+            write_json(low_p, low_quality)
+            with self.assertRaisesRegex(ValueError, "LIGHT_SAMPLE_QUALITY_INVALID"):
+                light.prepare_light_publish(
+                    case["ws"], low_p, case["gate_p"], prepared,
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261224",
+                )
+            bad_digest = copy.deepcopy(base_results)
+            bad = bad_digest["results"][victim["snapshot_index"]]
+            bad["verification"]["samples"][0]["sha256"] = "not-a-digest"
+            digest_p = Path(tmp) / "bad-digest.json"
+            write_json(digest_p, bad_digest)
+            with self.assertRaisesRegex(ValueError, "LIGHT_SAMPLE_DIGEST_INVALID"):
+                light.prepare_light_publish(
+                    case["ws"], digest_p, case["gate_p"], prepared,
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261224",
+                )
+            # Trusted plan-date seed mismatch rejected; lightweight production
+            # publish refuses legacy evidence kinds.
+            with self.assertRaisesRegex(ValueError, "LIGHT_SEED_MISMATCH"):
+                light.prepare_light_publish(
+                    case["ws"], case["results_p"], case["gate_p"], prepared,
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261225",
+                )
+            legacy = {
+                "kind": "legado-full-results", "snapshot_sha256": case["base_sha"],
+                "results": [], "gate": base_gate,
+            }
+            legacy_p = Path(tmp) / "legacy-results.json"
+            write_json(legacy_p, legacy)
+            legacy_gate_p = Path(tmp) / "legacy-gate.json"
+            write_json(legacy_gate_p, {"kind": "legado-full-gate", "ok": True})
+            with self.assertRaisesRegex(ValueError, "LIGHTWEIGHT_RESULTS_REQUIRED"):
+                auto.prepare_publish_candidate(
+                    case["ws"], legacy_p, legacy_gate_p, prepared,
+                    expected_base_sha=case["base_sha"],
+                    require_lightweight=True,
+                )
+
+    def test_publish_rejects_internal_exception_batch_even_with_other_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = fixture_workspace(tmp)
+            base_path = ws / light.FULL_SNAPSHOT
+            raw = base_path.read_bytes()
+            sha = hashlib.sha256(raw).hexdigest()
+            snapshot = json.loads(raw.decode("utf-8"))
+            plan = light.build_light_plan(len(snapshot), sha, "20261224", 50)
+            context = {
+                "collection": "base", "git_commit": "a" * 40,
+                "upstream_commit": light.LIGHT_DEFAULT_UPSTREAM,
+                "snapshot_sha256": sha, "plan_sha256": light.plan_sha256(plan),
+                "run_id": "123", "run_attempt": "2",
+                "frozen_at": "2026-12-25T00:00:00Z",
+            }
+            bundle = light.run_validation(
+                snapshot, snapshot_sha256=sha, context=context,
+                generated_at="2026-12-25T00:00:00Z", workers=4,
+                verify_fn=lambda source, sid: (
+                    (_ for _ in ()).throw(RuntimeError("boom"))
+                    if int(sid.split("_")[-1]) == 7
+                    else fake_passed(int(sid.split("_")[-1]), source=source)),
+                probe_fn=lambda url: {"status": light.NETWORK_REACHABLE,
+                                      "reason_code": "http_200", "http_status": 200},
+            )
+            self.assertFalse(bundle["gate"]["ok"])
+            results_p = Path(tmp) / "res.json"
+            gate_p = Path(tmp) / "gate.json"
+            write_json(results_p, bundle["results"])
+            write_json(gate_p, bundle["gate"])
+            # Results preserve all 211 entries; exception batch blocks publish.
+            self.assertEqual(len(bundle["results"]["results"]), 211)
+            with self.assertRaisesRegex(ValueError, "LIGHT_GATE_FAILED"):
+                light.prepare_light_publish(
+                    ws, results_p, gate_p, Path(tmp) / "prepared",
+                    expected_run_id="123", expected_run_attempt="2",
+                    expected_git_commit="a" * 40, expected_seed="20261224",
+                )
+            self.assertFalse((Path(tmp) / "prepared" / "publish-manifest.json").exists())
 
 
 class LightWorkflowContractTests(unittest.TestCase):
@@ -616,7 +1021,6 @@ class LightWorkflowContractTests(unittest.TestCase):
         self.assertIn("tools/legado_automation.py plan", automation)
         self.assertNotIn("uses: ./.github/workflows/legado-full.yml", automation)
         self.assertNotIn("apk-prepare", automation)
-        self.assertNotIn("daily-candidates-validation", automation)
         self.assertNotIn("legacy-full-validation", automation)
         self.assertNotIn("run-emulator-pilot.sh", automation)
         self.assertNotIn("source-browser-test", automation)
@@ -627,20 +1031,63 @@ class LightWorkflowContractTests(unittest.TestCase):
         self.assertIn("tools/legado_weekly.py run", automation)
         self.assertIn("tools/legado_candidates.py recover-history", automation)
         self.assertIn("tools/legado_light.py validate", automation)
-        self.assertIn("--collection daily_extended", automation)
-        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", automation)
+        self.assertIn("daily-candidates-validation", automation)
+        self.assertIn("--collection base", automation)
+        self.assertIn("--collection candidates", automation)
+        self.assertIn("--candidates-only", automation)
+        self.assertIn("--require-lightweight", automation)
+        self.assertIn("--expected-seed", automation)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-base", automation)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-candidates", automation)
+        self.assertNotIn("light-${{ github.run_id }}-${{ github.run_attempt }}-daily", automation)
         self.assertIn("light-results.json", automation)
         self.assertIn("light-gate.json", automation)
         self.assertIn("candidate-manifest.json", automation)
         self.assertIn("PUBLISH_EXPECTED_ARTIFACT_MISSING", automation)
         self.assertIn("github.event_name == 'schedule'", automation)
         self.assertIn("needs.full-validation.result == 'success'", automation)
+        self.assertIn("needs.daily-candidates-validation.result == 'success'", automation)
+        # Production recovery for old official-engine artifacts is explicitly
+        # disabled; only historical trial/full workflows retain it.
+        for gone in ("resume_run_id", "resume_artifact", "resume-metadata",
+                     "legado_resume.py", "resume-input-guard"):
+            self.assertNotIn(gone, automation)
+        # No full-suite discover and no slow historical shell/emulator tests.
+        self.assertNotIn("unittest discover", automation)
+        self.assertNotIn("tests.test_legado_full -v", automation)
+        self.assertNotIn("tests.test_legado_weekly -v", automation)
+        self.assertNotIn("tests.test_legado_candidates -v", automation)
+        self.assertIn("FullWorkflowAndKotlinContractTests", automation)
+        # Stock validation runs in parallel with weekly/monthly collection and
+        # only after dedupe are new candidates validated (no double run).
+        full_job = automation.split("  full-validation:\n", 1)[1].split("  daily-candidates-validation:\n", 1)[0]
+        self.assertIn("needs:\n      - plan", full_job)
+        self.assertNotIn("prepare-daily-candidates", full_job)
+        self.assertNotIn("source-export", full_job)
+        cand_job = automation.split("  daily-candidates-validation:\n", 1)[1].split("  publish:\n", 1)[0]
+        self.assertIn("- prepare-daily-candidates", cand_job)
+        self.assertIn("--candidates-only", cand_job)
+        weekly = automation.split("  weekly-incremental:\n", 1)[1].split("  monthly-history:\n", 1)[0]
+        self.assertIn("needs: plan", weekly)
+        monthly = automation.split("  monthly-history:\n", 1)[1].split("  prepare-daily-candidates:\n", 1)[0]
+        self.assertIn("needs: plan", monthly)
+        prep = automation.split("  prepare-daily-candidates:\n", 1)[1].split("  full-validation:\n", 1)[0]
+        self.assertIn("- weekly-incremental", prep)
+        self.assertIn("- monthly-history", prep)
+        self.assertIn("merge-sources", prep)
+        self.assertIn("--candidates-only", prep)
         self.assertEqual(automation.count("contents: write"), 1)
         publish = automation.split("  publish:\n", 1)[1]
         self.assertIn("contents: write", publish)
-        self.assertIn("tools/legado_automation.py publish-prepare", publish)
+        self.assertIn("publish-prepare", publish)
+        self.assertIn('tools/legado_automation.py "${ARGS[@]}"', publish)
+        self.assertIn("--require-lightweight", publish)
+        self.assertIn("--expected-seed \"$PLAN_RUN_KEY\"", publish)
         self.assertIn("tools/legado_automation.py publish-guard", publish)
         self.assertIn("verify-full-artifacts", publish)
+        self.assertIn("verify-default-artifacts", publish)
+        self.assertIn("tests.test_legado_light tests.test_legado_automation.WorkflowContractTests",
+                      publish)
         # Write stage never runs source collection/verification or external rules.
         for forbidden in ("discover.py", "build.py", "web_sources.py", "legado_light.py validate",
                           "retry_sources.py", "review_retry.py"):
@@ -649,10 +1096,38 @@ class LightWorkflowContractTests(unittest.TestCase):
         self.assertIn("历史对照", full)
         self.assertNotIn("\n  push:\n", full)
         self.assertIn("workflow_call:", full)
+        # Historical official-engine flow keeps its old manual resume code.
+        self.assertIn("resume_run_id", full)
+        self.assertIn("resume_artifact", full)
         trial = TRIAL_WORKFLOW.read_text("utf-8")
         self.assertIn("历史对照", trial)
         self.assertIn("workflow_dispatch:", trial)
         self.assertNotIn("\n  push:\n", trial)
+        self.assertIn("resume_run_id", trial)
+        self.assertIn("resume_artifact", trial)
+        self.assertIn("legado_resume.py", trial)
+
+    def test_daily_weekly_monthly_combinations_and_plan_date_seed(self):
+        cases = [
+            ("2026-12-24T19:17:00Z", ["full"]),
+            ("2026-12-25T19:17:00Z", ["full", "weekly_incremental"]),
+            ("2026-12-31T19:17:00Z", ["full", "monthly_history"]),
+            ("2026-01-02T19:17:00Z", ["full", "weekly_incremental"]),
+            ("2026-12-25T19:17:00Z", None),
+        ]
+        for utc, expected in cases:
+            plan = auto.build_schedule_plan(utc)
+            if expected is not None:
+                self.assertEqual(plan["task_ids"], expected)
+            self.assertEqual(len(plan["task_ids"]), len(set(plan["task_ids"])))
+            seed = light.default_light_seed(datetime.fromisoformat(utc.replace("Z", "+00:00")))
+            self.assertEqual(seed, plan["run_key"])
+            self.assertTrue(light.LIGHT_SEED_RE.fullmatch(seed))
+        both = auto.build_schedule_plan("2027-12-31T19:17:00Z")
+        self.assertEqual(both["task_ids"], ["full", "weekly_incremental", "monthly_history"])
+        self.assertTrue(both["merged_same_day"])
+        self.assertEqual(both["run_key"], light.default_light_seed(
+            datetime.fromisoformat("2027-12-31T19:17:00+00:00")))
 
     def test_lightweight_docs_and_legacy_evidence_are_preserved(self):
         docs = (ROOT / "docs/legado-automation.md").read_text("utf-8")
@@ -660,6 +1135,11 @@ class LightWorkflowContractTests(unittest.TestCase):
         self.assertIn("随机一章", docs)
         self.assertIn("待复核", docs)
         self.assertIn("早期+晚期", docs)
+        self.assertIn("真实搜索", docs)
+        self.assertIn("internal_exception", docs)
+        self.assertIn("按源身份核对原存量", docs)
+        self.assertIn("停用", docs)
+        self.assertIn("不兼容旧官方引擎人工恢复", docs)
         self.assertTrue((ROOT / "docs/legado-sharded-weekly.md").is_file())
         self.assertTrue((ROOT / ".github/workflows/legado-full.yml").is_file())
         self.assertTrue((ROOT / "tests/fixtures/legado-211-baseline.json").is_file())

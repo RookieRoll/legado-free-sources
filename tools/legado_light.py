@@ -29,7 +29,7 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,7 @@ import md3_pilot  # noqa: E402
 from legado_audit.cache import sanitize_cached_result  # noqa: E402
 from legado_audit.verifier import (  # noqa: E402
     HostCircuitBreaker, HostRateLimiter, HttpClient, Verifier, VerifyConfig,
+    select_random_chapter_index, source_identity_digest,
 )
 
 LIGHT_RESULTS_KIND = "legado-light-results"
@@ -54,6 +55,10 @@ LIGHT_DEFAULT_SEED = "20261224"
 LIGHT_DEFAULT_BATCH_SIZE = 50
 LIGHT_DEFAULT_UPSTREAM = "8cd66ced42bb8452ae811859b49bcd8c62be4049"
 LIGHT_MAX_SHARDS = 5  # legacy constant name only; never used to run shards
+LIGHT_MIN_CONTENT_CHARS = 300
+LIGHT_MIN_CONTENT_CJK = 80
+LIGHT_SEED_RE = re.compile(r"^\d{8}$")
+LIGHT_ALGORITHM = "sha256(seed|source_key_sha256) mod chapter_count"
 
 NETWORK_REACHABLE = "reachable"
 NETWORK_UNREACHABLE = "unreachable"
@@ -79,7 +84,7 @@ _TRANSPORT_ERROR_TYPES = {"timeout", "network", "host_deferred"}
 _STEP_KEYS = ("status", "http_status")
 _CHECK_KEYS = ("network", "search", "detail", "toc", "chapter")
 _SAMPLE_SUMMARY_KEYS = (
-    "chapter_index", "ok", "chars", "cjk", "reason", "category",
+    "chapter_index", "ok", "chars", "cjk", "text_ratio", "reason", "category",
     "sha256", "final_url_sha256", "pages",
 )
 
@@ -112,11 +117,17 @@ def _write_json(path: Path, value: Any) -> None:
     path.write_bytes(_json_bytes(value))
 
 
+def default_light_seed(now_utc: datetime | None = None) -> str:
+    """Reproducible plan-date seed (Asia/Shanghai YYYYMMDD, same as plan run_key)."""
+    moment = now_utc or datetime.now(timezone.utc)
+    return moment.astimezone(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+
+
 def build_light_plan(snapshot_count: int, snapshot_sha256: str, seed: str,
                      batch_size: int = LIGHT_DEFAULT_BATCH_SIZE) -> dict[str, Any]:
     if not isinstance(snapshot_count, int) or isinstance(snapshot_count, bool) or snapshot_count < 0:
         raise ValueError("LIGHT_PLAN_SOURCE_COUNT_INVALID")
-    if not isinstance(seed, str) or not seed.strip():
+    if not isinstance(seed, str) or not LIGHT_SEED_RE.fullmatch(seed):
         raise ValueError("LIGHT_PLAN_SEED_INVALID")
     if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size < 1:
         raise ValueError("LIGHT_PLAN_BATCH_SIZE_INVALID")
@@ -182,6 +193,9 @@ def _sample_summaries(samples: Any) -> list[dict[str, Any]]:
             elif key == "ok":
                 if isinstance(value, bool):
                     item[key] = value
+            elif key == "text_ratio":
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    item[key] = round(float(value), 3)
             elif isinstance(value, int) and not isinstance(value, bool):
                 item[key] = value
         out.append(item)
@@ -290,7 +304,7 @@ def _map_checks(result: dict[str, Any], network: dict[str, Any], probe_used: boo
     checks = {
         "network": ("ok" if network["status"] == NETWORK_REACHABLE
                     else ("failed" if network["status"] == NETWORK_UNREACHABLE else "unknown")),
-        "search": step_status("search", "explore") if not probe_used else "not_run",
+        "search": step_status("search") if not probe_used else "not_run",
         "detail": step_status("detail") if not probe_used else "not_run",
         "toc": step_status("toc") if not probe_used else "not_run",
         "chapter": step_status("content") if not probe_used else "not_run",
@@ -329,8 +343,8 @@ def _build_ran_entry(index: int, batch_id: str, source: dict[str, Any], result: 
     sampling = _sampling_summary(evidence)
     if sampling:
         verification["sampling"] = sampling
-    if isinstance(result.get("access_path"), str) and result["access_path"] in ("search", "explore"):
-        verification["access_path"] = result["access_path"]
+    if result.get("access_path") == "search":
+        verification["access_path"] = "search"
     if isinstance(clean.get("steps"), dict):
         verification["steps"] = _step_summary(clean["steps"])
     return {
@@ -365,16 +379,17 @@ def _exception_entry(index: int, batch_id: str, exc: BaseException) -> dict[str,
         "snapshot_index": index,
         "state": "RAN",
         "batch_id": batch_id,
+        "error_kind": "internal_exception",
         "network": {
             "status": NETWORK_UNKNOWN,
             "verdict": legado_full.UNJUDGED,
-            "reason_code": "verifier_exception",
+            "reason_code": "internal_exception",
             "http_status": None,
         },
         "verification": {
             "status": VERIFY_FAILED,
-            "reason_code": f"verifier_exception_{code}",
-            "category": "verifier_exception",
+            "reason_code": f"internal_exception_{code}",
+            "category": "internal_exception",
             "checks": {key: ("unknown" if key == "network" else "not_run") for key in _CHECK_KEYS},
             "samples": [],
         },
@@ -399,15 +414,18 @@ def _batch_summaries(plan: dict[str, Any], entries_by_index: dict[int, dict[str,
                     vcounts[vstatus] += 1
             elif entry.get("state") == "REJECTED":
                 rejected += 1
+        internal = sum(1 for entry in entries if entry.get("error_kind") == "internal_exception")
         ok = (len(entries) == len(batch["snapshot_indices"]) == int(batch["count"]) > 0 and
               all(isinstance(entry.get("snapshot_index"), int) and
                   entry.get("snapshot_index") in batch["snapshot_indices"] and
-                  entry.get("batch_id") == batch_id for entry in entries))
+                  entry.get("batch_id") == batch_id for entry in entries) and
+              internal == 0)
         summaries.append({
             "batch_id": batch_id,
             "count": len(entries),
             "ran_count": ran,
             "rejected_count": rejected,
+            "internal_exception_count": internal,
             "network_groups": network_groups,
             "verification_counts": vcounts,
             "status": "ok" if ok else "error",
@@ -516,12 +534,7 @@ def run_validation(
                     result.get("category") in ("unsupported", "js_unsupported", "unsupported_rule") or
                     str(result.get("reason_code") or "") in ("js_unsupported", "unsupported_rule")):
                 if probe_fn is not None:
-                    try:
-                        probe = probe_fn(str(source.get("bookSourceUrl") or "").strip())
-                    except Exception:
-                        probe = {"status": NETWORK_UNKNOWN,
-                                 "reason_code": "network_probe_exception",
-                                 "http_status": None}
+                    probe = probe_fn(str(source.get("bookSourceUrl") or "").strip())
             return _build_ran_entry(index, batch_id, source, result, probe)
         except Exception as exc:  # isolate one source; never lose the batch
             return _exception_entry(index, batch_id, exc)
@@ -546,6 +559,8 @@ def run_validation(
     stamp = generated_at or utc_now()
     errors: list[str] = []
     for summary in summaries:
+        if summary.get("internal_exception_count", 0):
+            errors.append(f"LIGHT_INTERNAL_EXCEPTION: {summary['batch_id']}")
         if summary["status"] != "ok":
             errors.append(f"LIGHT_BATCH_ABNORMAL: {summary['batch_id']}")
         if sum(summary["verification_counts"].values()) + summary["rejected_count"] != summary["count"]:
@@ -641,7 +656,8 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
                        expected_git_commit: str = "",
                        expected_run_id: str = "",
                        expected_run_attempt: str = "",
-                       expected_collection: str | None = None) -> dict[str, Any]:
+                       expected_collection: str | None = None,
+                       expected_seed: str = "") -> dict[str, Any]:
     """Fail-closed structural validation for lightweight plan/results/gate."""
     if not isinstance(results, dict) or results.get("schema_version") != 1 or results.get("kind") != LIGHT_RESULTS_KIND:
         raise ValueError("LIGHT_RESULTS_INVALID")
@@ -667,6 +683,11 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
         raise ValueError("LIGHT_PLAN_SHA_MISMATCH")
     if results.get("seed") != plan.get("seed") or results.get("batch_size") != plan.get("batch_size"):
         raise ValueError("LIGHT_PLAN_PARAM_MISMATCH")
+    seed = results.get("seed")
+    if not isinstance(seed, str) or not LIGHT_SEED_RE.fullmatch(seed):
+        raise ValueError("LIGHT_SEED_INVALID")
+    if expected_seed and seed != str(expected_seed):
+        raise ValueError("LIGHT_SEED_MISMATCH")
     ctx_errors = _context_errors(
         gate.get("context"),
         expected_collection=expected_collection if expected_collection is not None else "",
@@ -741,9 +762,13 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
             raise ValueError("LIGHT_CHECKS_INVALID")
         if any(not isinstance(checks[k], str) or not checks[k] for k in _CHECK_KEYS):
             raise ValueError("LIGHT_CHECKS_INVALID")
+        if entry.get("error_kind") not in (None, "internal_exception"):
+            raise ValueError("LIGHT_ENTRY_ERROR_KIND_INVALID")
         if vstatus == VERIFY_PASSED:
             if network["status"] != NETWORK_REACHABLE or checks["network"] != "ok":
                 raise ValueError("LIGHT_PASS_WITHOUT_NETWORK")
+            if verification.get("access_path") != "search" or checks["search"] != "ok":
+                raise ValueError("LIGHT_PASS_WITHOUT_SEARCH")
             if any(checks[k] != "ok" for k in ("search", "detail", "toc", "chapter")):
                 raise ValueError("LIGHT_PASS_CHECKS_INCOMPLETE")
             sampling = verification.get("sampling")
@@ -751,17 +776,39 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
                 raise ValueError("LIGHT_SAMPLING_STANDARD_MISSING")
             if not isinstance(sampling.get("seed"), str) or not sampling.get("seed"):
                 raise ValueError("LIGHT_SAMPLING_SEED_MISSING")
+            if sampling.get("seed") != seed:
+                raise ValueError("LIGHT_SAMPLING_SEED_MISMATCH")
+            if sampling.get("algorithm") != LIGHT_ALGORITHM:
+                raise ValueError("LIGHT_SAMPLING_ALGORITHM_INVALID")
+            expected_key = source_identity_digest(source)
+            if sampling.get("source_key_sha256") != expected_key:
+                raise ValueError("LIGHT_SAMPLING_SOURCE_MISMATCH")
             idx = sampling.get("index")
             cc = sampling.get("chapter_count")
             if (not isinstance(idx, int) or isinstance(idx, bool) or
                     not isinstance(cc, int) or isinstance(cc, bool) or
                     cc < 1 or not 0 <= idx < cc):
                 raise ValueError("LIGHT_SAMPLING_INDEX_INVALID")
+            expected_idx = select_random_chapter_index(cc, seed, expected_key)
+            if idx != expected_idx:
+                raise ValueError("LIGHT_SAMPLING_INDEX_MISMATCH")
             samples = verification.get("samples")
             if not isinstance(samples, list) or len(samples) != 1:
                 raise ValueError("LIGHT_SAMPLING_SAMPLES_INVALID")
-            if samples[0].get("ok") is not True or samples[0].get("chapter_index") != idx:
+            sample = samples[0]
+            if not isinstance(sample, dict) or sample.get("ok") is not True or sample.get("chapter_index") != idx:
                 raise ValueError("LIGHT_SAMPLING_SAMPLE_MISMATCH")
+            digest = sample.get("sha256")
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("LIGHT_SAMPLE_DIGEST_INVALID")
+            chars = sample.get("chars")
+            cjk = sample.get("cjk")
+            ratio = sample.get("text_ratio")
+            if (not isinstance(chars, int) or isinstance(chars, bool) or chars < LIGHT_MIN_CONTENT_CHARS or
+                    not isinstance(cjk, int) or isinstance(cjk, bool) or cjk < LIGHT_MIN_CONTENT_CJK):
+                raise ValueError("LIGHT_SAMPLE_QUALITY_INVALID")
+            if (not isinstance(ratio, (int, float)) or isinstance(ratio, bool) or ratio < 0.35):
+                raise ValueError("LIGHT_SAMPLE_QUALITY_INVALID")
         if vstatus == VERIFY_PENDING and verification.get("category") not in (
             "unsupported", "js_unsupported", "unsupported_rule"
         ):
@@ -786,7 +833,7 @@ def validate_documents(snapshot: list[Any], snapshot_sha256: str,
             raise ValueError("LIGHT_BATCH_ATTRIBUTION_MISMATCH")
         if not isinstance(summary.get("count"), int) or isinstance(summary.get("count"), bool) or summary["count"] <= 0:
             raise ValueError("LIGHT_BATCH_EMPTY")
-        if summary.get("status") != "ok":
+        if summary.get("status") != "ok" and require_ok:
             raise ValueError("LIGHT_BATCH_ABNORMAL")
     if summaries != expected_summaries:
         raise ValueError("LIGHT_BATCH_ATTRIBUTION_MISMATCH")
@@ -851,12 +898,17 @@ def merge_light_entries(snapshot: list[Any], entries_by_index: dict[int, dict[st
         network = entry["network"]
         verification = entry["verification"]
         verdict = network["verdict"]
-        token = verdict if verdict in (legado_full.GROUP_REACHABLE, legado_full.GROUP_ABNORMAL) else None
-        legado_full._set_network_group(item, token)
-        expected = copy.deepcopy(source)
-        legado_full._set_network_group(expected, token)
-        if item != expected:
-            raise ValueError(f"LIGHT_UNEXPECTED_FIELD_MUTATION: {index}")
+        if verdict in (legado_full.GROUP_REACHABLE, legado_full.GROUP_ABNORMAL):
+            # Only explicit reachable/abnormal updates the automatic network tag.
+            legado_full._set_network_group(item, verdict)
+            expected = copy.deepcopy(source)
+            legado_full._set_network_group(expected, verdict)
+            if item != expected:
+                raise ValueError(f"LIGHT_UNEXPECTED_FIELD_MUTATION: {index}")
+        else:
+            # Unknown/unjudged leaves any original automatic network group intact.
+            if item != source:
+                raise ValueError(f"LIGHT_UNEXPECTED_FIELD_MUTATION: {index}")
         network_reason_counts[network["reason_code"]] += 1
         verification_reason_counts[verification["reason_code"]] += 1
         if verdict not in (legado_full.GROUP_REACHABLE, legado_full.GROUP_ABNORMAL):
@@ -875,6 +927,7 @@ def merge_light_entries(snapshot: list[Any], entries_by_index: dict[int, dict[st
             "snapshot_index": index,
             "state": "RAN",
             "batch_id": entry.get("batch_id"),
+            "error_kind": entry.get("error_kind"),
             "network_status": network["status"],
             "network_verdict": verdict,
             "network_reason": network["reason_code"],
@@ -1077,6 +1130,7 @@ def prepare_light_publish(
     expected_run_id: str = "",
     expected_run_attempt: str = "",
     expected_git_commit: str = "",
+    expected_seed: str = "",
 ) -> dict[str, Any]:
     base_dir = Path(base_dir).resolve()
     out_dir = Path(out_dir).resolve()
@@ -1094,32 +1148,60 @@ def prepare_light_publish(
     if not fields or fields[0] != base_sha:
         raise ValueError("FULL_CHECKSUM_BASE_MISMATCH")
     base_snapshot = json.loads(raw_base.decode("utf-8"))
-    if not isinstance(base_snapshot, list):
+    if not isinstance(base_snapshot, list) or not base_snapshot:
         raise ValueError("FULL_SNAPSHOT_NOT_ARRAY")
-    results_doc = json.loads(Path(results_path).read_text("utf-8"))
-    gate = json.loads(Path(gate_path).read_text("utf-8"))
-    if not isinstance(results_doc, dict) or results_doc.get("kind") != LIGHT_RESULTS_KIND:
+    if not results_path or not Path(results_path).is_file():
+        raise ValueError("LIGHT_RESULTS_MISSING")
+    if not gate_path or not Path(gate_path).is_file():
+        raise ValueError("LIGHT_GATE_MISSING")
+    base_results_doc = json.loads(Path(results_path).read_text("utf-8"))
+    base_gate = json.loads(Path(gate_path).read_text("utf-8"))
+    if not isinstance(base_results_doc, dict) or base_results_doc.get("kind") != LIGHT_RESULTS_KIND:
         raise ValueError("LIGHT_RESULTS_INVALID")
-    if not isinstance(gate, dict) or gate.get("kind") != LIGHT_GATE_KIND:
+    if not isinstance(base_gate, dict) or base_gate.get("kind") != LIGHT_GATE_KIND:
         raise ValueError("LIGHT_GATE_INVALID")
-
+    base_plan = build_light_plan(
+        len(base_snapshot), base_sha, base_results_doc.get("seed"),
+        base_results_doc.get("batch_size"),
+    )
+    validated_base = validate_documents(
+        base_snapshot, base_sha, base_plan, base_results_doc, base_gate,
+        expected_collection="base",
+        expected_git_commit=expected_git_commit,
+        expected_run_id=expected_run_id,
+        expected_run_attempt=expected_run_attempt,
+        expected_seed=expected_seed,
+        require_ok=True,
+    )
+    final_snapshot: list[Any] = [copy.deepcopy(source) for source in base_snapshot]
+    final_entries: dict[int, dict[str, Any]] = {
+        index: copy.deepcopy(validated_base["entries_by_index"][index])
+        for index in range(len(base_snapshot))
+    }
     candidate_summary: dict[str, Any] | None = None
     if candidate_packages:
         if len(candidate_packages) != 1:
             raise ValueError("SINGLE_DAILY_VALIDATION_REQUIRED")
         package = candidate_packages[0]
-        for name in ("results", "gate"):
-            if package.get(name) and Path(package[name]).resolve() != Path(
-                results_path if name == "results" else gate_path
-            ).resolve():
-                raise ValueError("LIGHT_CANDIDATE_RESULTS_OR_GATE_MISMATCH")
+        for key in ("results", "gate", "manifest", "source_export", "source_meta"):
+            if not package.get(key) or not Path(package[key]).is_file():
+                raise ValueError(f"LIGHT_CANDIDATE_ARTIFACT_MISSING: {key}")
         export_path = Path(package["source_export"])
         meta_path = Path(package["source_meta"])
         manifest_path = Path(package["manifest"])
         kind = package["kind"]
-        extended_snapshot, recomputed = legado_candidates.prepare_candidate_extension(
-            snapshot_path, export_path, meta_path, kind, candidates_only=False
+        cand_results_doc = json.loads(Path(package["results"]).read_text("utf-8"))
+        cand_gate_doc = json.loads(Path(package["gate"]).read_text("utf-8"))
+        if not isinstance(cand_results_doc, dict) or cand_results_doc.get("kind") != LIGHT_RESULTS_KIND:
+            raise ValueError("LIGHT_RESULTS_INVALID")
+        if not isinstance(cand_gate_doc, dict) or cand_gate_doc.get("kind") != LIGHT_GATE_KIND:
+            raise ValueError("LIGHT_GATE_INVALID")
+        cand_snapshot, recomputed = legado_candidates.prepare_candidate_extension(
+            snapshot_path, export_path, meta_path, kind,
+            candidates_only=True, require_random_sampling=True,
         )
+        if not cand_snapshot:
+            raise ValueError("LIGHT_CANDIDATE_SNAPSHOT_EMPTY")
         raw_manifest = json.loads(manifest_path.read_text("utf-8"))
         if not isinstance(raw_manifest, dict):
             raise ValueError("CANDIDATE_MANIFEST_INVALID")
@@ -1133,46 +1215,43 @@ def prepare_light_publish(
         ):
             if raw_manifest.get(field) != recomputed.get(field):
                 raise ValueError(f"CANDIDATE_MANIFEST_MISMATCH: {field}")
-        ext_sha = recomputed["snapshot_sha256"]
-        if _sha256_bytes(_json_bytes(extended_snapshot)) != ext_sha:
+        cand_sha = recomputed["snapshot_sha256"]
+        if _sha256_bytes(_json_bytes(cand_snapshot)) != cand_sha:
             raise ValueError("CANDIDATE_SNAPSHOT_RECOMPUTE_MISMATCH")
-        if results_doc.get("snapshot_sha256") != ext_sha or gate.get("snapshot_sha256") != ext_sha:
+        if (cand_results_doc.get("snapshot_sha256") != cand_sha or
+                cand_gate_doc.get("snapshot_sha256") != cand_sha):
             raise ValueError("LIGHT_CANDIDATE_SNAPSHOT_MISMATCH")
-        plan = build_light_plan(len(extended_snapshot), ext_sha,
-                                results_doc.get("seed"),
-                                results_doc.get("batch_size"))
-        validated = validate_documents(
-            extended_snapshot, ext_sha, plan, results_doc, gate,
-            expected_collection="daily_extended",
+        cand_seed = cand_results_doc.get("seed")
+        if expected_seed and cand_seed != expected_seed:
+            raise ValueError("LIGHT_SEED_MISMATCH")
+        if not expected_seed and cand_seed != base_results_doc.get("seed"):
+            raise ValueError("LIGHT_SEED_MISMATCH")
+        cand_plan = build_light_plan(
+            len(cand_snapshot), cand_sha, cand_seed,
+            cand_results_doc.get("batch_size"),
+        )
+        validated_cand = validate_documents(
+            cand_snapshot, cand_sha, cand_plan, cand_results_doc, cand_gate_doc,
+            expected_collection="candidates",
             expected_git_commit=expected_git_commit,
             expected_run_id=expected_run_id,
             expected_run_attempt=expected_run_attempt,
+            expected_seed=expected_seed or str(base_results_doc.get("seed") or ""),
+            require_ok=True,
         )
-        entries_by_index = validated["entries_by_index"]
-        base_len = len(base_snapshot)
-        candidate_count = len(extended_snapshot) - base_len
-        if candidate_count != recomputed.get("candidate_count"):
-            raise ValueError("CANDIDATE_COUNT_MISMATCH")
         meta_by_index = _candidate_meta_by_index(raw_manifest)
-        final_entries: dict[int, dict[str, Any]] = {}
-        final_snapshot: list[Any] = [copy.deepcopy(source) for source in base_snapshot]
-        for index in range(base_len):
-            entry = copy.deepcopy(entries_by_index[index])
-            entry["snapshot_index"] = index
-            final_entries[index] = entry
         accepted_summary: list[dict[str, Any]] = []
         dropped_summary: list[dict[str, Any]] = []
         accepted = 0
-        for offset in range(candidate_count):
-            source_index = base_len + offset
-            source = extended_snapshot[source_index]
-            entry = entries_by_index[source_index]
-            info = meta_by_index.get(source_index) or {}
+        for offset, source in enumerate(cand_snapshot):
+            entry = validated_cand["entries_by_index"][offset]
+            info = meta_by_index.get(offset) or {}
             candidate_id = info.get("candidate_id")
             network = entry.get("network") or {}
             verification = entry.get("verification") or {}
             ok = (
                 entry.get("state") == "RAN"
+                and entry.get("error_kind") != "internal_exception"
                 and network.get("status") == NETWORK_REACHABLE
                 and network.get("verdict") == legado_full.GROUP_REACHABLE
                 and verification.get("status") == VERIFY_PASSED
@@ -1186,7 +1265,8 @@ def prepare_light_publish(
                 accepted += 1
                 accepted_summary.append({
                     "candidate_id": candidate_id,
-                    "candidate_index": source_index,
+                    "candidate_index": offset,
+                    "global_snapshot_index": len(base_snapshot) + offset,
                     "snapshot_index": new_index,
                     "origins": info.get("origins", []),
                     "verification_status": VERIFY_PASSED,
@@ -1195,6 +1275,8 @@ def prepare_light_publish(
             else:
                 if entry.get("state") == "REJECTED":
                     reason = "STATE_REJECTED"
+                elif entry.get("error_kind") == "internal_exception":
+                    reason = "INTERNAL_EXCEPTION"
                 elif verification.get("status") == VERIFY_PENDING:
                     reason = "PENDING_REVIEW"
                 elif network.get("status") == NETWORK_UNREACHABLE:
@@ -1207,51 +1289,38 @@ def prepare_light_publish(
                     reason = "READING_NOT_PASS"
                 dropped_summary.append({
                     "candidate_id": candidate_id,
-                    "candidate_index": source_index,
+                    "candidate_index": offset,
                     "reason": reason,
                     "verification_status": verification.get("status"),
                     "network_verdict": network.get("verdict"),
                     "origins": info.get("origins", []),
                 })
-        final_sha = _sha256_bytes(_json_bytes(final_snapshot))
         candidate_summary = {
-            "mode": "daily_extended_lightweight",
+            "mode": "split_base_plus_candidates_lightweight",
             "kind": kind,
-            "candidate_sha256": ext_sha,
-            "tested_existing_count": base_len,
-            "tested_candidate_count": candidate_count,
-            "candidate_count": candidate_count,
+            "candidate_sha256": cand_sha,
+            "base_snapshot_sha256": base_sha,
+            "tested_existing_count": len(base_snapshot),
+            "tested_candidate_count": len(cand_snapshot),
+            "candidate_count": len(cand_snapshot),
             "accepted_total": accepted,
             "accepted_count": accepted,
             "dropped_total": len(dropped_summary),
             "dropped_count": len(dropped_summary),
             "accepted": accepted_summary,
             "dropped": dropped_summary,
+        }
+    final_sha = _sha256_bytes(_json_bytes(final_snapshot))
+    if candidate_summary is not None:
+        candidate_summary.update({
             "published_total_sources": len(final_snapshot),
             "published_snapshot_sha256": final_sha,
-            "tested_snapshot_sha256": ext_sha,
-        }
-    else:
-        ext_snapshot = base_snapshot
-        ext_sha = base_sha
-        plan = build_light_plan(len(ext_snapshot), ext_sha,
-                                results_doc.get("seed"),
-                                results_doc.get("batch_size"))
-        validated = validate_documents(
-            ext_snapshot, ext_sha, plan, results_doc, gate,
-            expected_collection="base",
-            expected_git_commit=expected_git_commit,
-            expected_run_id=expected_run_id,
-            expected_run_attempt=expected_run_attempt,
-        )
-        final_entries = validated["entries_by_index"]
-        final_snapshot = [copy.deepcopy(source) for source in ext_snapshot]
-        final_sha = base_sha
-
+            "tested_snapshot_sha256": candidate_summary["candidate_sha256"],
+        })
     merged, report = merge_light_entries(
         final_snapshot, final_entries,
         snapshot_sha256=final_sha,
-        upstream_commit=results_doc.get("upstream_commit") or LIGHT_DEFAULT_UPSTREAM,
+        upstream_commit=base_results_doc.get("upstream_commit") or LIGHT_DEFAULT_UPSTREAM,
         generated_at=utc_now(),
         candidate_summary=candidate_summary,
     )
@@ -1297,9 +1366,7 @@ def prepare_light_publish(
         "reading_status_counts": report["reading_status_counts"],
         "classification_counts": report["classification_counts"],
         "generated_at": report["generated_at"],
-        "tested_existing_count": (
-            candidate_summary["tested_existing_count"] if candidate_summary else len(base_snapshot)
-        ),
+        "tested_existing_count": len(base_snapshot),
         "tested_candidate_count": (
             candidate_summary["tested_candidate_count"] if candidate_summary else 0
         ),
@@ -1331,7 +1398,8 @@ def _auto_tag_check(items: list[Any]) -> None:
 
 def validate_snapshot_inputs(base_snapshot_path: Path, source_export: Path | None,
                              source_meta: Path | None, kind: str,
-                             collection: str | None) -> tuple[list[Any], dict[str, Any] | None, str]:
+                             collection: str | None,
+                             *, candidates_only: bool = False) -> tuple[list[Any], dict[str, Any] | None, str]:
     raw = Path(base_snapshot_path).read_bytes()
     base_snapshot = json.loads(raw.decode("utf-8"))
     if not isinstance(base_snapshot, list) or not base_snapshot:
@@ -1340,9 +1408,14 @@ def validate_snapshot_inputs(base_snapshot_path: Path, source_export: Path | Non
         if source_export is None or source_meta is None:
             raise ValueError("LIGHT_CANDIDATE_SOURCE_PAIR_REQUIRED")
         snapshot, manifest = legado_candidates.prepare_candidate_extension(
-            base_snapshot_path, source_export, source_meta, kind, candidates_only=False
+            base_snapshot_path, source_export, source_meta, kind,
+            candidates_only=candidates_only, require_random_sampling=True,
         )
-        return snapshot, manifest, collection or "daily_extended"
+        if not snapshot:
+            raise ValueError("LIGHT_CANDIDATE_SNAPSHOT_EMPTY")
+        return snapshot, manifest, collection or ("candidates" if candidates_only else "daily_extended")
+    if candidates_only:
+        raise ValueError("LIGHT_CANDIDATE_SOURCE_PAIR_REQUIRED")
     return base_snapshot, None, collection or "base"
 
 
@@ -1357,8 +1430,10 @@ def main(argv: list[str] | None = None) -> int:
     val.add_argument("--source-meta", type=Path)
     val.add_argument("--kind", default="daily", choices=["daily", "weekly", "history"])
     val.add_argument("--collection", default="")
+    val.add_argument("--candidates-only", action="store_true",
+                     help="validate only deduplicated new candidates from source export/meta")
     val.add_argument("--upstream-commit", default=LIGHT_DEFAULT_UPSTREAM)
-    val.add_argument("--seed", default=LIGHT_DEFAULT_SEED)
+    val.add_argument("--seed", default="")
     val.add_argument("--batch-size", type=int, default=LIGHT_DEFAULT_BATCH_SIZE)
     val.add_argument("--workers", type=int, default=8)
     val.add_argument("--timeout", type=float, default=4.0)
@@ -1374,7 +1449,8 @@ def main(argv: list[str] | None = None) -> int:
     base_snapshot_path = args.base_snapshot or (args.base_dir / FULL_SNAPSHOT)
     try:
         snapshot, manifest, collection = validate_snapshot_inputs(
-            base_snapshot_path, args.source_export, args.source_meta, args.kind, args.collection
+            base_snapshot_path, args.source_export, args.source_meta, args.kind,
+            args.collection, candidates_only=args.candidates_only,
         )
     except Exception as exc:
         print(f"LIGHT_INPUT_INVALID: {exc}", file=sys.stderr)
@@ -1382,7 +1458,11 @@ def main(argv: list[str] | None = None) -> int:
     snapshot_sha = _sha256_bytes(_json_bytes(snapshot))
     stamp = utc_now()
     frozen_at = args.frozen_at or stamp
-    plan = build_light_plan(len(snapshot), snapshot_sha, args.seed, args.batch_size)
+    seed = args.seed or default_light_seed()
+    if not LIGHT_SEED_RE.fullmatch(seed):
+        print("LIGHT_SEED_INVALID", file=sys.stderr)
+        return 2
+    plan = build_light_plan(len(snapshot), snapshot_sha, seed, args.batch_size)
     context = {
         "collection": collection,
         "git_commit": args.git_commit,
@@ -1400,7 +1480,7 @@ def main(argv: list[str] | None = None) -> int:
             snapshot,
             snapshot_sha256=snapshot_sha,
             upstream_commit=args.upstream_commit,
-            seed=args.seed,
+            seed=seed,
             batch_size=args.batch_size,
             context=context,
             generated_at=stamp,

@@ -530,6 +530,12 @@ def select_random_chapter_index(chapter_count: int, seed: str, source_key: str) 
     return int(key[:16], 16) % int(chapter_count)
 
 
+def source_identity_digest(source: dict) -> str:
+    """Stable digest of a source's identity and declarative rules (no JS run)."""
+    raw = json.dumps(source, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 # ---------------- source verifier ----------------
 
 @dataclass
@@ -752,6 +758,14 @@ class Verifier:
                 return None, ("parse", "fields_empty", "bookList items did not yield name/bookUrl")
             return picked[0], None
 
+        lightweight_mode = self.config.sampling_mode == "random_one"
+        if lightweight_mode and (not search_url or not rule_search.get("bookList")):
+            # Lightweight production standard requires a real search entry; an
+            # explore/discovery list is not an accepted substitute.  Sources
+            # without search capability remain explicitly pending review.
+            return finish("unsupported", "unsupported", "search_capability_missing",
+                          "searchUrl or ruleSearch.bookList is missing for lightweight validation")
+
         # Try search first when available.
         if search_url and rule_search.get("bookList"):
             keywords = []
@@ -804,8 +818,10 @@ class Verifier:
             if search_unsupported:
                 state["unsupported_seen"] = search_unsupported
 
-        # If search did not yield a book, try explore.
-        if book is None and source.get("exploreUrl") and rule_explore.get("bookList"):
+        # Legacy standard may fall back to explore; lightweight standard must
+        # prove a valid search result and never substitutes a discovery page.
+        if (not lightweight_mode and book is None and
+                source.get("exploreUrl") and rule_explore.get("bookList")):
             entries = parse_explore(str(source.get("exploreUrl")))
             tried = 0
             for entry in entries:
@@ -1076,9 +1092,7 @@ class Verifier:
 
         try:
             if self.config.sampling_mode == "random_one":
-                source_key = hashlib.sha256(
-                    f"{base_url}|{name}".encode("utf-8")
-                ).hexdigest()
+                source_key = source_identity_digest(source)
                 sampled = select_random_chapter_index(
                     len(chapters), self.config.sampling_seed, source_key
                 )
