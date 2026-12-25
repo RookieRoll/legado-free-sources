@@ -77,3 +77,15 @@ python -B -X utf8 -m unittest tests.test_legado_automation tests.test_legado_can
 python -B -X utf8 tools/check_output.py
 python -B -X utf8 tools/legado_candidates.py recover-history --base-dir . --base-snapshot dist/refresh-20261220/legado-free-text-sources.json --default-export dist/legado-free-text-sources.json --default-meta dist/legado-free-text-sources.meta.json --output-dir /tmp/legado-history-source --report /tmp/legado-history-recovery.json
 ```
+
+## 无引擎轻量验证（现行生产标准，2026-12-25 业主确认）
+
+> 本节记录业主 18:54-55 确认后的现行生产标准。上文关于官方阅读引擎、APK/模拟器分片、双样本“早期+晚期”（early+late）证据和 `legado-full.yml` 调用链的说明，以及仓库中已有的旧标准制品与证据，全部保留作为历史对照与审计依据；它们不再由生产日/周/月自动化自动触发。
+
+- **生产自动化范围**：`.github/workflows/legado-automation.yml` 仍保持北京时间 03:17 单一入口、周六采集、每月 1 日历史复查、同来源合并去重与失败发布保护；每日验证改由 `tools/legado_light.py validate` 执行，全程仅用 Python 标准库 HTTP 与仓库既有声明式规则求值器，不依赖阅读引擎、APK、模拟器、JS 运行时或 LegadoParser，不执行任何不可信规则代码，也不再维护新旧两套生产双跑。`.github/workflows/legado-full.yml` 与官方引擎试验流程只保留为历史对照，移除自动 push 触发，仅手动/历史调用。
+- **抽检标准（取代首/中/末多章）**：对每个符合静态资格的源依次检查 **网络连通、有效搜索、必要详情、必要目录、随机一章有效正文**。随机章由冻结的 `seed=20261224` 与源标识确定性计算 `sha256(seed|source_key_sha256) mod chapter_count` 得到并写入证据，同一快照与种子可复现、不随运行漂移；正文只保存字数/哈希/分类等脱敏摘要，不保存正文。旧的“早期+晚期两章”标准结果及历史官方引擎证据继续被导出检查与候选门禁兼容接受，仅作为旧标准证据保留。
+- **动态/不可验证源**：含 JS、webView 或声明式求值器不支持规则的源**不执行不可信代码**；先做一次独立网络连通探测，抽检状态显式记为 `pending_review`（待复核），在网络可达/异常字段之外单独统计。待复核源保留在快照与结果明细中，不误记为通过、不直接删除；作为新增候选时本次不追加到完整版，但在丢弃明细与候选源制品中保留记录供人工复核。
+- **网络与抽检分开**：结果分为 `network`（reachable/unreachable/unknown 与 网络可达/网络异常/未判定）和 `verification`（passed/failed/pending_review/not_run）两组字段；网络传输问题单列保留在网络异常/未判定，抽检失败不覆盖网络字段，网络可达也不等于抽检通过。规则拒绝（不符合静态资格的原 16 条）仍原样保留供复核，不参与网络标签。
+- **边界与发布保护**：有界并发（默认 8 workers）、共享同站限速与熔断、快速超时（4s）与少量重试（最多 1 次）；单个源异常（含 verifier 异常注入）只影响该源条目，不丢整批。计划/结果/门禁绑定快照 SHA-256、计划的 SHA-256、git 提交、run id/attempt 与时间；缺结果、重复/缺失索引、错误批次归属、空或异常批次、门禁失败、错误 run/commit 绑定均 fail-closed 拒绝发布，写权限阶段仍只执行白名单拷贝、发布准备/应用与离线校验。日 1～3 分钟为网络实测目标，本机离线验证不代表联网耗时。
+- **脱敏**：轻量结果/报告只包含计数、原因码、抽样索引与不可逆摘要，不记录正文、原始规则、请求头/Cookie/Token 或带凭据/查询串的 URL；候选证据仍经既有 `sanitize_*` 与 artifact safety 检查。
+- **离线定向验证入口**：`python -B -m unittest tests.test_legado_light -v`（211 条快照覆盖、异常注入、工作流与发布入口契约、候选待复核保留、输出检查与旧标准兼容），并配合 `tools/check_output.py` 与旧标准测试。

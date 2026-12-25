@@ -1,9 +1,8 @@
-name: Legado automation trial (validation only, no publish)
+name: Legado automation trial (历史对照，仅手动触发，无发布)
 
+# Historical trial flow kept for manual comparison only; push auto-trigger
+# was removed so the official engine flow is never started automatically.
 on:
-  push:
-    branches:
-      - ci/md3-automation-trial
   workflow_dispatch:
     inputs:
       now_utc:

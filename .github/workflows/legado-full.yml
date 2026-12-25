@@ -1,9 +1,9 @@
-name: Legado 全量验证候选
+name: Legado 全量验证候选（历史对照，仅手动/历史试验调用，不自动触发）
 
+# Historical official-engine flow kept for reference/evidence only.  The
+# production daily/weekly/monthly automation uses tools/legado_light.py and no
+# longer calls this workflow; its push trigger was removed.
 on:
-  push:
-    branches:
-      - ci/md3-pilot-full
   workflow_call:
     inputs:
       candidate_artifact:

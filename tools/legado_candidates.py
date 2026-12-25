@@ -304,7 +304,27 @@ def prepare_candidate_extension(
             evidence = item.get("evidence") or {}
             samples = evidence.get("samples") or []
             indices = evidence.get("sampled_indices") or []
-            if (
+            sampling = evidence.get("sampling") if isinstance(evidence.get("sampling"), dict) else {}
+            if sampling.get("mode") == "random_one":
+                # Engine-less lightweight standard: one reproducible random
+                # valid chapter; legacy two-chapter evidence stays accepted.
+                idx = sampling.get("index")
+                chapter_count = sampling.get("chapter_count")
+                if (
+                    not isinstance(sampling.get("seed"), str) or not sampling.get("seed")
+                    or len(samples) < 1
+                    or not all(sample.get("ok") for sample in samples)
+                    or len(indices) < 1
+                    or not all(isinstance(i, int) and not isinstance(i, bool) for i in indices)
+                    or indices[0] != idx
+                    or not isinstance(idx, int) or isinstance(idx, bool)
+                    or not isinstance(chapter_count, int) or isinstance(chapter_count, bool)
+                    or chapter_count < 1 or not 0 <= idx < chapter_count
+                    or not samples[0].get("sha256")
+                    or not (samples[0].get("final_url_sha256") or samples[0].get("final_url"))
+                ):
+                    reason = "READING_EVIDENCE_INCOMPLETE"
+            elif (
                 len(samples) < 2
                 or not all(sample.get("ok") for sample in samples)
                 or len(indices) < 2
@@ -375,7 +395,7 @@ def prepare_candidate_extension(
             "excluded + apply_filter keep",
             "md3_pilot._eligible(public/text/entry/no credentials)",
             "existing complete-site and candidate dedupe",
-            "dual reading evidence (early+late, distinct sha/url)",
+            "reading evidence (lightweight one reproducible random chapter, or legacy early+late)",
         ],
     }
     if kind == "history":

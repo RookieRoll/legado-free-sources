@@ -1605,7 +1605,12 @@ class FullMergeTests(unittest.TestCase):
 class FullWorkflowAndKotlinContractTests(unittest.TestCase):
     def test_full_workflow_is_dedicated_read_only_pinned_and_sanitized(self):
         text = FULL_WORKFLOW.read_text("utf-8")
-        self.assertIn("branches:\n      - ci/md3-pilot-full\n", text)
+        # Historical official-engine flow: manual/reusable history reference
+        # only; automatic push trigger was removed from the production path.
+        self.assertIn("历史对照", text)
+        self.assertNotIn("\n  push:\n", text)
+        self.assertNotIn("branches:\n      - ci/md3-pilot-full\n", text)
+        self.assertIn("workflow_call:", text)
         self.assertIn('SAMPLE_COUNT: "0"', text)
         self.assertIn('FULL_VALIDATION: "1"', text)
         self.assertIn("timeout-minutes: 360", text)

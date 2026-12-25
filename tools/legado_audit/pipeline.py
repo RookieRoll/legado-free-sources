@@ -533,6 +533,8 @@ def select_best_per_site(audit: dict, sources_by_id: dict, alias_map: dict,
             "toc_extra_pages": chosen_evidence.get("toc_extra_pages"),
             "sampled_indices": chosen_evidence.get("sampled_indices"),
             "samples": chosen_evidence.get("samples"),
+            "sampling": chosen_evidence.get("sampling"),
+            "checks": chosen_evidence.get("checks"),
             "redirects": chosen_evidence.get("redirects"),
         }
         if chosen_evidence.get(EXCLUSION_FLAG_KEY) is True:
@@ -623,6 +625,8 @@ def run_verification(selected_sites: list[str], sites: dict, pending: list,
         "min_content_cjk": config.min_content_cjk,
         "max_toc_pages": config.max_toc_pages,
         "max_content_pages": config.max_content_pages,
+        "sampling_mode": config.sampling_mode,
+        "sampling_seed": config.sampling_seed,
     }, sort_keys=True))
     shared_http = HttpClient(timeout=config.timeout, max_retries=config.max_retries,
                              min_interval=config.host_min_interval,
@@ -771,7 +775,9 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
                   min_content_cjk: int = 80, keywords: tuple = ("剑", "我"),
                   max_search_keywords: int = 2, write_outputs: bool = True,
                   cache_max_age_hours: float = DEFAULT_CACHE_MAX_AGE_HOURS,
-                  verify_shards: int | None = None) -> dict:
+                  verify_shards: int | None = None,
+                  sampling_mode: str = "legacy_early_late",
+                  sampling_seed: str = "20261224") -> dict:
     root = Path(base_dir)
     manifest = load_upstream_manifest(str(root))
     loaded = load_raw_candidates(str(root))
@@ -788,6 +794,7 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
         timeout=timeout, max_retries=max_retries, host_min_interval=host_min_interval,
         keywords=tuple(keywords), max_search_keywords=max_search_keywords,
         min_content_chars=min_content_chars, min_content_cjk=min_content_cjk,
+        sampling_mode=sampling_mode, sampling_seed=sampling_seed,
     )
     if selected_sites:
         ver = run_verification(selected_sites, sites, pending, str(root), config,
@@ -963,6 +970,8 @@ def build_outputs(base_dir: str = ".", max_sites: int = 0, max_candidates: int =
             "cache_max_age_hours": cache_max_age_hours,
             "failure_threshold": config.failure_threshold,
             "failure_cooldown": config.failure_cooldown,
+            "sampling_mode": config.sampling_mode,
+            "sampling_seed": config.sampling_seed,
         },
         "android_verification": {
             "verified": False,

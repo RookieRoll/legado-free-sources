@@ -4,9 +4,11 @@
 This orchestrator runs the existing discovery, verification and public-feed
 tools as bounded independent channels.  Every stage records only sanitized
 timing/counts so a long weekly run can be diagnosed without uploading raw
-rules, page bodies or private data.  It never runs the official Android
-validation or publishes subscriptions; those remain in legado-full.yml and the
-separate schedule-only publish job.
+rules, page bodies or private data.  Production validation is engine-less
+(Python HTTP + declarative rules, one reproducible random chapter standard) and
+never depends on the Android engine/APK/emulator/JS runtime/LegadoParser; the
+historical official-engine workflow remains reference-only.  It never publishes
+subscriptions; publication stays in the separate schedule-only publish job.
 """
 from __future__ import annotations
 
@@ -276,6 +278,7 @@ def stage_build(root: Path, *, incremental: bool, cache_max_age_hours: float,
         workers=workers, refresh=not incremental, timeout=6,
         max_retries=1, host_min_interval=0.5,
         cache_max_age_hours=cache_max_age_hours, write_outputs=True,
+        sampling_mode="random_one", sampling_seed="20261224",
     )
     if verify_shards is not None and int(verify_shards) > 1:
         build_kwargs["verify_shards"] = int(verify_shards)
@@ -365,6 +368,7 @@ def stage_web_verify(root: Path, *, incremental: bool, cache_max_age_hours: floa
         cache_max_age_hours=cache_max_age_hours if incremental else 0.0,
         workers=web_workers, failure_threshold=failure_threshold,
         failure_cooldown=failure_cooldown,
+        sampling_mode="random_one", sampling_seed="20261224",
     )
     if int(verify_shards) > 1:
         verify_kwargs["shard_count"] = int(verify_shards)

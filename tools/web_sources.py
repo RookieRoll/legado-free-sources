@@ -656,7 +656,8 @@ def collect_all_sharded(base_dir=".", groups=("web", "miao"), workers=2,
 
 def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_AGE_HOURS,
                workers=16, limiter=None, breaker=None, failure_threshold=3,
-               failure_cooldown=60.0, shard_count=1):
+               failure_cooldown=60.0, shard_count=1,
+               sampling_mode="legacy_early_late", sampling_seed="20261224"):
     import collections
     from legado_audit.publication import endpoints
     root = Path(base_dir)
@@ -706,6 +707,7 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
     config = VerifyConfig(
         timeout=5, max_retries=0, host_min_interval=0.7,
         failure_threshold=failure_threshold, failure_cooldown=failure_cooldown,
+        sampling_mode=sampling_mode, sampling_seed=sampling_seed,
     )
     shared_limiter = limiter if limiter is not None else HostRateLimiter(0.7)
     shared_breaker = breaker if breaker is not None else HostCircuitBreaker(
@@ -721,6 +723,7 @@ def verify_new(reuse=False, base_dir=".", cache_max_age_hours=DEFAULT_CACHE_MAX_
         "channel": "web", "cache_schema": CACHE_SCHEMA_VERSION, "verifier_schema": 3,
         "timeout": 5, "max_retries": 0, "host_min_interval": 0.7,
         "failure_threshold": failure_threshold, "failure_cooldown": failure_cooldown,
+        "sampling_mode": sampling_mode, "sampling_seed": sampling_seed,
     })
     max_age_seconds = max(0.0, float(cache_max_age_hours) * 3600.0)
     source_by_id = {

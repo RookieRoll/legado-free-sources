@@ -109,147 +109,6 @@ jobs:
           path: automation-output/automation-plan.json
           retention-days: 1
 
-  apk-prepare:
-    name: Prepare one verified APK pair for base and candidate validation groups
-    needs: plan
-    if: |
-      always() &&
-      needs.plan.outputs.has_full == 'true' &&
-      vars.LEGADO_SHARDING_ENABLED != '0'
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    permissions:
-      contents: read
-    outputs:
-      apk_key: ${{ steps.apk-key.outputs.key }}
-      apk_manifest_sha256: ${{ steps.manifest-sha.outputs.sha256 }}
-    steps:
-      - name: Check out source catalogue
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Check out pinned LegadoTeam/legado upstream
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: LegadoTeam/legado
-          ref: 8cd66ced42bb8452ae811859b49bcd8c62be4049
-          path: upstream
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.12'
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Install pinned Android SDK packages
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-        with:
-          packages: >-
-            platform-tools
-            platforms;android-36
-            build-tools;36.0.0
-      - name: Verify pinned upstream and stage pilot test
-        run: |
-          set -euo pipefail
-          UPSTREAM="$GITHUB_WORKSPACE/upstream"
-          test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$UPSTREAM_COMMIT"
-          git -C "$UPSTREAM" apply --check "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
-          git -C "$UPSTREAM" apply "$GITHUB_WORKSPACE/ci/md3-pilot/upstream-observation.patch"
-          mkdir -p "$UPSTREAM/app/src/androidTest/java/io/legado/app"
-          cp ci/md3-pilot/LegadoPilotInstrumentedTest.kt \
-            "$UPSTREAM/app/src/androidTest/java/io/legado/app/LegadoPilotInstrumentedTest.kt"
-      - name: Compute debug APK pair cache key
-        id: apk-key
-        run: |
-          set -euo pipefail
-          KEY=$(python -B tools/md3_apk_cache.py key \
-            --repo "$GITHUB_WORKSPACE" \
-            --upstream "$GITHUB_WORKSPACE/upstream" \
-            --upstream-commit "$UPSTREAM_COMMIT" \
-            --jdk 21 \
-            --android-platform android-36 \
-            --android-build-tools 36.0.0 \
-            --gradle-tasks ":app:assembleAppDebug :app:assembleAppDebugAndroidTest" \
-            --gradle-args "--init-script .github/scripts/source-browser-test.init.gradle --no-daemon --no-configuration-cache")
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
-      - name: Restore cached debug APK pair
-        id: apk-restore
-        continue-on-error: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            pilot-apk-cache/app-debug.apk
-            pilot-apk-cache/app-debug-androidTest.apk
-          key: ${{ steps.apk-key.outputs.key }}
-      - name: Validate cached debug APK pair
-        id: apk-cache
-        env:
-          CACHE_HIT: ${{ steps.apk-restore.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          python -B tools/md3_apk_cache.py resolve \
-            --cache-hit "$CACHE_HIT" \
-            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
-            --upstream "$GITHUB_WORKSPACE/upstream" \
-            --github-output "$GITHUB_OUTPUT"
-      - name: Build app debug and instrumentation APKs once
-        if: steps.apk-cache.outputs.valid != 'true'
-        working-directory: upstream
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          ./gradlew :app:assembleAppDebug :app:assembleAppDebugAndroidTest \
-            --init-script .github/scripts/source-browser-test.init.gradle \
-            --no-daemon \
-            --no-configuration-cache
-      - name: Stage signed pair with digest manifest
-        run: |
-          set -euo pipefail
-          mkdir -p pilot-output
-          python -B tools/md3_apk_cache.py stage \
-            --upstream "$GITHUB_WORKSPACE/upstream" \
-            --cache-dir "$GITHUB_WORKSPACE/pilot-apk-cache" \
-            --manifest "$GITHUB_WORKSPACE/pilot-output/apk-pair-manifest.json" \
-            --key "${{ steps.apk-key.outputs.key }}" \
-            --upstream-commit "$UPSTREAM_COMMIT"
-      - name: Save debug APK pair cache
-        if: success() && steps.apk-cache.outputs.valid != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            pilot-apk-cache/app-debug.apk
-            pilot-apk-cache/app-debug-androidTest.apk
-          key: ${{ steps.apk-key.outputs.key }}
-      - name: Compute shared APK pair manifest digest
-        id: manifest-sha
-        run: |
-          set -euo pipefail
-          SHA=$(python - <<'PY'
-          import hashlib, pathlib
-          print(hashlib.sha256(pathlib.Path("pilot-output/apk-pair-manifest.json").read_bytes()).hexdigest())
-          PY
-          )
-          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
-      - name: Upload one shared verified APK pair artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            pilot-apk-cache/app-debug.apk
-            pilot-apk-cache/app-debug-androidTest.apk
-            pilot-output/apk-pair-manifest.json
-          if-no-files-found: error
-          retention-days: 1
-
   weekly-incremental:
     name: Saturday multi-channel incremental search (read-only)
     needs: plan
@@ -597,82 +456,76 @@ jobs:
           retention-days: 1
 
   full-validation:
-    name: Daily base full validation starts immediately in parallel with weekly/monthly preparation (read-only)
-    needs:
-      - plan
-      - apk-prepare
-    if: |
-      always() &&
-      vars.LEGADO_SHARDING_ENABLED != '0' &&
-      needs.plan.result == 'success' &&
-      needs.apk-prepare.result == 'success' &&
-      needs.plan.outputs.has_full == 'true'
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/legado-full.yml
-    with:
-      candidate_kind: daily
-      snapshot_mode: extended
-      artifact_suffix: -daily
-      apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}
-      apk_key: ${{ needs.apk-prepare.outputs.apk_key }}
-      apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}
-      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
-      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
-
-  daily-candidates-validation:
-    name: Daily candidate-only full validation after weekly/monthly merge and dedupe (read-only)
-    needs:
-      - plan
-      - prepare-daily-candidates
-      - apk-prepare
-      - full-validation
-    if: |
-      always() &&
-      vars.LEGADO_SHARDING_ENABLED != '0' &&
-      needs.plan.result == 'success' &&
-      needs.apk-prepare.result == 'success' &&
-      needs.full-validation.result == 'success' &&
-      needs.plan.outputs.has_full == 'true' &&
-      needs.prepare-daily-candidates.result == 'success' &&
-      needs.prepare-daily-candidates.outputs.candidate_count != '0'
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/legado-full.yml
-    with:
-      candidate_artifact: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
-      candidate_kind: daily
-      snapshot_mode: candidates_only
-      artifact_suffix: -daily-candidates
-      apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}
-      apk_key: ${{ needs.apk-prepare.outputs.apk_key }}
-      apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}
-      resume_run_id: ''
-      resume_artifact: ''
-
-  legacy-full-validation:
-    name: Legacy single extended full validation rollback when sharding disabled (read-only)
+    name: Daily engine-less lightweight validation (read-only, no APK/emulator/JS/reference engine)
     needs:
       - plan
       - prepare-daily-candidates
     if: |
       always() &&
-      vars.LEGADO_SHARDING_ENABLED == '0' &&
+      needs.plan.result == 'success' &&
       needs.plan.outputs.has_full == 'true' &&
       needs.prepare-daily-candidates.result == 'success'
     permissions:
       actions: read
       contents: read
-    uses: ./.github/workflows/legado-full.yml
-    with:
-      candidate_artifact: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
-      candidate_kind: daily
-      snapshot_mode: extended
-      artifact_suffix: -daily
-      resume_run_id: ${{ github.event.inputs.resume_run_id || '' }}
-      resume_artifact: ${{ github.event.inputs.resume_artifact || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download combined daily candidate source
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-source
+      - name: Run engine-less lightweight validation
+        env:
+          LIGHT_UPSTREAM_COMMIT: ${{ env.UPSTREAM_COMMIT }}
+          LIGHT_GIT_COMMIT: ${{ github.sha }}
+          LIGHT_RUN_ID: ${{ github.run_id }}
+          LIGHT_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p automation-output/light
+          SOURCE_EXPORT=$(find "$RUNNER_TEMP/candidate-source" -type f -name export.json -print -quit)
+          SOURCE_META=$(find "$RUNNER_TEMP/candidate-source" -type f -name meta.json -print -quit)
+          test -n "$SOURCE_EXPORT" && test -n "$SOURCE_META"
+          python -B tools/legado_light.py validate \
+            --base-dir . \
+            --base-snapshot "$FULL_SNAPSHOT" \
+            --source-export "$SOURCE_EXPORT" \
+            --source-meta "$SOURCE_META" \
+            --kind daily \
+            --collection daily_extended \
+            --output-dir automation-output/light \
+            --upstream-commit "$LIGHT_UPSTREAM_COMMIT" \
+            --git-commit "$LIGHT_GIT_COMMIT" \
+            --run-id "$LIGHT_RUN_ID" \
+            --run-attempt "$LIGHT_RUN_ATTEMPT" \
+            --seed 20261224 \
+            --workers 8 \
+            --timeout 4 \
+            --max-retries 1 \
+            --host-min-interval 0.5
+      - name: Upload sanitized lightweight validation artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily
+          path: |
+            automation-output/light/light-plan.json
+            automation-output/light/light-results.json
+            automation-output/light/light-gate.json
+            automation-output/light/light-report.json
+            automation-output/light/light-report.md
+            automation-output/light/candidate-manifest.json
+          if-no-files-found: warn
+          retention-days: 7
 
   publish:
     name: Publish verified files to default branch (minimal write permission)
@@ -680,8 +533,6 @@ jobs:
       - plan
       - prepare-daily-candidates
       - full-validation
-      - daily-candidates-validation
-      - legacy-full-validation
       - weekly-incremental
       - monthly-history
     if: |
@@ -690,12 +541,7 @@ jobs:
       github.event_name == 'schedule' &&
       needs.plan.result == 'success' &&
       needs.prepare-daily-candidates.result == 'success' &&
-      (
-        (vars.LEGADO_SHARDING_ENABLED == '0' && needs['legacy-full-validation'].result == 'success') ||
-        (vars.LEGADO_SHARDING_ENABLED != '0' &&
-         needs.full-validation.result == 'success' &&
-         (needs.daily-candidates-validation.result == 'success' || needs.daily-candidates-validation.result == 'skipped'))
-      ) &&
+      needs.full-validation.result == 'success' &&
       (needs.weekly-incremental.result == 'success' || needs.weekly-incremental.result == 'skipped') &&
       (needs.monthly-history.result == 'success' || needs.monthly-history.result == 'skipped')
     permissions:
@@ -720,17 +566,11 @@ jobs:
         with:
           name: legado-daily-candidates-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/daily-candidates-download
-      - name: Download sanitized daily full validation results (single official-engine run)
+      - name: Download sanitized engine-less lightweight validation artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily
+          name: legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily
           path: ${{ runner.temp }}/full-download
-      - name: Download sanitized candidate-only validation results
-        if: needs.prepare-daily-candidates.outputs.candidate_count != '0' && vars.LEGADO_SHARDING_ENABLED != '0'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: legado-full-${{ github.run_id }}-${{ github.run_attempt }}-daily-candidates
-          path: ${{ runner.temp }}/full-candidate-download
       - name: Download fixed-whitelist weekly candidate if due
         if: needs.plan.outputs.has_weekly == 'true' && needs.weekly-incremental.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -741,8 +581,6 @@ jobs:
         env:
           HAS_WEEKLY: ${{ needs.plan.outputs.has_weekly }}
           WEEKLY_RESULT: ${{ needs.weekly-incremental.result }}
-          CANDIDATE_COUNT: ${{ needs.prepare-daily-candidates.outputs.candidate_count }}
-          CANDIDATE_RESULT: ${{ needs.daily-candidates-validation.result }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin main
@@ -751,67 +589,30 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GIT_SHA"
           BASE_FILE_SHA=$(python -B tools/legado_automation.py snapshot-sha --base-dir .)
           test -n "$BASE_FILE_SHA"
-          RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name full-results.json -print -quit)
-          GATE=$(find "$RUNNER_TEMP/full-download" -type f -name full-gate.json -print -quit)
+          RESULTS=$(find "$RUNNER_TEMP/full-download" -type f -name light-results.json -print -quit)
+          GATE=$(find "$RUNNER_TEMP/full-download" -type f -name light-gate.json -print -quit)
+          CAND_MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
           EXPORT=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name export.json -print -quit)
           META=$(find "$RUNNER_TEMP/daily-candidates-download" -type f -name meta.json -print -quit)
-          for required in RESULTS GATE EXPORT META; do
+          for required in RESULTS GATE CAND_MANIFEST EXPORT META; do
             if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
           done
-          if [ -z "${CANDIDATE_COUNT:-}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: CANDIDATE_COUNT" >&2; exit 1; fi
           rm -rf "$RUNNER_TEMP/publish-prepared"
-          if [ "${{ vars.LEGADO_SHARDING_ENABLED }}" = "0" ]; then
-            # Rollback path: one legacy extended run already contains base plus
-            # the selected candidates; keep the pre-sharding single-package call.
-            LEGACY_MANIFEST=$(find "$RUNNER_TEMP/full-download" -type f -name candidate-manifest.json -print -quit)
-            if [ -z "$LEGACY_MANIFEST" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: LEGACY_MANIFEST" >&2; exit 1; fi
-            python -B tools/legado_automation.py publish-prepare \
-              --base-dir . \
-              --out-dir "$RUNNER_TEMP/publish-prepared" \
-              --expected-base-sha "$BASE_FILE_SHA" \
-              --expected-run-id "${{ github.run_id }}" \
-              --expected-run-attempt "${{ github.run_attempt }}" \
-              --expected-git-commit "$GIT_SHA" \
-              --candidate-results "$RESULTS" \
-              --candidate-gate "$GATE" \
-              --candidate-manifest "$LEGACY_MANIFEST" \
-              --candidate-source-export "$EXPORT" \
-              --candidate-source-meta "$META" \
-              --candidate-kind daily
-          elif [ "$CANDIDATE_COUNT" = "0" ]; then
-            python -B tools/legado_automation.py publish-prepare \
-              --base-dir . \
-              --out-dir "$RUNNER_TEMP/publish-prepared" \
-              --expected-base-sha "$BASE_FILE_SHA" \
-              --expected-run-id "${{ github.run_id }}" \
-              --expected-run-attempt "${{ github.run_attempt }}" \
-              --expected-git-commit "$GIT_SHA" \
-              --results "$RESULTS" \
-              --gate "$GATE"
-          else
-            test "$CANDIDATE_RESULT" = "success"
-            CAND_RESULTS=$(find "$RUNNER_TEMP/full-candidate-download" -type f -name full-results.json -print -quit)
-            CAND_GATE=$(find "$RUNNER_TEMP/full-candidate-download" -type f -name full-gate.json -print -quit)
-            CAND_MANIFEST=$(find "$RUNNER_TEMP/full-candidate-download" -type f -name candidate-manifest.json -print -quit)
-            for required in CAND_RESULTS CAND_GATE CAND_MANIFEST; do
-              if [ -z "${!required}" ]; then echo "PUBLISH_EXPECTED_ARTIFACT_MISSING: $required" >&2; exit 1; fi
-            done
-            python -B tools/legado_automation.py publish-prepare \
-              --base-dir . \
-              --out-dir "$RUNNER_TEMP/publish-prepared" \
-              --expected-base-sha "$BASE_FILE_SHA" \
-              --expected-run-id "${{ github.run_id }}" \
-              --expected-run-attempt "${{ github.run_attempt }}" \
-              --expected-git-commit "$GIT_SHA" \
-              --results "$RESULTS" \
-              --gate "$GATE" \
-              --candidate-results "$CAND_RESULTS" \
-              --candidate-gate "$CAND_GATE" \
-              --candidate-manifest "$CAND_MANIFEST" \
-              --candidate-source-export "$EXPORT" \
-              --candidate-source-meta "$META" \
-              --candidate-kind daily
-          fi
+          python -B tools/legado_automation.py publish-prepare \
+            --base-dir . \
+            --out-dir "$RUNNER_TEMP/publish-prepared" \
+            --expected-base-sha "$BASE_FILE_SHA" \
+            --expected-run-id "${{ github.run_id }}" \
+            --expected-run-attempt "${{ github.run_attempt }}" \
+            --expected-git-commit "$GIT_SHA" \
+            --results "$RESULTS" \
+            --gate "$GATE" \
+            --candidate-results "$RESULTS" \
+            --candidate-gate "$GATE" \
+            --candidate-manifest "$CAND_MANIFEST" \
+            --candidate-source-export "$EXPORT" \
+            --candidate-source-meta "$META" \
+            --candidate-kind daily
           python -B tools/legado_automation.py publish-apply --prepared-dir "$RUNNER_TEMP/publish-prepared" --base-dir .
           if [ "$HAS_WEEKLY" = "true" ] && [ "$WEEKLY_RESULT" = "success" ]; then
             rm -rf "$RUNNER_TEMP/weekly-normalized"
@@ -846,7 +647,7 @@ jobs:
             --base-dir . \
             --output "$RUNNER_TEMP/full-artifacts.json"
           python -B tools/check_output.py
-          python -B -m unittest tests.test_legado_automation tests.test_legado_full tests.test_legado_candidates -v
+          python -B -m unittest tests.test_legado_automation tests.test_legado_light tests.test_legado_candidates tests.test_legado_full -v
           : > "$RUNNER_TEMP/changed-files.txt"
           mapfile -t CHANGED < <(git status --porcelain=v1 -uall | cut -c4- | sed '/^$/d')
           ARGS=(

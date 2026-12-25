@@ -337,171 +337,48 @@ class WorkflowShardingContractTests(unittest.TestCase):
         auto_text = (ROOT / ".github/workflows/legado-automation.yml").read_text("utf-8")
         full_text = (ROOT / ".github/workflows/legado-full.yml").read_text("utf-8")
         script = (ROOT / "ci/md3-pilot/run-emulator-pilot.sh").read_text("utf-8")
-        # Base validation no longer waits for weekly/monthly candidate prep.
-        full_job = auto_text.split("  full-validation:\n", 1)[1].split(
-            "  daily-candidates-validation:\n", 1
-        )[0]
-        self.assertNotIn("prepare-daily-candidates", full_job)
-        self.assertIn("needs:\n      - plan", full_job)
-        candidate_job = auto_text.split("  daily-candidates-validation:\n", 1)[1].split(
-            "  publish:\n", 1
-        )[0]
-        self.assertIn("prepare-daily-candidates.result == 'success'", candidate_job)
-        self.assertIn("candidate_count != '0'", candidate_job)
-        self.assertIn("snapshot_mode: candidates_only", candidate_job)
-        self.assertIn("artifact_suffix: -daily-candidates", candidate_job)
-        # Candidate-only emulator shards wait for the base validation job to
-        # succeed, keeping concurrent production shards within one 5-shard
-        # matrix while base still runs in parallel with weekly/monthly prep.
-        self.assertIn("      - full-validation\n", candidate_job)
-        self.assertIn("needs.full-validation.result == 'success'", candidate_job)
-        self.assertNotIn("needs.prepare-daily-candidates", full_job)
-        self.assertNotIn("needs.full-validation.result", full_job)
-        legacy_job = auto_text.split("  legacy-full-validation:\n", 1)[1].split(
-            "  publish:\n", 1
-        )[0]
-        self.assertIn("vars.LEGADO_SHARDING_ENABLED == '0'", legacy_job)
-        self.assertIn("needs:\n      - plan\n      - prepare-daily-candidates", legacy_job)
-        self.assertIn("needs.prepare-daily-candidates.result == 'success'", legacy_job)
-        self.assertIn("snapshot_mode: extended", legacy_job)
-        self.assertIn("candidate_artifact: legado-daily-candidates", legacy_job)
-        self.assertIn("artifact_suffix: -daily\n", legacy_job)
-        self.assertIn("vars.LEGADO_SHARDING_ENABLED != '0'", full_job)
-        self.assertIn("vars.LEGADO_SHARDING_ENABLED != '0'", candidate_job)
+        # Production daily validation is one engine-less lightweight job after
+        # same-day weekly/monthly candidate merge and dedupe.  The historical
+        # official engine flow is never called or dual-run.
+        full_job = auto_text.split("  full-validation:\n", 1)[1].split("  publish:\n", 1)[0]
+        self.assertNotIn("uses: ./.github/workflows/legado-full.yml", auto_text)
+        self.assertNotIn("apk-prepare", auto_text)
+        self.assertNotIn("daily-candidates-validation", auto_text)
+        self.assertNotIn("legacy-full-validation", auto_text)
+        self.assertIn("needs:\n      - plan\n      - prepare-daily-candidates", full_job)
+        self.assertIn("needs.prepare-daily-candidates.result == 'success'", full_job)
+        self.assertIn("tools/legado_light.py validate", full_job)
+        self.assertIn("--collection daily_extended", full_job)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", full_job)
+        self.assertIn("light-results.json", full_job)
+        self.assertIn("light-gate.json", full_job)
+        self.assertIn("candidate-manifest.json", full_job)
+        self.assertIn("if: always()", full_job)
+        for forbidden in ("run-emulator-pilot.sh", "source-browser-test", "setup-java",
+                          "LegadoParser", "uses: ./.github/workflows/legado-full.yml"):
+            self.assertNotIn(forbidden, full_job)
         publish = auto_text.split("  publish:\n", 1)[1]
-        self.assertIn("daily-candidates-validation.result == 'success'", publish)
-        self.assertIn("legacy-full-validation'].result == 'success'", publish)
-        self.assertIn("LEGACY_MANIFEST", publish)
-        self.assertIn("CANDIDATE_COUNT", publish)
-        self.assertIn("--candidate-results \"$CAND_RESULTS\"", publish)
+        self.assertIn("needs.full-validation.result == 'success'", publish)
+        self.assertIn("PUBLISH_EXPECTED_ARTIFACT_MISSING", publish)
+        self.assertIn("CAND_MANIFEST", publish)
+        self.assertIn("--results \"$RESULTS\"", publish)
+        self.assertIn("--gate \"$GATE\"", publish)
+        self.assertIn("--candidate-manifest \"$CAND_MANIFEST\"", publish)
         self.assertIn("--candidate-kind daily", publish)
-        # Sharded weekly job passes 6 collect + 6 prescreen shards and rollback variable.
+        self.assertNotIn("CANDIDATE_COUNT", publish)
+        self.assertNotIn("--candidate-results \"$CAND_RESULTS\"", publish)
+        # Sharded weekly job still passes 6 collect + 6 prescreen shards.
         weekly = auto_text.split("  weekly-incremental:\n", 1)[1].split("  monthly-history:\n", 1)[0]
         self.assertIn("--web-shards \"$WEEKLY_WEB_SHARDS\"", weekly)
         self.assertIn("--verify-shards \"$WEEKLY_VERIFY_SHARDS\"", weekly)
-        self.assertIn("vars.LEGADO_WEEKLY_SHARDS || '6'", weekly)
-        self.assertIn("--max-total-concurrency \"$WEEKLY_MAX_TOTAL_CONCURRENCY\"", weekly)
-        # Full workflow sharded jobs: one plan/context freeze, one APK prepare,
-        # bounded matrix shards, strict aggregate; legacy job is the rollback.
-        self.assertIn("if: vars.LEGADO_SHARDING_ENABLED == '0'", full_text)
-        self.assertIn("if: vars.LEGADO_SHARDING_ENABLED != '0'", full_text)
-        self.assertIn("matrix: ${{ fromJson(needs.shard-plan.outputs.matrix) }}", full_text)
-        self.assertIn("legado_full.py shards", full_text)
-        self.assertIn("freeze-context", full_text)
-        self.assertIn("snapshot_mode:", full_text)
-        shard_job = full_text.split("  android-shard:\n", 1)[1].split("  aggregate:\n", 1)[0]
-        self.assertIn("md3_apk_cache.py verify-pair", shard_job)
-        self.assertIn("FULL_SHARD_MODE: \"1\"", shard_job)
-        self.assertIn("FULL_SHARD_ID: ${{ matrix.shard_id }}", shard_job)
-        self.assertIn("FULL_BATCHES: ${{ matrix.batches }}", shard_job)
-        self.assertNotIn("unittest discover", shard_job)
-        self.assertNotIn("check_output.py", shard_job)
-        agg_job = full_text.split("  aggregate:\n", 1)[1]
-        self.assertIn("legado_full.py verify-shards", agg_job)
-        self.assertIn("--shards-dir pilot-output/shard-docs", agg_job)
-        self.assertIn("--context pilot-output/full-freeze-context.json", agg_job)
-        self.assertIn("legado_full.py aggregate", agg_job)
-        self.assertIn("needs:\n      - shard-plan\n      - apk-prepare\n      - android-shard", agg_job)
-        self.assertIn("legado-full-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}", agg_job)
-        # Emulator script shard mode: validates explicit ownership, skips central
-        # aggregate/merge, emits sanitized shard document for strict central merge.
+        # Historical engine workflow/script remain reference-only, not auto-triggered.
+        self.assertIn("历史对照", full_text)
+        self.assertNotIn("\n  push:\n", full_text)
+        self.assertIn("workflow_call:", full_text)
+        for marker in ("shard-plan:", "apk-prepare:", "android-shard:", "aggregate:"):
+            self.assertIn(marker, full_text)
         self.assertIn('FULL_SHARD_MODE="${FULL_SHARD_MODE:-0}"', script)
-        self.assertIn("Shard mode requires explicit FULL_BATCHES ownership", script)
-        self.assertIn('if [ "$FULL_SHARD_MODE" = "1" ]; then', script)
-        self.assertIn('"kind": "legado-full-shard"', script)
-        self.assertIn("SHARD_APK_NOT_VERIFIED", script)
-        self.assertIn("FULL_APK_MANIFEST_SHA256", script)
-        # Candidate snapshots use a workspace-relative path; the script accepts
-        # both absolute and workspace-relative arguments without double-joining.
-        self.assertNotIn("$RUNNER_TEMP/candidate-snapshot.json", full_text)
-        self.assertIn("SNAPSHOT=\"pilot-output/candidate-snapshot.json\"", full_text)
-        self.assertIn("CANDIDATE_SNAPSHOT_DIGEST_MISMATCH", full_text)
-        self.assertIn('case "$FULL_SNAPSHOT_REL" in', script)
-        self.assertIn("/*|[A-Za-z]:/*)", script)
-        # Raw snapshot rules are never upload paths in any full-workflow job.
-        for upload_block in full_text.split("uses: actions/upload-artifact@")[1:]:
-            paths = upload_block.split("path: |", 1)[1].split("if-no-files-found", 1)[0]
-            self.assertNotIn("candidate-snapshot", paths)
-            self.assertNotIn("legado-free-text-sources.json", paths)
-        # Production prepares exactly one shared APK pair in parallel with
-        # collection and passes the same artifact/key/manifest digest to both
-        # base and candidate validation groups; trial stays self-prepared.
-        trial_text = (ROOT / ".github/workflows/legado-automation-trial.yml").read_text("utf-8")
-        self.assertNotIn("apk_pair_artifact", trial_text)
-        apk_job = auto_text.split("  apk-prepare:\n", 1)[1].split("  weekly-incremental:\n", 1)[0]
-        self.assertIn("needs: plan", apk_job)
-        self.assertIn("vars.LEGADO_SHARDING_ENABLED != '0'", apk_job)
-        self.assertEqual(apk_job.count("name: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}"), 1)
-        self.assertIn("apk_manifest_sha256: ${{ steps.manifest-sha.outputs.sha256 }}", apk_job)
-        self.assertIn("apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}", full_job)
-        self.assertIn("apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}", full_job)
-        self.assertIn("apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}", candidate_job)
-        self.assertIn("apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}", candidate_job)
-        self.assertIn("if: vars.LEGADO_SHARDING_ENABLED != '0' && inputs.apk_pair_artifact == ''", full_text)
-        self.assertIn("APK_PAIR_MANIFEST_DIGEST_MISMATCH", shard_job)
-        self.assertIn("APK_PAIR_MANIFEST_DIGEST_MISMATCH", agg_job)
-        # Resume parameters are guarded first in sharded plan; batch_ids select
-        # an exact validated set; prior balanced plan/freeze context are checked.
-        shard_plan = full_text.split("  shard-plan:\n", 1)[1].split("  apk-prepare:\n", 1)[0]
-        self.assertLess(shard_plan.index("id: resume-input-guard"),
-                        shard_plan.index("actions/checkout@"))
-        self.assertIn("Verify trusted prior full run metadata before any sharded resume download", shard_plan)
-        self.assertIn("Download prior sharded full artifact after metadata verification", shard_plan)
-        self.assertIn("prepare-shard-resume", shard_plan)
-        self.assertIn("--select \"$FULL_BATCHES\"", shard_plan)
-        self.assertIn("FULL_RESUME_DIR", shard_job)
-        self.assertNotIn("Download shard_01 artifact", agg_job)
-        self.assertNotIn("Download shard_05 artifact", agg_job)
-        self.assertIn("legado_full.py download-shards", agg_job)
-        self.assertIn("--frozen-shards pilot-output/full-shards.json", agg_job)
-        self.assertIn("--destination \"$RUNNER_TEMP/shards\"", agg_job)
-        self.assertIn("legado_full.py stage-shards", agg_job)
-        self.assertIn("--resume-batch-dir pilot-output/resume-batches/full-batches", agg_job)
-        self.assertIn("VERIFY_RC=0", agg_job)
-        self.assertIn("|| VERIFY_RC=$?", agg_job)
-        self.assertIn("AGGREGATE_RC=0", agg_job)
-        self.assertIn("|| AGGREGATE_RC=$?", agg_job)
-        self.assertIn("SHARD_VERIFICATION_OR_AGGREGATION_FAILED", agg_job)
-        self.assertIn("--shards-manifest pilot-output/full-shards.json", agg_job)
-        self.assertIn("--frozen-shards pilot-output/full-shards.json", agg_job)
-        self.assertIn("--apk-manifest-sha256", agg_job)
-        # Production candidate-only new runs are accepted only with the exact
-        # suffix/mode/no-resume combination; wrong mode/suffix and resume conflict
-        # are rejected at the earliest guard.
-        self.assertIn("-daily-candidates) RESUME_MODE=production; EXPECTED_SUFFIX=-daily-candidates; EXPECTED_SNAPSHOT=candidates_only ;;", full_text)
-        self.assertIn("RESUME_SNAPSHOT_MODE_MISMATCH", full_text)
-        self.assertIn("RESUME_DAILY_CANDIDATES_FORBIDDEN", full_text)
-        self.assertIn("DAILY_CANDIDATES_KIND_INVALID", full_text)
-        self.assertIn("DAILY_CANDIDATES_ARTIFACT_REQUIRED", full_text)
-        # Branch/event protection covers default sharded mode before plan and
-        # both prepare/plan jobs; APK failure and plan failure block downstream.
-        self.assertIn("Verify dedicated full validation ref", full_text)
-        self.assertGreaterEqual(full_text.count("Verify dedicated full validation ref"), 3)
-        sp = full_text.split("  shard-plan:\n", 1)[1].split("  apk-prepare:\n", 1)[0]
-        self.assertLess(sp.index("Verify dedicated full validation ref"),
-                        sp.index("tools/legado_full.py plan"))
-        self.assertLess(sp.index("Verify dedicated full validation ref"),
-                        sp.index("actions/checkout@"))
-        apk = full_text.split("  apk-prepare:\n", 1)[1].split("  android-shard:\n", 1)[0]
-        self.assertLess(apk.index("Verify dedicated full validation ref"),
-                        apk.index("actions/checkout@"))
-        self.assertIn("needs.shard-plan.result == 'success'", shard_job)
-        self.assertIn("needs.apk-prepare.result == 'success'", full_job)
-        self.assertIn("needs.apk-prepare.result == 'success'", candidate_job)
-        self.assertIn("group: legado-full-${{ github.ref }}-${{ inputs.artifact_suffix || '' }}", full_text)
-        self.assertIn("cancel-in-progress: false", full_text.split("\njobs:\n", 1)[0])
-        # Balanced prior plans stay equal to the fresh plan; trusted legacy fixed
-        # plans are adopted before freeze and missing-only shard selection.
-        self.assertLess(sp.index("Adopt trusted legacy fixed resume plan before freezing context"),
-                        sp.index("id: freeze"))
-        self.assertLess(sp.index("id: freeze"), sp.index("id: resume-shard"))
-        self.assertLess(sp.index("id: resume-shard"), sp.index("id: shards"))
-        self.assertIn("adopt-legacy-plan", sp)
-        self.assertIn("resume-plan-mode", sp)
-        self.assertIn("case \"$PLAN_MODE\" in", sp)
-        self.assertNotIn("if find \"$RUNNER_TEMP/resume-full\" -type f -name full-freeze-context.json", sp)
-        self.assertIn("RESUME_SHARD_NO_MISSING_BATCHES", sp)
-        self.assertIn("--github-output \"$GITHUB_OUTPUT\"", sp)
+        self.assertIn('if [ "$FULL_SHARD_MODE" = "1" ]', script)
         # Zero candidate count is never inferred from a failed parse.
         count_step = auto_text.split("Read daily candidate count for split validation", 1)[1].split(
             "Upload one combined daily candidate source", 1
@@ -591,111 +468,85 @@ class WorkflowShardingContractTests(unittest.TestCase):
 
         self.assertTrue(all(visit(name) for name in graph))
         full_block = blocks["full-validation"]
-        candidate_block = blocks["daily-candidates-validation"]
-        legacy_block = blocks["legacy-full-validation"]
         publish_block = blocks["publish"]
-        self.assertEqual(job_needs(full_block), ["plan", "apk-prepare"])
-        self.assertIn("full-validation", job_needs(candidate_block))
-        self.assertIn("prepare-daily-candidates", job_needs(candidate_block))
-        self.assertNotIn("full-validation", job_needs(blocks["prepare-daily-candidates"]))
-        self.assertNotIn("daily-candidates-validation", job_needs(full_block))
-        self.assertNotIn("full-validation", job_needs(legacy_block))
-
+        prepare_block = blocks["prepare-daily-candidates"]
+        self.assertEqual(job_needs(full_block), ["plan", "prepare-daily-candidates"])
+        self.assertIn("weekly-incremental", job_needs(prepare_block))
+        self.assertIn("monthly-history", job_needs(prepare_block))
+        self.assertEqual(
+            job_needs(publish_block),
+            ["plan", "prepare-daily-candidates", "full-validation",
+             "weekly-incremental", "monthly-history"],
+        )
+        self.assertNotIn("full-validation", job_needs(prepare_block))
         full_if = job_if(full_block)
-        candidate_if = job_if(candidate_block)
-        legacy_if = job_if(legacy_block)
         publish_if = job_if(publish_block)
         main_gh = {"ref": "refs/heads/main", "event_name": "schedule"}
-        enabled = {"LEGADO_SHARDING_ENABLED": "1"}
-        disabled = {"LEGADO_SHARDING_ENABLED": "0"}
         base_results = {
             "plan": "success", "prepare-daily-candidates": "success",
-            "apk-prepare": "success", "full-validation": "success",
-            "daily-candidates-validation": "success",
-            "legacy-full-validation": "skipped",
+            "full-validation": "success",
             "weekly-incremental": "skipped", "monthly-history": "skipped",
         }
-        large_outputs = {
-            "plan": {"has_full": "true"},
-            "prepare-daily-candidates": {"candidate_count": "150"},
-        }
-        # Base starts as soon as plan/APK are ready, independent of collection.
+        outputs = {"plan": {"has_full": "true"}}
         self.assertTrue(evaluate(
-            full_if,
-            results={"plan": "success", "apk-prepare": "success"},
-            outputs={"plan": {"has_full": "true"}}, variables=enabled, github=main_gh,
-        ))
-        # Large candidate batch: candidate validation only after base success.
-        self.assertTrue(evaluate(
-            candidate_if, results=base_results, outputs=large_outputs,
-            variables=enabled, github=main_gh,
-        ))
-        # Base failure blocks candidate validation even with always(), and blocks publish.
-        failed_base = dict(base_results, **{"full-validation": "failure"})
-        self.assertFalse(evaluate(
-            candidate_if, results=failed_base, outputs=large_outputs,
-            variables=enabled, github=main_gh,
+            full_if, results={"plan": "success", "prepare-daily-candidates": "success"},
+            outputs=outputs, github=main_gh,
         ))
         self.assertFalse(evaluate(
+            full_if, results={"plan": "failure", "prepare-daily-candidates": "success"},
+            outputs=outputs, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            full_if, results={"plan": "success", "prepare-daily-candidates": "failure"},
+            outputs=outputs, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            full_if, results={"plan": "success", "prepare-daily-candidates": "success"},
+            outputs={"plan": {"has_full": "false"}}, github=main_gh,
+        ))
+        self.assertTrue(evaluate(
+            publish_if, results=base_results, outputs=outputs, github=main_gh,
+        ))
+        self.assertTrue(evaluate(
             publish_if,
-            results=dict(failed_base, **{"daily-candidates-validation": "success"}),
-            outputs=large_outputs, variables=enabled, github=main_gh,
+            results=dict(base_results, **{"weekly-incremental": "success",
+                                         "monthly-history": "success"}),
+            outputs=outputs, github=main_gh,
         ))
         self.assertFalse(evaluate(
-            publish_if,
-            results=dict(failed_base, **{"daily-candidates-validation": "skipped"}),
-            outputs=large_outputs, variables=enabled, github=main_gh,
-        ))
-        # Zero new candidates: skip candidate-only validation, base still publishes.
-        zero_results = dict(base_results, **{"daily-candidates-validation": "skipped"})
-        zero_outputs = {
-            "plan": {"has_full": "true"},
-            "prepare-daily-candidates": {"candidate_count": "0"},
-        }
-        self.assertFalse(evaluate(
-            candidate_if, results=base_results, outputs=zero_outputs,
-            variables=enabled, github=main_gh,
-        ))
-        self.assertTrue(evaluate(
-            publish_if, results=zero_results, outputs=zero_outputs,
-            variables=enabled, github=main_gh,
-        ))
-        # Sharding-off rollback uses legacy single validation, never candidate split.
-        off_results = {
-            "plan": "success", "prepare-daily-candidates": "success",
-            "legacy-full-validation": "success", "full-validation": "skipped",
-            "daily-candidates-validation": "skipped",
-            "weekly-incremental": "skipped", "monthly-history": "skipped",
-        }
-        self.assertFalse(evaluate(
-            full_if, results={"plan": "success", "apk-prepare": "success"},
-            outputs=large_outputs, variables=disabled, github=main_gh,
+            publish_if, results=dict(base_results, **{"full-validation": "failure"}),
+            outputs=outputs, github=main_gh,
         ))
         self.assertFalse(evaluate(
-            candidate_if, results=base_results, outputs=large_outputs,
-            variables=disabled, github=main_gh,
+            publish_if, results=dict(base_results, **{"prepare-daily-candidates": "failure"}),
+            outputs=outputs, github=main_gh,
         ))
-        self.assertTrue(evaluate(
-            legacy_if,
-            results={"plan": "success", "prepare-daily-candidates": "success"},
-            outputs=large_outputs, variables=disabled, github=main_gh,
+        self.assertFalse(evaluate(
+            publish_if, results=dict(base_results, **{"plan": "failure"}),
+            outputs=outputs, github=main_gh,
         ))
-        self.assertTrue(evaluate(
-            publish_if, results=off_results, outputs=large_outputs,
-            variables=disabled, github=main_gh,
+        self.assertFalse(evaluate(
+            publish_if, results=dict(base_results, **{"weekly-incremental": "failure"}),
+            outputs=outputs, github=main_gh,
         ))
-        # Candidate validation reuses the single shared APK artifact/key/digest.
-        self.assertIn(
-            "apk_pair_artifact: legado-apk-pair-${{ github.run_id }}-${{ github.run_attempt }}",
-            candidate_block,
-        )
-        self.assertIn("apk_key: ${{ needs.apk-prepare.outputs.apk_key }}", candidate_block)
-        self.assertIn(
-            "apk_manifest_sha256: ${{ needs.apk-prepare.outputs.apk_manifest_sha256 }}",
-            candidate_block,
-        )
-        self.assertNotIn("actions/cache", candidate_block)
-        self.assertNotIn("md3_apk_cache.py stage", candidate_block)
+        self.assertFalse(evaluate(
+            publish_if, results=dict(base_results, **{"monthly-history": "failure"}),
+            outputs=outputs, github=main_gh,
+        ))
+        self.assertFalse(evaluate(
+            publish_if, results=base_results, outputs=outputs,
+            github={"ref": "refs/heads/other", "event_name": "schedule"},
+        ))
+        self.assertFalse(evaluate(
+            publish_if, results=base_results, outputs=outputs,
+            github={"ref": "refs/heads/main", "event_name": "workflow_dispatch"},
+        ))
+        self.assertIn("tools/legado_light.py validate", full_block)
+        self.assertIn("legado-light-${{ github.run_id }}-${{ github.run_attempt }}-daily", full_block)
+        self.assertIn("if: always()", full_block)
+        self.assertNotIn("uses: ./.github/workflows/legado-full.yml", full_block)
+        self.assertNotIn("setup-java", full_block)
+        self.assertNotIn("run-emulator-pilot.sh", full_block)
 
     def test_ref_event_guard_executes_before_work_and_rejects_unsupported_branch_events(self):
         full_text = (ROOT / ".github/workflows/legado-full.yml").read_text("utf-8")

@@ -410,6 +410,24 @@ def prepare_publish_candidate(
     if not isinstance(snapshot, list):
         raise ValueError("FULL_SNAPSHOT_NOT_ARRAY")
 
+    if results_path is not None and Path(results_path).is_file():
+        try:
+            _raw_results = json.loads(Path(results_path).read_text("utf-8"))
+        except (OSError, ValueError):
+            _raw_results = None
+        if isinstance(_raw_results, dict) and _raw_results.get("kind") == "legado-light-results":
+            import legado_light  # local import avoids an import cycle at start-up
+            if gate_path is None or not Path(gate_path).is_file():
+                raise ValueError("LIGHT_GATE_MISSING")
+            return legado_light.prepare_light_publish(
+                base_dir, results_path, gate_path, out_dir,
+                candidate_packages=candidate_packages,
+                expected_base_sha=expected_base_sha,
+                expected_run_id=expected_run_id,
+                expected_run_attempt=expected_run_attempt,
+                expected_git_commit=expected_git_commit,
+            )
+
     candidate_summary = None
     if candidate_packages:
         if len(candidate_packages) != 1:
@@ -746,6 +764,21 @@ def strict_web_candidates(base_dir: Path) -> dict[str, Any]:
             reason = "SITE_OR_ENDPOINT_CONFLICT"
         elif excluded(source, item) or apply_filter(source, item).get("action") != "keep":
             reason = "FEMALE_OR_NON_TEXT_FILTER"
+        elif isinstance(evidence.get("sampling"), dict) and evidence["sampling"].get("mode") == "random_one":
+            sampling = evidence["sampling"]
+            idx = sampling.get("index")
+            chapter_count = sampling.get("chapter_count")
+            if (
+                not sampling.get("seed") or len(samples) < 1
+                or not all(sample.get("ok") for sample in samples)
+                or len(indices) < 1 or indices[0] != idx
+                or not isinstance(idx, int) or isinstance(idx, bool)
+                or not isinstance(chapter_count, int) or isinstance(chapter_count, bool)
+                or chapter_count < 1 or not 0 <= idx < chapter_count
+                or not samples[0].get("sha256")
+                or not (samples[0].get("final_url_sha256") or samples[0].get("final_url"))
+            ):
+                reason = "RANDOM_CHAPTER_EVIDENCE_NOT_OK"
         elif len(samples) < 2 or not all(sample.get("ok") for sample in samples):
             reason = "READING_SAMPLES_NOT_OK"
         elif len(indices) < 2 or indices[-1] <= indices[0]:

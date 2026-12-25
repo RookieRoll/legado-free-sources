@@ -501,7 +501,7 @@ def classify_content(text: str, min_chars: int = 300, min_cjk: int = 80) -> dict
 
 
 def select_sample_indices(chapter_count: int) -> list[int]:
-    """Choose an early chapter and a late chapter near the end of TOC."""
+    """Legacy standard: choose an early chapter and a late chapter near the end."""
     if chapter_count <= 0:
         return []
     if chapter_count == 1:
@@ -513,6 +513,21 @@ def select_sample_indices(chapter_count: int) -> list[int]:
     if late <= early:
         late = chapter_count - 1
     return [early, late]
+
+
+def select_random_chapter_index(chapter_count: int, seed: str, source_key: str) -> int:
+    """New lightweight standard: one reproducible random chapter per source.
+
+    The index depends only on the frozen seed, the source key and the TOC
+    chapter count, so replays of the same snapshot select the same chapter.
+    No untrusted source code is executed.
+    """
+    if chapter_count <= 0:
+        return -1
+    if chapter_count == 1:
+        return 0
+    key = hashlib.sha256(f"{seed}|{source_key}".encode("utf-8")).hexdigest()
+    return int(key[:16], 16) % int(chapter_count)
 
 
 # ---------------- source verifier ----------------
@@ -531,6 +546,8 @@ class VerifyConfig:
     max_search_keywords: int = 2
     failure_threshold: int = 3
     failure_cooldown: float = 60.0
+    sampling_mode: str = "legacy_early_late"
+    sampling_seed: str = "20261224"
 
 
 def _extract_header_field(source: dict) -> dict:
@@ -1058,7 +1075,31 @@ class Verifier:
                           "pages": pages, **verdict}
 
         try:
-            indices = select_sample_indices(len(chapters))
+            if self.config.sampling_mode == "random_one":
+                source_key = hashlib.sha256(
+                    f"{base_url}|{name}".encode("utf-8")
+                ).hexdigest()
+                sampled = select_random_chapter_index(
+                    len(chapters), self.config.sampling_seed, source_key
+                )
+                indices = [sampled] if sampled >= 0 else []
+                result["evidence"]["sampling"] = {
+                    "mode": "random_one",
+                    "seed": self.config.sampling_seed,
+                    "source_key_sha256": source_key,
+                    "chapter_count": len(chapters),
+                    "index": sampled,
+                    "algorithm": "sha256(seed|source_key_sha256) mod chapter_count",
+                }
+                result["evidence"]["checks"] = {
+                    "network": "ok",
+                    "search": result["steps"].get("search", {}).get("status")
+                    or result["steps"].get("explore", {}).get("status") or "ok",
+                    "detail": "ok",
+                    "toc": "ok",
+                }
+            else:
+                indices = select_sample_indices(len(chapters))
             for idx in indices:
                 ch = chapters[idx]
                 _text, sample_ev = fetch_chapter(ch)
@@ -1071,6 +1112,8 @@ class Verifier:
                 if not sample_ev.get("ok"):
                     result["evidence"]["samples"] = samples
                     result["evidence"]["sampled_indices"] = indices[:len(samples)]
+                    if self.config.sampling_mode == "random_one":
+                        result["evidence"].setdefault("checks", {})["content"] = "failed"
                     _attach_step(result, "content", {
                         "status": "failed", "chapter_index": idx,
                         "http_status": sample_ev.get("http_status"),
@@ -1082,6 +1125,8 @@ class Verifier:
                                   sample_ev.get("error") or "chapter fetch failed")
             result["evidence"]["samples"] = samples
             result["evidence"]["sampled_indices"] = indices
+            if self.config.sampling_mode == "random_one":
+                result["evidence"].setdefault("checks", {})["content"] = "ok"
             _attach_step(result, "content", {
                 "status": "ok", "sampled_indices": indices,
                 "sample_count": len(samples),
@@ -1098,6 +1143,9 @@ class Verifier:
             return finish("failed", "other", "verifier_error", repr(e)[:200])
 
         result["evidence"]["redirects"] = state["redirects"]
+        if self.config.sampling_mode == "random_one":
+            return finish("passed", "ok", "passed",
+                          "network connectivity -> search -> detail -> toc -> one reproducible random chapter verified")
         return finish("passed", "ok", "passed", "search/explore -> detail -> toc -> content (early+late) verified")
 
 

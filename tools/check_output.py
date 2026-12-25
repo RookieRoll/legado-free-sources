@@ -124,10 +124,23 @@ def check(base_dir: Path) -> dict:
         ev = m.get("evidence") or {}
         samples = ev.get("samples") or []
         idx = ev.get("sampled_indices") or []
-        if len(samples) < 2:
-            errors.append(f"meta candidate {cid} lacks early+late sample evidence")
-        if len(idx) < 2 or idx[-1] <= idx[0]:
-            errors.append(f"meta candidate {cid} lacks a later sampled chapter index")
+        sampling = ev.get("sampling") if isinstance(ev.get("sampling"), dict) else {}
+        if sampling.get("mode") == "random_one":
+            si = sampling.get("index")
+            cc = sampling.get("chapter_count")
+            if not isinstance(sampling.get("seed"), str) or not sampling.get("seed"):
+                errors.append(f"meta candidate {cid} lacks reproducible sampling seed")
+            if len(samples) < 1:
+                errors.append(f"meta candidate {cid} lacks random chapter sample evidence")
+            if len(idx) < 1 or not isinstance(si, int) or isinstance(si, bool) or idx[0] != si:
+                errors.append(f"meta candidate {cid} lacks reproducible random chapter index")
+            elif not isinstance(cc, int) or isinstance(cc, bool) or cc < 1 or not 0 <= si < cc:
+                errors.append(f"meta candidate {cid} random chapter index out of range")
+        else:
+            if len(samples) < 2:
+                errors.append(f"meta candidate {cid} lacks early+late sample evidence")
+            if len(idx) < 2 or idx[-1] <= idx[0]:
+                errors.append(f"meta candidate {cid} lacks a later sampled chapter index")
         for s in samples:
             if not s.get("ok"):
                 errors.append(f"meta candidate {cid} has an invalid content sample")
