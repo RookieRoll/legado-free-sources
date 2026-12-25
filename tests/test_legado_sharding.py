@@ -492,6 +492,9 @@ class WorkflowShardingContractTests(unittest.TestCase):
         self.assertLess(sp.index("id: freeze"), sp.index("id: resume-shard"))
         self.assertLess(sp.index("id: resume-shard"), sp.index("id: shards"))
         self.assertIn("adopt-legacy-plan", sp)
+        self.assertIn("resume-plan-mode", sp)
+        self.assertIn("case \"$PLAN_MODE\" in", sp)
+        self.assertNotIn("if find \"$RUNNER_TEMP/resume-full\" -type f -name full-freeze-context.json", sp)
         self.assertIn("RESUME_SHARD_NO_MISSING_BATCHES", sp)
         self.assertIn("--github-output \"$GITHUB_OUTPUT\"", sp)
         # Zero candidate count is never inferred from a failed parse.
@@ -1738,6 +1741,261 @@ class ShardStagingResumeAndGateProofTests(unittest.TestCase):
                     empty_batches, tmp / "empty-norm", tmp / "empty-check",
                     expected_git_commit=self.GIT,
                 )
+
+    def test_fixed_plan_with_freeze_first_resume_then_second_resume_only_missing_batches(self):
+        snapshot = tf.synthetic_snapshot()
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        fixed = legado_full.build_full_plan(snapshot, sha, "20261224", 2)
+        self.assertNotIn("batch_mode", fixed)
+        legacy_context = {
+            "schema_version": 1, "kind": "legado-full-context",
+            "git_commit": self.GIT, "upstream_commit": self.UPSTREAM,
+            "snapshot_sha256": sha, "seed": fixed["seed"],
+            "batch_size": fixed["batch_size"],
+            "batch_ids": [batch["batch_id"] for batch in fixed["batches"]],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            snap_path = tmp / "snapshot.json"
+            snap_path.write_bytes(legado_full._json_bytes(snapshot))
+            prior = tmp / "old-fixed-prior"
+            (prior / "full-batches").mkdir(parents=True)
+            (prior / "full-plan.json").write_bytes(legado_full._json_bytes(fixed))
+            (prior / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(legacy_context)
+            )
+            first, second = fixed["batches"][:2]
+            summary, gate = self._batch_pair(fixed, first)
+            (prior / "full-batches" / f"full-batch-{first['batch_id']}.json").write_bytes(
+                legado_full._json_bytes(summary)
+            )
+            (prior / "full-batches" / f"full-batch-{first['batch_id']}.gate.json").write_bytes(
+                legado_full._json_bytes(gate)
+            )
+            # First resume uses the old legacy context and writes a fixed
+            # freeze context after adopting the same original fixed plan.
+            proc = self._cli("resume-plan-mode", "--resume-dir", prior)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "fixed")
+            plan1 = tmp / "plan1.json"
+            proc = self._cli(
+                "adopt-legacy-plan", "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--resume-dir", prior,
+                "--expected-git-commit", self.GIT, "--output", plan1,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(plan1.read_text("utf-8")), fixed)
+            proc = self._cli(
+                "verify-plan", "--plan", plan1, "--snapshot", snap_path,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            freeze1 = tmp / "freeze1.json"
+            proc = self._cli(
+                "freeze-context", "--plan", plan1, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--git-commit", self.GIT,
+                "--run-id", self.RUN_ID, "--run-attempt", "2",
+                "--collection", "base", "--output", freeze1,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            first_freeze = json.loads(freeze1.read_text("utf-8"))
+            self.assertEqual(first_freeze["batch_mode"], "fixed")
+            # Artifact after the first resume was interrupted: it contains the
+            # fixed plan, the new freeze context and two completed batches.
+            artifact = tmp / "artifact-after-first-resume"
+            (artifact / "full-batches").mkdir(parents=True)
+            (artifact / "full-plan.json").write_bytes(plan1.read_bytes())
+            (artifact / "full-freeze-context.json").write_bytes(freeze1.read_bytes())
+            (artifact / "full-validation-context.json").write_bytes(
+                legado_full._json_bytes(legacy_context)
+            )
+            shutil.copyfile(
+                prior / "full-batches" / f"full-batch-{first['batch_id']}.json",
+                artifact / "full-batches" / f"full-batch-{first['batch_id']}.json",
+            )
+            shutil.copyfile(
+                prior / "full-batches" / f"full-batch-{first['batch_id']}.gate.json",
+                artifact / "full-batches" / f"full-batch-{first['batch_id']}.gate.json",
+            )
+            summary2, gate2 = self._batch_pair(fixed, second)
+            (artifact / "full-batches" / f"full-batch-{second['batch_id']}.json").write_bytes(
+                legado_full._json_bytes(summary2)
+            )
+            (artifact / "full-batches" / f"full-batch-{second['batch_id']}.gate.json").write_bytes(
+                legado_full._json_bytes(gate2)
+            )
+            # Second resume must route by the prior plan's actual batch_mode,
+            # not by the presence of the fixed freeze context.
+            proc = self._cli("resume-plan-mode", "--resume-dir", artifact)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "fixed")
+            plan2 = tmp / "plan2.json"
+            proc = self._cli(
+                "adopt-legacy-plan", "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--resume-dir", artifact,
+                "--expected-git-commit", self.GIT, "--output", plan2,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(plan2.read_text("utf-8")), fixed)
+            freeze2 = tmp / "freeze2.json"
+            proc = self._cli(
+                "freeze-context", "--plan", plan2, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--git-commit", self.GIT,
+                "--run-id", self.RUN_ID, "--run-attempt", "3",
+                "--collection", "base", "--output", freeze2,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            gh_out = tmp / "resume-gh.txt"
+            proc = self._cli(
+                "prepare-shard-resume", "--plan", plan2, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--context", freeze2,
+                "--resume-dir", artifact,
+                "--normalized-dir", tmp / "norm", "--check-batch-dir", tmp / "check",
+                "--expected-git-commit", self.GIT,
+                "--output", tmp / "resume-report.json", "--github-output", gh_out,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            report = json.loads((tmp / "resume-report.json").read_text("utf-8"))
+            self.assertEqual(report["plan_mode"], "fixed")
+            self.assertEqual(report["prior_context_kind"], "freeze")
+            self.assertEqual(report["resumed_batches"], [first["batch_id"], second["batch_id"]])
+            expected_missing = [b["batch_id"] for b in fixed["batches"][2:]]
+            self.assertEqual(report["missing_batches"], expected_missing)
+            self.assertFalse(report["complete"])
+            shards_path = tmp / "shards.json"
+            proc = self._cli(
+                "shards", "--plan", plan2, "--snapshot", snap_path,
+                "--max-shards", "5", "--select", ",".join(expected_missing),
+                "--output", shards_path,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            shards = json.loads(shards_path.read_text("utf-8"))["shards"]
+            selected = [bid for shard in shards for bid in shard["batches"]]
+            self.assertEqual(selected, expected_missing)
+
+    def test_balanced_plan_with_freeze_resume_routes_balanced_and_only_missing_batches(self):
+        snapshot = tf.synthetic_snapshot()
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        balanced = legado_full.build_full_plan(
+            snapshot, sha, "20261224", 2, batch_mode="balanced",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            snap_path = tmp / "snapshot.json"
+            snap_path.write_bytes(legado_full._json_bytes(snapshot))
+            prior = tmp / "balanced-prior"
+            (prior / "full-batches").mkdir(parents=True)
+            (prior / "full-plan.json").write_bytes(legado_full._json_bytes(balanced))
+            freeze1 = tmp / "balanced-freeze1.json"
+            proc = self._cli(
+                "freeze-context", "--plan", prior / "full-plan.json",
+                "--snapshot", snap_path, "--upstream-commit", self.UPSTREAM,
+                "--git-commit", self.GIT, "--run-id", self.RUN_ID,
+                "--run-attempt", "1", "--collection", "base", "--output", freeze1,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            (prior / "full-freeze-context.json").write_bytes(freeze1.read_bytes())
+            first = balanced["batches"][0]
+            summary, gate = self._batch_pair(balanced, first)
+            (prior / "full-batches" / f"full-batch-{first['batch_id']}.json").write_bytes(
+                legado_full._json_bytes(summary)
+            )
+            (prior / "full-batches" / f"full-batch-{first['batch_id']}.gate.json").write_bytes(
+                legado_full._json_bytes(gate)
+            )
+            proc = self._cli("resume-plan-mode", "--resume-dir", prior)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "balanced")
+            with self.assertRaisesRegex(ValueError, "RESUME_SHARD_LEGACY_PLAN_NOT_FIXED"):
+                legado_full.adopt_legacy_fixed_resume_plan(
+                    snapshot, sha, self.UPSTREAM, prior, self.GIT, tmp / "unused.json"
+                )
+            current_plan = tmp / "balanced-current-plan.json"
+            proc = self._cli(
+                "plan", "--snapshot", snap_path, "--seed", "20261224",
+                "--batch-size", "2", "--balanced", "--output", current_plan,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            freeze2 = tmp / "balanced-freeze2.json"
+            proc = self._cli(
+                "freeze-context", "--plan", current_plan, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--git-commit", self.GIT,
+                "--run-id", self.RUN_ID, "--run-attempt", "2",
+                "--collection", "base", "--output", freeze2,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            proc = self._cli(
+                "prepare-shard-resume", "--plan", current_plan, "--snapshot", snap_path,
+                "--upstream-commit", self.UPSTREAM, "--context", freeze2,
+                "--resume-dir", prior,
+                "--normalized-dir", tmp / "norm", "--check-batch-dir", tmp / "check",
+                "--expected-git-commit", self.GIT, "--output", tmp / "report.json",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            report = json.loads((tmp / "report.json").read_text("utf-8"))
+            self.assertEqual(report["plan_mode"], "balanced")
+            self.assertEqual(report["prior_context_kind"], "freeze")
+            self.assertEqual(report["resumed_batches"], [first["batch_id"]])
+            self.assertEqual(
+                report["missing_batches"],
+                [b["batch_id"] for b in balanced["batches"][1:]],
+            )
+
+    def test_fixed_freeze_context_tampering_is_rejected(self):
+        snapshot = tf.synthetic_snapshot()
+        sha = hashlib.sha256(legado_full._json_bytes(snapshot)).hexdigest()
+        fixed = legado_full.build_full_plan(snapshot, sha, "20261224", 2)
+        context = legado_full.freeze_full_context(
+            fixed, sha, self.UPSTREAM, self.GIT,
+            run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+            collection="base", frozen_at="2026-12-25T00:00:00Z",
+        )
+        explicit = copy.deepcopy(fixed)
+        explicit["batch_mode"] = "fixed"
+        legado_full.verify_plan_against_snapshot(explicit, snapshot, sha)
+        explicit_context = legado_full.freeze_full_context(
+            explicit, sha, self.UPSTREAM, self.GIT,
+            run_id=self.RUN_ID, run_attempt=self.RUN_ATTEMPT,
+            collection="base", frozen_at="2026-12-25T00:00:00Z",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base = tmp / "base"
+            base.mkdir()
+            (base / "full-plan.json").write_bytes(legado_full._json_bytes(fixed))
+            (base / "full-freeze-context.json").write_bytes(legado_full._json_bytes(context))
+            # Explicit batch_mode=fixed is accepted only with a matching freeze context.
+            exp = tmp / "explicit"
+            exp.mkdir()
+            (exp / "full-plan.json").write_bytes(legado_full._json_bytes(explicit))
+            (exp / "full-freeze-context.json").write_bytes(
+                legado_full._json_bytes(explicit_context)
+            )
+            self.assertEqual(legado_full.resume_plan_mode(exp), "fixed")
+            adopted = legado_full.adopt_legacy_fixed_resume_plan(
+                snapshot, sha, self.UPSTREAM, exp, self.GIT, tmp / "explicit-plan.json"
+            )
+            self.assertEqual(adopted["batch_mode"], "fixed")
+            mutations = [
+                ("plan_sha256", "0" * 64, "FREEZE_CONTEXT_PLAN_MISMATCH"),
+                ("snapshot_sha256", "0" * 64, "FREEZE_CONTEXT_SNAPSHOT_MISMATCH"),
+                ("upstream_commit", "c" * 40, "FREEZE_CONTEXT_UPSTREAM_MISMATCH"),
+                ("git_commit", "c" * 40, "RESUME_SHARD_CONTEXT_MISMATCH: git_commit"),
+                ("batch_ids", ["batch_999"], "FREEZE_CONTEXT_BATCH_IDS_MISMATCH"),
+                ("seed", "999", "FREEZE_CONTEXT_PLAN_PARAMS_MISMATCH"),
+                ("batch_size", 3, "FREEZE_CONTEXT_PLAN_PARAMS_MISMATCH"),
+                ("batch_mode", "balanced", "RESUME_SHARD_CONTEXT_MISMATCH: batch_mode"),
+                ("collection", "candidates", "RESUME_SHARD_CONTEXT_MISMATCH: collection"),
+            ]
+            for index, (key, value, error) in enumerate(mutations):
+                case = tmp / f"tamper-{index}"
+                shutil.copytree(base, case)
+                bad = json.loads((case / "full-freeze-context.json").read_text("utf-8"))
+                bad[key] = value
+                (case / "full-freeze-context.json").write_bytes(legado_full._json_bytes(bad))
+                with self.assertRaisesRegex(ValueError, error):
+                    legado_full.adopt_legacy_fixed_resume_plan(
+                        snapshot, sha, self.UPSTREAM, case, self.GIT, tmp / f"bad-{index}.json"
+                    )
 
     def test_publish_gate_proof_binds_expected_run_commit_plan_and_shared_apk(self):
         with tempfile.TemporaryDirectory() as td:

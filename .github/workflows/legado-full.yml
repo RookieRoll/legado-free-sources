@@ -706,17 +706,26 @@ jobs:
         if: inputs.resume_artifact != ''
         run: |
           set -euo pipefail
-          if find "$RUNNER_TEMP/resume-full" -type f -name full-freeze-context.json -print -quit | grep -q .; then
-            echo "RESUME_PLAN_SOURCE=balanced" >> "$GITHUB_ENV"
-          else
-            python -B tools/legado_full.py adopt-legacy-plan \
-              --snapshot "$FULL_SNAPSHOT" \
-              --upstream-commit "$UPSTREAM_COMMIT" \
-              --resume-dir "$RUNNER_TEMP/resume-full" \
-              --expected-git-commit "$GITHUB_SHA" \
-              --output pilot-output/full-plan.json
-            echo "RESUME_PLAN_SOURCE=legacy-fixed" >> "$GITHUB_ENV"
-          fi
+          PLAN_MODE=$(python -B tools/legado_full.py resume-plan-mode \
+            --resume-dir "$RUNNER_TEMP/resume-full")
+          case "$PLAN_MODE" in
+            fixed)
+              python -B tools/legado_full.py adopt-legacy-plan \
+                --snapshot "$FULL_SNAPSHOT" \
+                --upstream-commit "$UPSTREAM_COMMIT" \
+                --resume-dir "$RUNNER_TEMP/resume-full" \
+                --expected-git-commit "$GITHUB_SHA" \
+                --output pilot-output/full-plan.json
+              echo "RESUME_PLAN_SOURCE=legacy-fixed" >> "$GITHUB_ENV"
+              ;;
+            balanced)
+              echo "RESUME_PLAN_SOURCE=balanced" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "RESUME_SHARD_PLAN_MODE_INVALID" >&2
+              exit 1
+              ;;
+          esac
       - name: Freeze plan and run context
         id: freeze
         env:

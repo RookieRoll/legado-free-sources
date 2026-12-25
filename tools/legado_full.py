@@ -430,7 +430,11 @@ def verify_plan_against_snapshot(
         str(plan.get("seed", DEFAULT_SEED)),
         int(plan.get("batch_size", DEFAULT_BATCH_SIZE)),
     )
-    if expected != plan:
+    normalized = plan
+    if plan.get("batch_mode") == "fixed":
+        normalized = dict(plan)
+        normalized.pop("batch_mode")
+    if expected != normalized:
         raise ValueError("full plan does not match snapshot eligibility and batches")
     return plan
 
@@ -1925,6 +1929,23 @@ def _validate_legacy_resume_context(
         raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: batch_ids")
 
 
+def resume_plan_mode(resume_dir: Path) -> str:
+    """Return the trusted prior plan's actual batch mode (legacy default fixed)."""
+    resume_dir = Path(resume_dir)
+    if not resume_dir.is_dir():
+        raise ValueError("RESUME_SHARD_DIR_MISSING")
+    prior_plan_path = _find_resume_shard_file(resume_dir, "full-plan.json")
+    try:
+        prior_plan = json.loads(prior_plan_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("RESUME_SHARD_PLAN_OR_CONTEXT_INVALID") from exc
+    _validate_plan_shape(prior_plan)
+    mode = prior_plan.get("batch_mode", "fixed")
+    if mode not in ("fixed", "balanced"):
+        raise ValueError("RESUME_SHARD_PLAN_MODE_INVALID")
+    return mode
+
+
 def adopt_legacy_fixed_resume_plan(
     snapshot: list[Any],
     snapshot_sha256: str,
@@ -1933,19 +1954,29 @@ def adopt_legacy_fixed_resume_plan(
     expected_git_commit: str,
     output_plan: Path,
 ) -> dict[str, Any]:
-    """Adopt a trusted pre-sharding fixed plan/context for compatible resume.
+    """Adopt a trusted fixed plan/context for compatible resume.
 
-    This path is intentionally limited to fixed plans with the legacy
-    ``legado-full-context`` document.  Balanced plans and their freeze context
+    This path is limited to fixed plans, including pre-sharding plans whose
+    ``batch_mode`` field is absent and fixed plans that already carry a
+    freeze context from an earlier interrupted resume.  Balanced plans
     continue through the normal fresh-plan comparison path.
     """
     resume_dir = Path(resume_dir)
     if not resume_dir.is_dir():
         raise ValueError("RESUME_SHARD_DIR_MISSING")
-    if _find_resume_shard_files(resume_dir, "full-freeze-context.json"):
-        raise ValueError("RESUME_SHARD_FREEZE_CONTEXT_PRESENT")
     prior_plan_path = _find_resume_shard_file(resume_dir, "full-plan.json")
-    prior_context_path = _find_resume_shard_file(resume_dir, "full-validation-context.json")
+    freeze_paths = _find_resume_shard_files(resume_dir, "full-freeze-context.json")
+    legacy_paths = _find_resume_shard_files(resume_dir, "full-validation-context.json")
+    if len(freeze_paths) > 1 or len(legacy_paths) > 1:
+        raise ValueError("RESUME_SHARD_CONTEXT_AMBIGUOUS")
+    if freeze_paths:
+        prior_context_path = freeze_paths[0]
+        context_kind = "freeze"
+    elif legacy_paths:
+        prior_context_path = legacy_paths[0]
+        context_kind = "legacy"
+    else:
+        raise ValueError("RESUME_SHARD_CONTEXT_MISSING")
     try:
         prior_plan = json.loads(prior_plan_path.read_text("utf-8"))
         prior_context = json.loads(prior_context_path.read_text("utf-8"))
@@ -1954,9 +1985,22 @@ def adopt_legacy_fixed_resume_plan(
     verify_plan_against_snapshot(prior_plan, snapshot, snapshot_sha256)
     if prior_plan.get("batch_mode", "fixed") != "fixed":
         raise ValueError("RESUME_SHARD_LEGACY_PLAN_NOT_FIXED")
-    _validate_legacy_resume_context(
-        prior_context, prior_plan, snapshot_sha256, upstream_commit, expected_git_commit
-    )
+    if context_kind == "freeze":
+        context_errors = _context_errors(
+            prior_context, prior_plan, snapshot_sha256, upstream_commit
+        )
+        if context_errors:
+            raise ValueError("RESUME_SHARD_CONTEXT_INVALID: " + ",".join(context_errors))
+        if not expected_git_commit or prior_context.get("git_commit") != expected_git_commit:
+            raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: git_commit")
+        if prior_context.get("batch_mode") != "fixed":
+            raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: batch_mode")
+        if prior_context.get("collection") != "base":
+            raise ValueError("RESUME_SHARD_CONTEXT_MISMATCH: collection")
+    else:
+        _validate_legacy_resume_context(
+            prior_context, prior_plan, snapshot_sha256, upstream_commit, expected_git_commit
+        )
     _write_json_atomic(Path(output_plan), prior_plan)
     return {
         "schema_version": 1,
@@ -2367,6 +2411,11 @@ def main(argv: list[str] | None = None) -> int:
     resume_shard_parser.add_argument("--output", type=Path)
     resume_shard_parser.add_argument("--github-output", type=Path)
 
+    resume_mode_parser = sub.add_parser(
+        "resume-plan-mode",
+        help="report prior plan batch mode for resume routing",
+    )
+    resume_mode_parser.add_argument("--resume-dir", type=Path, required=True)
     adopt_legacy_parser = sub.add_parser(
         "adopt-legacy-plan",
         help="validate and adopt a trusted pre-sharding fixed plan for compatible resume",
@@ -2690,6 +2739,9 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write("resume_complete=" + ("true" if report["complete"] else "false") + "\n")
                     handle.write("resumed_batches=" + ",".join(report["resumed_batches"]) + "\n")
             print(json.dumps(report, ensure_ascii=False))
+            return 0
+        if args.command == "resume-plan-mode":
+            print(resume_plan_mode(args.resume_dir))
             return 0
         if args.command == "adopt-legacy-plan":
             snapshot, sha = _read_snapshot(args.snapshot)
