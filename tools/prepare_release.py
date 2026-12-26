@@ -64,11 +64,21 @@ def prepare(results, previous_count, baseline=None):
         if any(source[k] != item[k] for k in ("bookSourceUrl", "bookSourceName")):
             raise ValueError("export and verification order mismatch")
     with results.open(encoding="utf-8") as f:
-        records = json.load(f)["results"]
-    records_by_id = {
-        r.get("candidate_id"): r for r in records
-        if isinstance(r, dict) and isinstance(r.get("candidate_id"), str)
-    }
+        results_doc = json.load(f)
+    records = results_doc.get("results") if isinstance(results_doc, dict) else None
+    if not isinstance(records, list):
+        raise ValueError("verification results must be a list")
+    seen_result_ids = set()
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("verification result must be an object")
+        cid = record.get("candidate_id")
+        if not isinstance(cid, str) or not cid:
+            raise ValueError("verification result missing candidate_id")
+        if cid in seen_result_ids:
+            raise ValueError(f"DUPLICATE_VERIFICATION_RESULT_ID: {cid}")
+        seen_result_ids.add(cid)
+    records_by_id = {record["candidate_id"]: record for record in records}
     chosen, approved = select(rows, records)
     selected_build_count = len(chosen)
     retained_ids = set()

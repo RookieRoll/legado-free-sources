@@ -2985,6 +2985,239 @@ class WeeklyDefaultRetentionTests(unittest.TestCase):
                 os.chdir(old_cwd)
 
 
+    def _offline_weekly_entry(self, ws: Path, root: Path, *, build, collect) -> int:
+        import socket
+
+        def direct_fixture(_self, source, *args, **kwargs):
+            meta_doc = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_bytes())
+            row = next(x for x in meta_doc["items"]
+                       if x["bookSourceUrl"] == source["bookSourceUrl"])
+            return {
+                "status": "passed", "access_path": "search",
+                "started_at": "2026-12-26T00:00:00Z", "evidence": row["evidence"],
+            }
+
+        args = [
+            "run", "--base-dir", str(ws), "--progress", str(root / "progress.json"),
+            "--incremental", "--cache-max-age-hours", "192", "--scan-max-age-hours", "192",
+            "--workers", "32", "--web-workers", "16", "--channel-workers", "2",
+            "--failure-threshold", "3", "--failure-cooldown", "60",
+            "--web-shards", "6", "--verify-shards", "6", "--max-total-concurrency", "12",
+        ]
+        with mock.patch("legado_audit.verifier.Verifier.verify", direct_fixture), \
+             mock.patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")), \
+             mock.patch.object(socket.socket, "connect", side_effect=AssertionError("offline")), \
+             mock.patch.object(weekly, "stage_discover", return_value={"search_queries_ok": 1}), \
+             mock.patch.object(weekly.audit_pipeline, "build_outputs", build), \
+             mock.patch.object(weekly, "stage_web_collect", collect), \
+             mock.patch.object(web_sources, "Verifier", _DynamicWebVerifier):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return weekly.main(args)
+
+    def _qa_dropped(self, ws: Path) -> dict[int, str]:
+        from legado_audit.sites import site_key
+
+        full = json.loads((ws / "dist/refresh-20261220/legado-free-text-sources.json").read_text("utf-8"))
+        full_keys = {site_key(s["bookSourceUrl"]) for s in full}
+        export0 = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+        default_only = [i for i, s in enumerate(export0) if site_key(s["bookSourceUrl"]) not in full_keys]
+        statuses = ("unsupported", "failed", "pending_review", "duplicate", "unverified")
+        return dict(zip(default_only[:5], statuses))
+
+    def test_prepare_release_rejects_duplicate_result_ids_any_order_or_status(self):
+        import prepare_release
+
+        watched = (
+            "dist/legado-free-text-sources.json",
+            "dist/legado-free-text-sources.meta.json",
+            "SITES.md",
+            "reports/verified_sources.json",
+            "reports/verification_report.md",
+            "reports/export_validation.json",
+            "reports/public_feeds.json",
+        )
+        for mode in ("failed_then_passed", "passed_then_failed", "passed_then_passed", "failed_then_failed"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                ws = self._workspace(Path(td))
+                baseline = {
+                    "export": json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8")),
+                    "meta": json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8")),
+                }
+                dropped = self._qa_dropped(ws)
+                self._write_build_output(ws, dropped)
+                results_path = ws / "reports/verification_results.json"
+                doc = json.loads(results_path.read_text("utf-8"))
+                target_idx = next(i for i, row in enumerate(doc["results"]) if row["status"] == "passed")
+                target = doc["results"][target_idx]["candidate_id"]
+                self.assertEqual(target, "c_09db126ca67dc6a1")
+                original = copy.deepcopy(doc["results"][target_idx])
+                if mode == "failed_then_passed":
+                    duplicate = copy.deepcopy(original)
+                    duplicate["status"] = "failed"
+                    doc["results"].insert(0, duplicate)
+                elif mode == "passed_then_failed":
+                    duplicate = copy.deepcopy(original)
+                    duplicate["status"] = "failed"
+                    doc["results"].append(duplicate)
+                elif mode == "passed_then_passed":
+                    doc["results"].append(copy.deepcopy(original))
+                else:
+                    doc["results"][target_idx]["status"] = "failed"
+                    duplicate = copy.deepcopy(original)
+                    duplicate["status"] = "failed"
+                    doc["results"].append(duplicate)
+                write_json(results_path, doc)
+                before = {rel: (ws / rel).read_bytes() for rel in watched}
+                old_cwd = os.getcwd()
+                os.chdir(ws)
+                try:
+                    with self.assertRaisesRegex(
+                        ValueError, f"DUPLICATE_VERIFICATION_RESULT_ID: {target}"
+                    ):
+                        prepare_release.prepare(
+                            Path("reports/verification_results.json"), 86, baseline=baseline
+                        )
+                finally:
+                    os.chdir(old_cwd)
+                for rel, data in before.items():
+                    self.assertEqual((ws / rel).read_bytes(), data, rel)
+
+    def test_offline_weekly_entry_fails_closed_on_duplicates_and_normal_week_passes(self):
+        import socket
+        import subprocess
+
+        watched = (
+            "dist/legado-free-text-sources.json",
+            "dist/legado-free-text-sources.meta.json",
+            "SITES.md",
+            "reports/verified_sources.json",
+            "reports/verification_report.md",
+            "reports/export_validation.json",
+            "reports/public_feeds.json",
+        )
+        for mode in ("failed_then_passed", "passed_then_failed", "passed_then_passed", "failed_then_failed"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                ws, base = self._web_fixture(root)
+                dropped = self._qa_dropped(ws)
+                captured = {}
+
+                def build(**kwargs):
+                    self._write_build_output(ws, dropped)
+                    results_path = ws / "reports/verification_results.json"
+                    doc = json.loads(results_path.read_text("utf-8"))
+                    target_idx = next(i for i, row in enumerate(doc["results"]) if row["status"] == "passed")
+                    target = doc["results"][target_idx]["candidate_id"]
+                    self.assertEqual(target, "c_09db126ca67dc6a1")
+                    original = copy.deepcopy(doc["results"][target_idx])
+                    if mode == "failed_then_passed":
+                        duplicate = copy.deepcopy(original)
+                        duplicate["status"] = "failed"
+                        doc["results"].insert(0, duplicate)
+                    elif mode == "passed_then_failed":
+                        duplicate = copy.deepcopy(original)
+                        duplicate["status"] = "failed"
+                        doc["results"].append(duplicate)
+                    elif mode == "passed_then_passed":
+                        doc["results"].append(copy.deepcopy(original))
+                    else:
+                        doc["results"][target_idx]["status"] = "failed"
+                        duplicate = copy.deepcopy(original)
+                        duplicate["status"] = "failed"
+                        doc["results"].append(duplicate)
+                    write_json(results_path, doc)
+                    captured["before_release"] = {rel: (ws / rel).read_bytes() for rel in watched}
+                    return {"report": {"summary": {}}}
+
+                web_source = sample_source("周入口新站", f"https://{mode.replace('_', '-')}.example.org")
+
+                def collect(_root, **kwargs):
+                    return web_sources.collect(
+                        "web", ws,
+                        client=FeedFakeClient(lambda url, _n: feed_response(
+                            [web_source] if url == web_sources.FEEDS[0] else []
+                        )),
+                    )
+
+                rc = self._offline_weekly_entry(ws, root, build=build, collect=collect)
+                self.assertNotEqual(rc, 0, mode)
+                progress = json.loads((root / "progress.json").read_text("utf-8"))
+                self.assertEqual(progress["status"], "failed")
+                self.assertEqual(progress["failed_stage"], "release")
+                for rel, data in captured["before_release"].items():
+                    self.assertEqual((ws / rel).read_bytes(), data, f"{mode}:{rel}")
+
+        # Normal weekly entry: one retained existing non-passed stock + one web addition.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ws, base = self._web_fixture(root)
+            dropped = self._qa_dropped(ws)
+            one_dropped = {next(iter(dropped)): "failed"}
+            web_source = sample_source("正常周新增", "https://normal-week.example.org")
+
+            def build_normal(**kwargs):
+                self._write_build_output(ws, one_dropped)
+                return {"report": {"summary": {}}}
+
+            def collect_normal(_root, **kwargs):
+                return web_sources.collect(
+                    "web", ws,
+                    client=FeedFakeClient(lambda url, _n: feed_response(
+                        [web_source] if url == web_sources.FEEDS[0] else []
+                    )),
+                )
+
+            rc = self._offline_weekly_entry(ws, root, build=build_normal, collect=collect_normal)
+            self.assertEqual(rc, 0)
+            progress = json.loads((root / "progress.json").read_text("utf-8"))
+            self.assertEqual(progress["status"], "ok")
+            raw_results = json.loads(
+                (ws / "reports/verification_results.json").read_text("utf-8")
+            )["results"]
+            raw_ids = [row["candidate_id"] for row in raw_results]
+            self.assertEqual(len(raw_ids), len(set(raw_ids)))
+            self.assertEqual(len(raw_ids), 86)
+            export = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+            meta = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            verified = json.loads((ws / "reports/verified_sources.json").read_text("utf-8"))
+            self.assertEqual(len(export), 87)
+            meta_ids = [item["candidate_id"] for item in meta["items"]]
+            result_ids = [row["candidate_id"] for row in verified["results"]]
+            self.assertEqual(len(meta_ids), len(set(meta_ids)))
+            self.assertEqual(len(result_ids), len(set(result_ids)))
+            # Find retained stock via verified result marker and meta marker.
+            retained = [row for row in verified["results"] if row.get("retained_existing") is True]
+            self.assertEqual(len(retained), 1)
+            self.assertEqual(retained[0]["status"], "failed")
+            retained_id = retained[0]["candidate_id"]
+            retained_meta = next(item for item in meta["items"] if item["candidate_id"] == retained_id)
+            self.assertIs(retained_meta.get("retained_existing"), True)
+            self.assertEqual(retained_meta.get("current_status"), "failed")
+            added = next(row for row in verified["results"]
+                         if row["candidate_id"] not in raw_ids)
+            self.assertEqual(added["status"], "passed")
+            added_meta = next(item for item in meta["items"] if item["candidate_id"] == added["candidate_id"])
+            self.assertEqual(added_meta["bookSourceUrl"], "https://normal-week.example.org")
+            with mock.patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")), \
+                 mock.patch.object(socket.socket, "connect", side_effect=AssertionError("offline")):
+                check = subprocess.run(
+                    [sys.executable, "-B", "tools/check_output.py", "--base-dir", str(ws), "--write"],
+                    cwd=ROOT, text=True, encoding="utf-8", capture_output=True,
+                )
+                verify_out = root / "verify.json"
+                verify = subprocess.run(
+                    [sys.executable, "-B", "tools/legado_candidates.py", "verify-default-artifacts",
+                     "--source-dir", str(ws), "--base-dir", str(base), "--output", str(verify_out)],
+                    cwd=ROOT, text=True, encoding="utf-8", capture_output=True,
+                )
+            self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertEqual(verify.returncode, 0, verify.stderr)
+            pub = json.loads(verify_out.read_text("utf-8"))
+            self.assertTrue(pub["existing_stock_preserved"])
+            self.assertEqual(pub["existing_stock_count"], 86)
+            self.assertEqual(pub["new_source_count"], 1)
+
+
 class BoundedPerformanceTests(unittest.TestCase):
     def test_discover_bounded_concurrency_preserves_order_coverage_and_isolates_failures(self):
         items = [
