@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import gzip
 import hashlib
 import io
@@ -2381,6 +2382,233 @@ class WeeklyOrchestratorTests(unittest.TestCase):
             self.assertIn("SEARCH_QUERIES_FAILED", text)
             self.assertNotIn("secret.example", text)
             self.assertNotIn("leak", text)
+
+
+class WeeklyDefaultRetentionTests(unittest.TestCase):
+    FIXTURE_FILES = {
+        "dist/legado-free-text-sources.json": "legado-86-export.json",
+        "dist/legado-free-text-sources.meta.json": "legado-86-meta.json",
+        "SITES.md": "legado-86-SITES.md",
+        "reports/verified_sources.json": "legado-86-verified_sources.json",
+        "reports/verification_report.md": "legado-86-verification_report.md",
+        "reports/export_validation.json": "legado-86-export_validation.json",
+        "reports/public_feeds.json": "legado-86-public_feeds.json",
+        "dist/refresh-20261220/legado-free-text-sources.json": "legado-211-baseline.json",
+    }
+
+    def _workspace(self, root: Path) -> Path:
+        ws = Path(root) / "ws"
+        for rel, fixture in self.FIXTURE_FILES.items():
+            target = ws / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / "tests/fixtures" / fixture, target)
+        tools_dir = ws / "tools"
+        tools_dir.mkdir(parents=True, exist_ok=True)
+        (tools_dir / "excluded_sites.txt").write_text("", encoding="utf-8")
+        return ws
+
+    def _write_build_output(self, ws: Path, dropped: dict[int, str]) -> None:
+        export = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+        meta = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+        items = meta["items"]
+        kept_sources, kept_items = [], []
+        records = []
+        for index, (source, item) in enumerate(zip(export, items, strict=True)):
+            status = dropped.get(index, "passed")
+            records.append({
+                "candidate_id": item["candidate_id"],
+                "status": status,
+                "access_path": item["evidence"]["access_path"],
+            })
+            if status == "passed":
+                kept_sources.append(source)
+                kept_items.append(item)
+        (ws / "dist/legado-free-text-sources.json").write_text(
+            json.dumps(kept_sources, ensure_ascii=False), encoding="utf-8")
+        meta["count"] = len(kept_items)
+        meta["items"] = kept_items
+        (ws / "dist/legado-free-text-sources.meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        write_json(ws / "reports/verification_results.json", {"results": records})
+
+    def _run_weekly_release(self, ws: Path, dropped: dict[int, str]) -> dict:
+        def fake_build(root, **kwargs):
+            self._write_build_output(Path(root), dropped)
+            return {"raw_candidates_total": 86}
+
+        stubs = {
+            "stage_discover": lambda root, **kw: {"search_queries_ok": 1},
+            "stage_build": fake_build,
+            "stage_web_collect": lambda root, **kw: {"requests": 1, "records": 0},
+            "stage_web_verify": lambda root, **kw: {"raw": 0, "retained": 0},
+            "stage_web_gate_merge": lambda root: {"reviewed": 0, "approved": 0, "merged": 0},
+        }
+        with mock.patch.multiple(weekly, **stubs):
+            return weekly.run_weekly(
+                ws, ws / "automation-output/weekly-progress.json",
+                incremental=True, channel_workers=2,
+            )
+
+    def test_weekly_release_retains_existing_stock_and_merges_passed_new_source(self):
+        import check_output
+        import legado_candidates as candidates
+        from legado_audit.sites import site_key
+
+        with tempfile.TemporaryDirectory() as td:
+            base_ws = self._workspace(Path(td) / "base")
+            ws = self._workspace(Path(td) / "run")
+            full = json.loads((ws / "dist/refresh-20261220/legado-free-text-sources.json").read_text("utf-8"))
+            full_keys = {site_key(s["bookSourceUrl"]) for s in full}
+            export0 = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+            default_only = [i for i, s in enumerate(export0) if site_key(s["bookSourceUrl"]) not in full_keys]
+            self.assertGreaterEqual(len(default_only), 5)
+            statuses = ("failed", "unsupported", "pending_review", "duplicate", "unverified")
+            dropped = {idx: status for idx, status in zip(default_only[:5], statuses)}
+            baseline = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            baseline_export = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+
+            result = self._run_weekly_release(ws, dropped)
+            self.assertTrue(result["ok"], result)
+            exported = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+            meta = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            verified = json.loads((ws / "reports/verified_sources.json").read_text("utf-8"))
+            by_id = {r["candidate_id"]: r for r in verified["results"]}
+            meta_by_id = {item["candidate_id"]: item for item in meta["items"]}
+            self.assertEqual(len(exported), 86)
+            self.assertEqual(meta["count"], 86)
+            self.assertEqual(sorted((s["bookSourceUrl"], s["bookSourceName"]) for s in exported),
+                             sorted((s["bookSourceUrl"], s["bookSourceName"]) for s in baseline_export))
+            for index, status in dropped.items():
+                item = baseline["items"][index]
+                rec = by_id[item["candidate_id"]]
+                self.assertEqual(rec["status"], status)
+                self.assertTrue(rec["retained_existing"])
+                self.assertNotEqual(rec["status"], "passed")
+                self.assertTrue(meta_by_id[item["candidate_id"]].get("retained_existing"))
+                self.assertEqual(meta_by_id[item["candidate_id"]].get("current_status"), status)
+            checked = check_output.check(ws)
+            self.assertTrue(checked["ok"], checked)
+            stock = candidates.verify_default_artifacts(ws, base_ws)
+            self.assertTrue(stock["existing_stock_preserved"])
+            self.assertEqual(stock["existing_stock_count"], 86)
+
+            # Production web merge appends only the newly passed source.
+            new_source = copy.deepcopy(export0[0])
+            new_source["bookSourceName"] = "周新增测试源"
+            new_source["bookSourceUrl"] = "https://weeklynew.example.org"
+            new_meta = copy.deepcopy(baseline["items"][0])
+            new_meta.pop("retained_existing", None)
+            new_meta.pop("current_status", None)
+            new_meta.update({
+                "candidate_id": "web_weeklynew0001",
+                "bookSourceName": new_source["bookSourceName"],
+                "bookSourceUrl": new_source["bookSourceUrl"],
+                "canonical_site_key": "weeklynew.example.org",
+                "original_site_keys": ["weeklynew.example.org"],
+                "site_aliased": False,
+                "repo": "feed.example",
+                "file": "list.json",
+                "source_url": "https://feed.example/list.json",
+                "stability_score": 99.5,
+            })
+            new_meta["evidence"] = {
+                "access_path": "search", "book_title": "周新增", "author": "作者",
+                "book_url": "https://weeklynew.example.org/book/1",
+                "toc_url": "https://weeklynew.example.org/book/1/all",
+                "chapter_count": 20, "toc_extra_pages": 0,
+                "sampled_indices": [0],
+                "sampling": {
+                    "mode": "random_one", "seed": "20261224",
+                    "chapter_count": 20, "index": 0,
+                    "source_key_sha256": "d" * 64,
+                    "algorithm": "sha256(seed|source_key_sha256) mod chapter_count",
+                },
+                "samples": [{
+                    "chapter_index": 0, "final_url": "https://weeklynew.example.org/c/1",
+                    "ok": True, "chars": 500, "cjk": 320, "sha256": "e" * 64,
+                }],
+                "redirects": [],
+            }
+            write_json(ws / "cache/web/review.json", {
+                "rows": [[new_source, new_meta]], "feeds": [], "statistics": {},
+            })
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(ws)
+                web_sources.merge(["web_weeklynew0001"])
+            finally:
+                os.chdir(old_cwd)
+            exported2 = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+            verified2 = json.loads((ws / "reports/verified_sources.json").read_text("utf-8"))
+            by_id2 = {r["candidate_id"]: r for r in verified2["results"]}
+            self.assertEqual(len(exported2), 87)
+            self.assertEqual(by_id2["web_weeklynew0001"]["status"], "passed")
+            for index, status in dropped.items():
+                self.assertEqual(by_id2[baseline["items"][index]["candidate_id"]]["status"], status)
+            checked2 = check_output.check(ws)
+            self.assertTrue(checked2["ok"], checked2)
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = check_output.main(["--base-dir", str(ws), "--write"])
+            self.assertEqual(rc, 0)
+            stock2 = candidates.verify_default_artifacts(ws, base_ws)
+            self.assertEqual(stock2["existing_stock_count"], 86)
+            self.assertEqual(stock2["new_source_count"], 1)
+
+            # New additions without current-round pass evidence still fail.
+            bad_new = copy.deepcopy(verified2)
+            for rec in bad_new["results"]:
+                if rec["candidate_id"] == "web_weeklynew0001":
+                    rec["status"] = "failed"
+                    rec.pop("retained_existing", None)
+            write_json(ws / "reports/verified_sources.json", bad_new)
+            bad_check = check_output.check(ws)
+            self.assertFalse(bad_check["ok"])
+            self.assertTrue(any("web_weeklynew0001" in e for e in bad_check["errors"]), bad_check)
+
+            # Missing result for any export/meta entry still blocks.
+            missing_new = copy.deepcopy(verified2)
+            missing_new["results"] = [r for r in missing_new["results"]
+                                      if r["candidate_id"] != "web_weeklynew0001"]
+            write_json(ws / "reports/verified_sources.json", missing_new)
+            missing_check = check_output.check(ws)
+            self.assertFalse(missing_check["ok"])
+            self.assertTrue(any("missing verification result" in e for e in missing_check["errors"]), missing_check)
+            write_json(ws / "reports/verified_sources.json", verified2)
+
+            # Existing retained non-passed stock must not enter candidate queue as passed.
+            snap, manifest = candidates.prepare_candidate_extension(
+                ws / "dist/refresh-20261220/legado-free-text-sources.json",
+                ws / "dist/legado-free-text-sources.json",
+                ws / "dist/legado-free-text-sources.meta.json",
+                "weekly", candidates_only=True,
+            )
+            self.assertTrue(any(s["bookSourceName"] == "周新增测试源" for s in snap))
+            self.assertGreaterEqual(manifest["rejected_reasons"].get("RETAINED_EXISTING_NOT_PASSED", 0), 1)
+
+    def test_weekly_release_blocks_missing_result_for_retained_existing(self):
+        import prepare_release
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = self._workspace(Path(td))
+            baseline = {
+                "export": json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8")),
+                "meta": json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8")),
+            }
+            self._write_build_output(ws, {0: "failed"})
+            results_path = ws / "reports/verification_results.json"
+            doc = json.loads(results_path.read_text("utf-8"))
+            victim = baseline["meta"]["items"][0]["candidate_id"]
+            doc["results"] = [r for r in doc["results"] if r["candidate_id"] != victim]
+            write_json(results_path, doc)
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(ws)
+                with self.assertRaisesRegex(ValueError, "missing verification result for retained existing"):
+                    prepare_release.prepare(
+                        Path("reports/verification_results.json"), 86, baseline=baseline
+                    )
+            finally:
+                os.chdir(old_cwd)
 
 
 class BoundedPerformanceTests(unittest.TestCase):

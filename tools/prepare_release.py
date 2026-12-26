@@ -1,12 +1,14 @@
 """Prepare the public snapshot after build.py. No network requests."""
 import argparse
+import copy
 import hashlib
 import html
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from legado_audit.publication import select
+from legado_audit.publication import endpoints, select
+from legado_audit.sites import site_key
 
 EXPORT = Path("dist/legado-free-text-sources.json")
 META = EXPORT.with_suffix(".meta.json")
@@ -54,7 +56,7 @@ def direct(s, m, result):
     m["evidence"] = dict(result["evidence"], access_path="search")
     m["sanitization"] = list(m["sanitization"]) + ["Direct domain and chapter pagination verified"]
 
-def prepare(results, previous_count):
+def prepare(results, previous_count, baseline=None):
     data = json.loads(EXPORT.read_bytes())
     meta = json.loads(META.read_bytes())
     rows = list(zip(data, meta["items"], strict=True))
@@ -63,13 +65,81 @@ def prepare(results, previous_count):
             raise ValueError("export and verification order mismatch")
     with results.open(encoding="utf-8") as f:
         records = json.load(f)["results"]
+    records_by_id = {
+        r.get("candidate_id"): r for r in records
+        if isinstance(r, dict) and isinstance(r.get("candidate_id"), str)
+    }
     chosen, approved = select(rows, records)
+    selected_build_count = len(chosen)
+    retained_ids = set()
+    retained_count = 0
+    if baseline is not None:
+        b_export = baseline.get("export") if isinstance(baseline, dict) else None
+        b_meta = baseline.get("meta") if isinstance(baseline, dict) else None
+        b_items = b_meta.get("items") if isinstance(b_meta, dict) else None
+        if not isinstance(b_export, list) or not isinstance(b_items, list) or len(b_export) != len(b_items):
+            raise ValueError("baseline export and meta not aligned")
+        base_rows = list(zip(b_export, b_items, strict=True))
+
+        def identity(source, item):
+            return (str(source.get("bookSourceUrl") or "").strip().lower(),
+                    str(source.get("bookSourceName") or "").strip())
+
+        def site_keys(source, item):
+            return endpoints(item) | {site_key(str(source.get("bookSourceUrl") or ""))}
+
+        chosen_ids = {identity(source, item) for source, item in chosen}
+        for b_source, b_item in base_rows:
+            ident = identity(b_source, b_item)
+            if ident in chosen_ids:
+                continue
+            cid = b_item.get("candidate_id")
+            rec = records_by_id.get(cid)
+            if rec is None:
+                raise ValueError(f"missing verification result for retained existing {cid}")
+            keys = site_keys(b_source, b_item)
+            kept = []
+            for source, item in chosen:
+                if identity(source, item) == ident:
+                    kept.append((source, item))
+                    continue
+                if keys & site_keys(source, item):
+                    # Never replace an existing default entry with a same-site new row.
+                    continue
+                kept.append((source, item))
+            chosen = kept
+            chosen_ids.add(ident)
+            chosen.append((copy.deepcopy(b_source), copy.deepcopy(b_item)))
+            retained_ids.add(cid)
+            retained_count += 1
+        baseline_ids = {identity(source, item) for source, item in base_rows}
+        missing_stock = sorted(baseline_ids - {identity(source, item) for source, item in chosen})
+        if missing_stock:
+            raise ValueError("WEEKLY_DEFAULT_STOCK_MISSING: " + str(len(missing_stock)))
     if not chosen or len(chosen) * 5 < previous_count * 4:
         raise ValueError("empty snapshot or over 20% loss, review before publishing")
-    by_id = {r["candidate_id"]: r for r in records if r.get("status") == "passed"}
     items, compact, counts = [], [], {"search": 0, "explore": 0}
     for source, m in chosen:
-        rec = by_id[m["candidate_id"]]
+        cid = m.get("candidate_id")
+        rec = records_by_id.get(cid)
+        if rec is None:
+            raise ValueError(f"missing verification result for {cid}")
+        retained = cid in retained_ids
+        if rec.get("status") != "passed":
+            if not retained:
+                raise ValueError(f"source did not pass verification: {cid}")
+            path = (m.get("evidence") or {}).get("access_path")
+            if path not in counts:
+                raise ValueError("verification mismatch")
+            counts[path] += 1
+            compact.append({"candidate_id": cid, "access_path": path,
+                            "status": str(rec.get("status") or "failed"),
+                            "retained_existing": True})
+            retained_item = {k: v for k, v in m.items() if k not in ("alternatives", "duplicate_sources")}
+            retained_item["retained_existing"] = True
+            retained_item["current_status"] = str(rec.get("status") or "failed")
+            items.append(retained_item)
+            continue
         if fix_sudugu(source):
             from legado_audit.verifier import Verifier
             direct(source, m, Verifier().verify(source))
@@ -86,9 +156,13 @@ def prepare(results, previous_count):
     summary = REPORT.read_text("utf8").split("## 可用站点")[0].rstrip()
     summary = summary.replace("## 统计", "## 发布筛选前的验证统计")
     summary += (f"\n\n## 发布筛选\n\n规则初选 {len(rows)} 条，按题材标记和访问域名一致性排除 "
-                f"{len(rows)-approved} 条，合并同站入口 {approved-len(items)} 条。"
+                f"{len(rows)-approved} 条，合并同站入口 {max(0, approved-selected_build_count)} 条。"
                 f"最终 [网站清单](../SITES.md) 共 {len(items)} 条，"
-                f"搜索 {counts['search']} 条，发现 {counts['explore']} 条。\n")
+                f"搜索 {counts['search']} 条，发现 {counts['explore']} 条。")
+    if retained_count:
+        summary += (f"保留既有存量 {retained_count} 条（本轮未通过/待复核/异常，"
+                    f"状态未记为通过）。")
+    summary += "\n"
     REPORT.write_text(summary, encoding="utf8", newline="\n")
     print(len(rows), approved, len(items), counts)
 

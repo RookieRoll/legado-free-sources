@@ -37,6 +37,7 @@ from legado_audit import pipeline as audit_pipeline  # noqa: E402
 from legado_audit.cache import DEFAULT_CACHE_MAX_AGE_HOURS  # noqa: E402
 
 DEFAULT_SCAN_MAX_AGE_HOURS = 192.0
+WEEKLY_BASELINE_PATH = "cache/weekly-default-baseline.json"
 # Fixed prefilter seed for candidate queue metadata only; current-round
 # lightweight execution uses the plan-date seed and revalidates every candidate.
 WEEKLY_PREFILTER_SAMPLING_SEED = "20261224"
@@ -276,6 +277,7 @@ def stage_discover(root: Path, *, incremental: bool, scan_max_age_hours: float,
 
 def stage_build(root: Path, *, incremental: bool, cache_max_age_hours: float,
                 workers: int, verify_shards: int | None = None) -> dict[str, Any]:
+    _save_default_baseline(root)
     build_kwargs = dict(
         base_dir=str(root), max_sites=0, max_candidates=0,
         workers=workers, refresh=not incremental, timeout=6,
@@ -299,8 +301,35 @@ def stage_build(root: Path, *, incremental: bool, cache_max_age_hours: float,
     return {key: int(summary.get(key) or 0) for key in keys}
 
 
+def _save_default_baseline(root: Path) -> None:
+    root = Path(root)
+    export_p = root / "dist/legado-free-text-sources.json"
+    meta_p = root / "dist/legado-free-text-sources.meta.json"
+    if not (export_p.is_file() and meta_p.is_file()):
+        return
+    baseline = {
+        "export": json.loads(export_p.read_text("utf-8")),
+        "meta": json.loads(meta_p.read_text("utf-8")),
+    }
+    path = root / WEEKLY_BASELINE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(baseline, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_default_baseline(root: Path) -> dict[str, Any] | None:
+    path = Path(root) / WEEKLY_BASELINE_PATH
+    if not path.is_file():
+        return None
+    baseline = json.loads(path.read_text("utf-8"))
+    path.unlink(missing_ok=True)
+    return baseline
+
+
 def stage_release(root: Path, previous_count: int) -> dict[str, Any]:
-    prepare_release.prepare(Path("reports/verification_results.json"), previous_count)
+    baseline = _load_default_baseline(root)
+    prepare_release.prepare(
+        Path("reports/verification_results.json"), previous_count, baseline=baseline
+    )
     meta = json.loads((root / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
     data = json.loads((root / "dist/legado-free-text-sources.json").read_text("utf-8"))
     items = meta.get("items") or []
@@ -459,6 +488,7 @@ def run_weekly(base_dir: str | Path = ".", progress_path: str | Path | None = No
             errors.append(exc)
 
     with _working_directory(root):
+        _save_default_baseline(root)
         with ThreadPoolExecutor(max_workers=max(1, min(int(channel_workers), 2))) as pool:
             futures = [pool.submit(github_channel), pool.submit(web_channel)]
             for future in as_completed(futures):

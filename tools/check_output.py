@@ -19,6 +19,15 @@ from legado_audit.genre_filter import apply_filter, apply_female_filter
 from legado_audit.sites import site_key
 
 
+def _is_retained_existing(record) -> bool:
+    return (
+        isinstance(record, dict)
+        and record.get("retained_existing") is True
+        and isinstance(record.get("status"), str)
+        and record.get("status") not in ("", "passed")
+    )
+
+
 def check_snapshot(base_dir: Path) -> dict | None:
     """Validate the independent 276-source snapshot in addition to the default list."""
     snap_path = base_dir / "dist" / "refresh-20261220" / "legado-free-text-sources.json"
@@ -70,9 +79,9 @@ def check(base_dir: Path) -> dict:
     warnings = []
     export_path = base_dir / "dist" / "legado-free-text-sources.json"
     meta_path = base_dir / "dist" / "legado-free-text-sources.meta.json"
-    results_path = base_dir / "reports" / "verification_results.json"
+    results_path = base_dir / "reports" / "verified_sources.json"
     if not results_path.exists():
-        results_path = base_dir / "reports" / "verified_sources.json"
+        results_path = base_dir / "reports" / "verification_results.json"
     if not export_path.exists():
         return {"ok": False, "errors": ["missing export JSON"], "warnings": []}
     try:
@@ -83,7 +92,6 @@ def check(base_dir: Path) -> dict:
         errors.append("export JSON root is not an array")
         data = []
     keys = Counter()
-    passed_ids = set()
     by_id = {}
     if not results_path.exists():
         errors.append("missing verification results")
@@ -95,7 +103,6 @@ def check(base_dir: Path) -> dict:
                 if hashlib.sha256(export_path.read_bytes()).hexdigest() != rr["sha256"]:
                     errors.append("export SHA-256 differs from verified snapshot")
             by_id = {e["candidate_id"]: e for e in rr.get("results", [])}
-            passed_ids = {cid for cid, e in by_id.items() if e.get("status") == "passed"}
         except Exception as e:
             errors.append(f"verification results unreadable: {e}")
     meta = {}
@@ -119,7 +126,10 @@ def check(base_dir: Path) -> dict:
             continue
         meta_by_url[(m.get("bookSourceUrl"), m.get("bookSourceName"))] = m
         cid = m.get("candidate_id")
-        if cid not in passed_ids:
+        rec = by_id.get(cid)
+        if rec is None:
+            errors.append(f"meta candidate {cid} is not a passed verification result")
+        elif rec.get("status") != "passed" and not _is_retained_existing(rec):
             errors.append(f"meta candidate {cid} is not a passed verification result")
         ev = m.get("evidence") or {}
         samples = ev.get("samples") or []
@@ -212,6 +222,8 @@ def check(base_dir: Path) -> dict:
             verified = by_id.get(cid)
             if verified is None:
                 errors.append(f"export[{i}] missing verification result for {cid}")
+            elif verified.get("status") != "passed" and _is_retained_existing(verified):
+                pass
             elif verified.get("access_path") != path:
                 errors.append(f"export[{i}] access_path differs from verification result")
     duplicates = {k: v for k, v in keys.items() if v > 1}

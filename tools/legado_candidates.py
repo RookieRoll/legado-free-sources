@@ -296,6 +296,8 @@ def prepare_candidate_extension(
             reason = "EXISTING_COMPLETE_SITE"
         elif excluded(source, item) or apply_filter(source, item).get("action") != "keep":
             reason = "FEMALE_OR_NON_TEXT_FILTER"
+        elif item.get("retained_existing") is True and item.get("current_status") not in (None, "passed"):
+            reason = "RETAINED_EXISTING_NOT_PASSED"
         elif md3_pilot._eligible(source) is not True:
             reason = "NO_CREDENTIALS_OR_ENTRY_INELIGIBLE"
         elif len(endpoints(item)) != 1 or "" in endpoints(item):
