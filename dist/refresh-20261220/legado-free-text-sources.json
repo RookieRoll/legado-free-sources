@@ -1,7 +1,7 @@
 [
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "第四小说网🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.04xiaoshuo.com#🎃",
@@ -56,7 +56,7 @@
   },
   {
     "bookSourceComment": "// Error: Timed out waiting for 30000 ms",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "书院书城",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.19shuyuan.com",
@@ -104,7 +104,7 @@
     "sourceId": "archive.c1c2db7490999e4d53855df9",
     "bookSourceUrl": "http://23.224.242.55",
     "bookSourceName": "森林文学",
-    "bookSourceGroup": "精选实测 · 无需登录",
+    "bookSourceGroup": "精选实测 · 无需登录,网络可达",
     "bookSourceType": 0,
     "enabled": true,
     "enabledExplore": true,
@@ -246,7 +246,7 @@
     "_source_id": "2e0077dbadabe0aa0078a5d2354105d0d90418ee1d1c69505e7ca6d0b77a655e",
     "_yckceo_title": "分享2116个源合集",
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "爱看小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.2kk.la#",
@@ -299,7 +299,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "搜索链接规则为空",
+    "bookSourceGroup": "搜索链接规则为空,网络可达",
     "bookSourceName": "🪔️ 看书小说▫️",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.2l3.net/##@遇知",
@@ -346,7 +346,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "综合",
+    "bookSourceGroup": "综合,网络可达",
     "bookSourceName": "空白小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.swsk.org#",
@@ -444,7 +444,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "快速书源 ⚡,通常书源 📂",
+    "bookSourceGroup": "快速书源 ⚡,通常书源 📂,网络可达",
     "bookSourceName": "⚡📂八零小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wap.80ge.info/",
@@ -493,7 +493,7 @@
   },
   {
     "bookSourceComment": "2024年7月25日",
-    "bookSourceGroup": "小说",
+    "bookSourceGroup": "小说,网络可达",
     "bookSourceName": "📖82中文网【无搜索】@任尚仁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.82zg.com/",
@@ -532,7 +532,7 @@
   },
   {
     "bookSourceComment": "\"error:Unabletoresolvehost\"www.8kbook.com\":Noaddressassociatedwithhostname\n\"",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "📖 八块小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.8kbook.com/",
@@ -581,7 +581,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge.tv",
@@ -628,7 +628,7 @@
   },
   {
     "bookSourceComment": "发现",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "国学典籍（优+）",
     "bookSourceType": 0,
     "bookSourceUrl": "http://ab.newdu.com",
@@ -661,7 +661,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "笔趣阁类",
+    "bookSourceGroup": "笔趣阁类,网络可达",
     "bookSourceName": "笔趣阁4",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.abcbiquge.com/",
@@ -700,7 +700,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "📖 爱下书网",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.aixiashu.com/",
@@ -745,7 +745,7 @@
   },
   {
     "bookSourceName": "哎呦文学网  AUWXW.COM（天天）",
-    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说",
+    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说,网络可达",
     "bookSourceUrl": "https://www.auwxw.com",
     "bookSourceComment": "\n\nby天天的鸟蛋蛋\n目录url by= = \n2025/2/8",
     "bookSourceType": 0,
@@ -832,7 +832,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "大帝书阁",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.bbqsk.net",
@@ -956,7 +956,7 @@
     "_source_id": "c94df0c4bb1c956d1c2402f244704c316153e41a183567691763bfa1409a00bc",
     "_yckceo_title": "自用(4)",
     "bookSourceComment": "",
-    "bookSourceGroup": "已检,笔趣阁",
+    "bookSourceGroup": "已检,笔趣阁,网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wap.biqige.info/",
@@ -1003,7 +1003,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge.cc",
@@ -1040,7 +1040,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🔰普通,1030,无梦解书荒",
+    "bookSourceGroup": "🔰普通,1030,无梦解书荒,网络可达",
     "bookSourceName": "🔰 笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.biquge001.com/",
@@ -1084,7 +1084,7 @@
   },
   {
     "bookSourceComment": "gtyx\n同模板：https://www.dingdian365.com",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge345.com",
@@ -1217,7 +1217,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge7.xyz#",
@@ -1311,12 +1311,12 @@
     "lastUpdateTime": 1768530185929,
     "bookSourceName": "笔趣阁⁷⁸",
     "exploreUrl": "[{\"title\":\"༺ˇ»`全部分类´«ˇ༻\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},{\"title\":\"玄幻魔法\",\"url\":\"/sort/1/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"武侠修真\",\"url\":\"/sort/2/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"历史军事\",\"url\":\"/sort/4/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"科幻灵异\",\"url\":\"/sort/5/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"游戏竞技\",\"url\":\"/sort/6/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"其他类型\",\"url\":\"/sort/8/{{page}}/\",\"style\":{\"layout_flexGrow\":-1,\"layout_flexBasisPercent\":0.29}},{\"title\":\"༺ˇ»`全本分类´«ˇ༻\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},{\"title\":\"全部全本\",\"url\":\"/quanben/sort/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"玄幻魔法\",\"url\":\"/quanben/sort/1/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"武侠修真\",\"url\":\"/quanben/sort/2/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"历史军事\",\"url\":\"/quanben/sort/4/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"科幻灵异\",\"url\":\"/quanben/sort/5/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"游戏竞技\",\"url\":\"/quanben/sort/6/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"其他类型\",\"url\":\"/quanben/sort/8/{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}}]",
-    "bookSourceGroup": "经典书源",
+    "bookSourceGroup": "经典书源,网络可达",
     "customOrder": 58
   },
   {
     "bookSourceComment": "//By情无羁,25.02.01",
-    "bookSourceGroup": "小说",
+    "bookSourceGroup": "小说,网络可达",
     "bookSourceName": "免费小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.biqugehxs.com",
@@ -1366,7 +1366,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "全本小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.bond-y.com/",
@@ -1578,7 +1578,7 @@
   {
     "bookSourceUrl": "http://www.b5200.net#嘚嘚21.0201",
     "bookSourceName": "🎉笔趣阁①#嘚嘚21.0201",
-    "bookSourceGroup": "精选书源",
+    "bookSourceGroup": "精选书源,网络可达",
     "header": "",
     "bookSourceComment": "",
     "searchUrl": "http://www.b5200.net/modules/article/search.php?searchkey={{key}}",
@@ -1612,7 +1612,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge5200.cc#🎃",
@@ -1651,7 +1651,7 @@
   },
   {
     "bookSourceComment": "by二月无雪\n交流群：756138903",
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.bqquge.com",
@@ -1729,7 +1729,7 @@
     "searchUrl": "/search?q={{key}}&page={{page}}",
     "enabledExplore": true,
     "respondTime": 7429,
-    "bookSourceGroup": "小说",
+    "bookSourceGroup": "小说,网络可达",
     "exploreUrl": "📚 分类浏览::\n豪门::/haomenzongcai?page={{page}}\n悬疑::/xuanyilingyi?page={{page}}\n青春::/langmanqingchun?page={{page}}\n玄幻::/xianxiaxuanhuan?page={{page}}\n架空::/chuanyuejiakong?page={{page}}\n异能::/dushiyineng?page={{page}}\n🏆 排行榜::\n男频新书榜::/rank/20?page={{page}}\n男频阅读榜::/rank/1?page={{page}}\n📋 子榜单::\n古风世情::/rank/39?page={{page}}\n科幻末世::/rank/40?page={{page}}\n游戏体育::/rank/41?page={{page}}\n种田::/rank/44?page={{page}}\n年代::/rank/45?page={{page}}\n悬疑脑洞::/rank/48?page={{page}}\n快穿::/rank/50?page={{page}}\n星光璀璨::/rank/52?page={{page}}",
     "bookSourceComment": "//2026.6.21@by荡神\n//网站有些书下架了，会显示，但看不了",
     "bookSourceType": 0,
@@ -1753,7 +1753,7 @@
     }
   },
   {
-    "bookSourceGroup": "快速书源 ⚡,通常书源 📂",
+    "bookSourceGroup": "快速书源 ⚡,通常书源 📂,网络可达",
     "bookSourceName": "⚡📂错层小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.cuoceng.com/",
@@ -1809,7 +1809,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "常规站·搜索可用",
+    "bookSourceGroup": "常规站·搜索可用,网络可达",
     "bookSourceName": "错层小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.cuoceng.org/",
@@ -1869,7 +1869,7 @@
   },
   {
     "bookSourceComment": "20261021 V39 稳定版\nV35 基线 → 删掉 2 个有问题的源\n  × deqixss.com：章节正文加载失败（站方 JS 动态注入，轻页硬限制）\n  × sudugu.cc：最新章防爬保护正文加载失败\n保留 3 个全通源：deqixs.org / suduguu / washai\n20261020 V27 = V26 + 正则 ##/#dir## → ###dir## (保留结尾斜杠，解决详情页404)\n20261020 V26 = V24 + 去掉||(开源轻页不支持) + CSS group selector(h3,h1兼容单/多结果) + bookUrlPattern放宽\n20261020 V24 基线 = V12 精确复制（不动任何规则）\n20261020 v12：回退到 v3 基准方案 .con@textNodes（用户验证能读但只有第一页）。<js> 格式在开源轻页上根本不被识别，导致加载失败。nextContentUrl 语法待进一步研究。",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceType": 0,
     "enabled": true,
     "enabledCookieJar": false,
@@ -1941,7 +1941,7 @@
     }
   },
   {
-    "bookSourceGroup": "醉予",
+    "bookSourceGroup": "醉予,网络可达",
     "bookSourceName": "顶点小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.dingdian888.com/",
@@ -1980,7 +1980,7 @@
   },
   {
     "bookSourceComment": "根据 m.diyibanzhu.quest 当前移动版页面结构制作；搜索为 POST，目录与章节分页已配置。若站点改版需调整选择器。",
-    "bookSourceGroup": "自制书源",
+    "bookSourceGroup": "自制书源,网络可达",
     "bookSourceName": "第一版主（diyibanzhu.quest）",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.diyibanzhu.quest/",
@@ -2183,7 +2183,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "饿狼小说2",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.elkoparts.info",
@@ -2228,7 +2228,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索目录失效, 发现目录失效\n\n网站在墙内（无法登录，部分作者的文章看不到，需要可以fq访问esjzone.cc）",
-    "bookSourceGroup": "搜索目录失效,good,发现目录失效,轻小说",
+    "bookSourceGroup": "搜索目录失效,good,发现目录失效,轻小说,网络可达",
     "bookSourceName": "ESJ Zone@zone",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.esjzone.cc/",
@@ -2274,7 +2274,7 @@
   },
   {
     "bookSourceComment": "繁体字",
-    "bookSourceGroup": "小说源",
+    "bookSourceGroup": "小说源,网络可达",
     "bookSourceName": "恩施轻语（优+）",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.esjzone.one",
@@ -2323,7 +2323,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "非凡看书",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.feifanks.com#🎃",
@@ -2358,7 +2358,7 @@
   },
   {
     "bookSourceComment": "/*\n\tlyq\n\t搜索间隔30秒，很麻烦\n\t如果无法使用搜索，可以先获取书籍的详细网址，然后在开源阅读app的书架页面右上角的“添加网址”处，把书籍网址添加进去即可\n\t*/",
-    "bookSourceGroup": "test",
+    "bookSourceGroup": "test,网络可达",
     "bookSourceName": "格格党小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.alshuan.com/",
@@ -2407,7 +2407,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "25中文网",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.25zw.org",
@@ -2463,7 +2463,7 @@
   },
   {
     "bookSourceComment": "https://www.pilibook.net/\nhttp://m.i7wx.net",
-    "bookSourceGroup": "﹅ 通用书源▪︎玄奇",
+    "bookSourceGroup": "﹅ 通用书源▪︎玄奇,网络可达",
     "bookSourceName": "爱奇文学",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.i7wx.net",
@@ -2542,7 +2542,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "泡书吧",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.paoshuba.com",
@@ -2617,7 +2617,7 @@
   },
   {
     "bookSourceComment": "注意正文阅读时右上角要在图片模式那里选择txt",
-    "bookSourceGroup": "名著出版",
+    "bookSourceGroup": "名著出版,网络可达",
     "bookSourceName": "经典书库 jingdianbook.com",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.jingdianbook.com",
@@ -2718,7 +2718,7 @@
     "providerType": 0,
     "exploreUrl": "搜::/",
     "modificationDate": 1795566520553.913,
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "enabledExplore": true,
     "lastUpdateTime": 0,
     "enabled": true,
@@ -2753,7 +2753,7 @@
     "searchUrl": "/e/search/indexsearch.php,{\n  \"charset\": \"gb2312\",\n  \"method\": \"post\",\n  \"body\": \"keyboard={{key}}&show=title&classid=0\"\n}",
     "enabledExplore": true,
     "respondTime": 2611,
-    "bookSourceGroup": "小说",
+    "bookSourceGroup": "小说,网络可达",
     "exploreUrl": "[{\"title\":\"最新小说\",\"url\":\"/\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"精品小说\",\"url\":\"/book/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"都市小说\",\"url\":\"/dsxs/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"玄幻修真\",\"url\":\"/xuanhuan/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"历史军事\",\"url\":\"/lishi/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"科幻竞技\",\"url\":\"/khjj/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"穿越架空\",\"url\":\"/cyjk/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"鬼话悬疑\",\"url\":\"/guihua/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"同人小说\",\"url\":\"/tongren/<,index_{{page}}.html>\",\"style\":{\"layout_flexBasisPercent\":0.25,\"layout_flexGrow\":1}},{\"title\":\"排行榜单\",\"url\":\"/hot/<,index_{{page}}.html>\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}}]",
     "bookSourceType": 0,
     "bookSourceComment": "//同站 http://www.jpxs123.cc🪜\n//可看少年梦、刺猬猫、飞卢……",
@@ -2887,7 +2887,7 @@
     "_source_id": "7077ee1ef081b59ce8468d2f44c040a7f784dd82a6db0f251c17a053a7e65c83",
     "_yckceo_title": "校验400+",
     "bookSourceComment": "// Error: Connection reset",
-    "bookSourceGroup": "2026年11月07日",
+    "bookSourceGroup": "2026年11月07日,网络可达",
     "bookSourceName": "看小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://kanxiaoshuo.org/",
@@ -2964,12 +2964,13 @@
     "tocSort": "url",
     "uid": "啃书网_kenshuwx__www.kenshuzw.la",
     "enabled": true,
-    "bookSourceType": 0
+    "bookSourceType": 0,
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceUrl": "http://www.kk.la",
     "bookSourceName": "️ 爱小说啦",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookUrlPattern": "",
     "concurrentRate": "",
     "header": "",
@@ -3012,7 +3013,7 @@
   },
   {
     "bookSourceComment": "// Error: timeout",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "穿越小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.kk169.net#🎃",
@@ -3071,7 +3072,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "自写0625",
+    "bookSourceGroup": "自写0625,网络可达",
     "bookSourceName": "开心文学网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.kxwx.org",
@@ -3110,7 +3111,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁(免费小说)#书源.com",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.langrenxiaoshuo.com#🎃",
@@ -3163,7 +3164,7 @@
   },
   {
     "bookSourceComment": "                    \"error:Unable to resolve host \"www.32us.com\": No address associated with hostname\n                                        \"error:recvfrom failed: ECONNRESET (Connection reset by peer)\n                                        \"error:recvfrom failed: ECONNRESET (Connection reset by peer)\n                                        \"error:recvfrom failed: ECONNRESET (Connection reset by peer)\n                                        \"error:recvfrom failed: ECONNRESET (Connection reset by peer)\n                    \"error:recvfrom failed: ECONNRESET (Connection reset by peer)\n\"\"\"\"\"\"",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "🍺 顶点小说㉑",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.32us.com",
@@ -3205,7 +3206,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "❤小说",
+    "bookSourceGroup": "❤小说,网络可达",
     "bookSourceName": "✈烈火中文liehuozw",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.liehuozw.com",
@@ -3257,7 +3258,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🎃伪版主🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.ltxswu.me#🎃",
@@ -3304,7 +3305,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "💵 正版",
+    "bookSourceGroup": "💵 正版,网络可达",
     "bookSourceName": "📚 鲲弩小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.kunnu.com",
@@ -3364,7 +3365,7 @@
   },
   {
     "bookSourceComment": "//2024.10.27 ◎夜泽川◎",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "乐文小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.lwshuku.info/",
@@ -3411,7 +3412,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🎃梦远书城🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.mengyuanshuchengcn.com#🎃",
@@ -3484,7 +3485,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索失效\n\nby~江湖",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "元网小说（发现）",
     "bookSourceType": 0,
     "bookSourceUrl": "https://metanetnovel.com/",
@@ -3614,7 +3615,7 @@
     "_source_id": "507d01599edf0a2b4b906990f64d4c7325d1858bb742f5ed64c3f0e6e279ed40",
     "_yckceo_title": "「karin」继续合并别人的，以及仓库的爱丽丝源",
     "bookSourceComment": "",
-    "bookSourceGroup": "通常书源",
+    "bookSourceGroup": "通常书源,网络可达",
     "bookSourceName": "书满屋网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://mip.shumw.com",
@@ -3782,7 +3783,7 @@
     "_revision": "a46ea52eb466593cffc15991a5b4ec32d2d877235c6adc08730f60f6e772da68",
     "_source_id": "03774321d34ef54f39bb0d461af85b33201276451dba087b2792642961e6034e",
     "_yckceo_title": "自用备份",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "梦想家文学",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.mxjtedu.com/",
@@ -3886,7 +3887,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "特殊书源 🔞",
+    "bookSourceGroup": "特殊书源 🔞,网络异常",
     "bookSourceName": "🔞肉文屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.nprouwen.org#🎃",
@@ -3942,7 +3943,7 @@
   },
   {
     "bookSourceComment": "┍　　　　书源作者：萌  新　　　　┒\n├───┬────────────┤\n│！免责│本书源只提供代码进行技术│\n│！声明│交流，请于２４小时后删除│\n└────────────────┘",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "旧钢笔",
     "bookSourceType": 0,
     "bookSourceUrl": "https://p.jiugangbi.com",
@@ -3994,7 +3995,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "全本同人",
     "bookSourceType": 0,
     "bookSourceUrl": "https://qbtr.cc#",
@@ -4073,7 +4074,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "👔 绅士",
+    "bookSourceGroup": "👔 绅士,网络可达",
     "bookSourceName": "👔 情人游戏",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.qingrenyouxi.com/",
@@ -4150,7 +4151,7 @@
       "tocUrl": ".book_more@a@href"
     },
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "手机版平板电子书网",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wap.qiqixs.info#🎃",
@@ -4232,7 +4233,7 @@
   },
   {
     "bookSourceComment": "// Error: Timed out waiting for 180000 ms",
-    "bookSourceGroup": "📖 小说",
+    "bookSourceGroup": "📖 小说,网络可达",
     "bookSourceName": "📖 全本窝网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.quanbenwo.com/",
@@ -4341,11 +4342,12 @@
     "weight": 0,
     "customOrder": 1326,
     "respondTime": 35035,
-    "id": 0
+    "id": 0,
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "同站：https://m.rouwenwu3.com",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "📖肉肉屋10",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rourouwu10.com/#",
@@ -4397,7 +4399,7 @@
   },
   {
     "bookSourceComment": "同站：https://m.rourouwu3.com\nPO脸红 https://m.zpo18.com\n  PO文   https://m.xunhuanli.com",
-    "bookSourceGroup": "涩涩",
+    "bookSourceGroup": "涩涩,网络可达",
     "bookSourceName": "👔 肉肉屋②",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rourouwu2.com",
@@ -4476,7 +4478,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "肉肉屋🎃#3",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rourouwu5.com#🎃",
@@ -4570,11 +4572,12 @@
     "weight": 0,
     "customOrder": 3270,
     "respondTime": 26842,
-    "id": 0
+    "id": 0,
+    "bookSourceGroup": "网络异常"
   },
   {
     "bookSourceComment": "// Error: Timed out waiting for 300000 ms\n\n同站：\n肉色屋 https://m.rousewu.in",
-    "bookSourceGroup": "③🚫  禁验,⑶🔞  束冠",
+    "bookSourceGroup": "③🚫  禁验,⑶🔞  束冠,网络可达",
     "bookSourceName": "肉书屋①",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.roushuwu.com/#🚀",
@@ -4630,7 +4633,7 @@
   },
   {
     "bookSourceComment": "https://wap.popo.city",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "肉书屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.roushuwu7.com#♤yc",
@@ -4689,7 +4692,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🍰妖气",
+    "bookSourceGroup": "🍰妖气,网络可达",
     "bookSourceName": "肉文小说🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.rouwennp.org#🎃",
@@ -4740,7 +4743,7 @@
   },
   {
     "bookSourceComment": "同站： https://m.rouwenwu2.com\n新御书屋 https://m.xyushuwu.me\n   BL小说 https://m.roushuwu4.com\n                https://m.xtfree1.com\n    肉书屋 https://m.roushuwu7.com\n天美小说 https://m.tianmeixs.com\n PO言情  https://m.po18yq.com",
-    "bookSourceGroup": "🚬 特殊",
+    "bookSourceGroup": "🚬 特殊,网络异常",
     "bookSourceName": "🚬 肉文屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rouwenwu1.com",
@@ -4799,7 +4802,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🚬 特殊",
+    "bookSourceGroup": "🚬 特殊,网络异常",
     "bookSourceName": "🚬 肉文屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rouwenwu14.com",
@@ -4855,7 +4858,7 @@
   },
   {
     "bookSourceComment": "同站：\n PO文  https://wap.po18.work\n            https://m.ya49.com\n肉肉书 https://wap.rouroushu.com",
-    "bookSourceGroup": "成人书源",
+    "bookSourceGroup": "成人书源,网络异常",
     "bookSourceName": "🔞肉文屋1",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rouwenwu16.com/",
@@ -4905,7 +4908,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🔞",
+    "bookSourceGroup": "🔞,网络异常",
     "bookSourceName": "肉肉屋🎃#5",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rouwenwu3.com#🎃",
@@ -4980,7 +4983,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "免费",
+    "bookSourceGroup": "免费,网络可达",
     "bookSourceName": "关于小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.rulianshi.org#🎃",
@@ -5050,7 +5053,7 @@
   {
     "bookSourceUrl": "https://www.sangshixs.com",
     "bookSourceName": "九九藏书网 sangshixs.com",
-    "bookSourceGroup": "自用",
+    "bookSourceGroup": "自用,网络可达",
     "bookSourceType": 0,
     "bookSourceComment": "自己维护。多是完本老书。搜索结果是表格：书名、最新章节、作者。",
     "enabled": true,
@@ -5202,7 +5205,7 @@
     "_revision": "29e42d53623fe43ff5a2ee9c3fe59b7658ee9fa42b54b7113c8bac9d8c75d9f7",
     "_source_id": "a4c09057a2217bd7f0fb6af1700a34c0919ded97395cc893476e14cdf5bd29ac",
     "_yckceo_title": "自用",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.seekchimp.com",
@@ -5248,7 +5251,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🔞涩涩小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://sesebooks.com/#",
@@ -5327,7 +5330,7 @@
   },
   {
     "bookSourceComment": "\nby~江湖",
-    "bookSourceGroup": "🎉精品",
+    "bookSourceGroup": "🎉精品,网络可达",
     "bookSourceName": "🎉 无影小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.seying.cc",
@@ -5384,7 +5387,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "小说书城2",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wap.shukuge.com",
@@ -5460,7 +5463,7 @@
   },
   {
     "bookSourceComment": "//搜索字数6-20个字符之间",
-    "bookSourceGroup": "📖 小说",
+    "bookSourceGroup": "📖 小说,网络可达",
     "bookSourceName": "📖 手机看书",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.sjks88.com/",
@@ -5508,7 +5511,7 @@
   },
   {
     "bookSourceName": "搜小说网",
-    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说",
+    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说,网络可达",
     "bookSourceUrl": "https://wap.sou.com/",
     "bookSourceType": 0,
     "enabled": true,
@@ -5572,7 +5575,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "搜小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://wap.sou78.com/",
@@ -5637,7 +5640,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索失效",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "少数派吧",
     "bookSourceType": 0,
     "bookSourceUrl": "https://sspwk.me",
@@ -5782,7 +5785,7 @@
     "_revision": "0af69282caa5748ac1b949321aa00235001610ff94cffd9d0b9d6dc42189b9c8",
     "_source_id": "d0919fccd256859e8e685d8a0c410d09c17cec6059961b4f4e83c4b1c980f8e2",
     "_yckceo_title": "优选书源",
-    "bookSourceGroup": "优选书源",
+    "bookSourceGroup": "优选书源,网络可达",
     "bookSourceName": "圣武书屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.sswsk.com/",
@@ -5835,7 +5838,7 @@
   },
   {
     "bookSourceComment": "by 艳阳\nwarning:该书源仅支持精准搜索！\n已修复章节分页内容显示不全问题",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "速读谷书1",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.sudugu.cc",
@@ -5923,11 +5926,12 @@
     "ruleContent": {
       "content": "class.con@html",
       "nextContentUrl": "class.prenext@span.-1@a@href"
-    }
+    },
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "by艳阳",
-    "bookSourceGroup": "通常书源",
+    "bookSourceGroup": "通常书源,网络可达",
     "bookSourceName": "速读谷",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.suduguu.com/",
@@ -5993,7 +5997,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "源仓库,小说 书源",
+    "bookSourceGroup": "源仓库,小说 书源,网络可达",
     "bookSourceName": "天堂深圳",
     "bookSourceType": 0,
     "bookSourceUrl": "http://tiantangxiangzuoshenzhenwangyou.qwyd.net",
@@ -6032,7 +6036,7 @@
   {
     "bookSourceUrl": "https://tianyashuku.net",
     "bookSourceName": "天涯书库 tianyashuku.net",
-    "bookSourceGroup": "自用",
+    "bookSourceGroup": "自用,网络可达",
     "bookSourceType": 0,
     "bookSourceComment": "自己维护。偏出版书和经典书（金庸、古龙、名著等），也有部分网络小说。搜索结果里只有书名和封面，作者在详情页。",
     "enabled": true,
@@ -6079,7 +6083,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "念心 || 出版,念心 || 小说",
+    "bookSourceGroup": "念心 || 出版,念心 || 小说,网络可达",
     "bookSourceName": "同人小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://trxs.cc",
@@ -6203,7 +6207,7 @@
     "_source_id": "e86054f69343580865643ed177d59a60420cc86b7c3e6adf0a02e394d8eb1ff9",
     "_yckceo_title": "「karin」继续合并仓库的新源，以及别人的合集re",
     "bookSourceComment": "",
-    "bookSourceGroup": "快速书源 ,通常书源",
+    "bookSourceGroup": "快速书源 ,通常书源,网络可达",
     "bookSourceName": "台湾小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://twshux.cc",
@@ -6368,7 +6372,7 @@
     "_source_id": "cfeec3716634c57131a0fc2685ba5d146bc2b520301c270803f6c52889730934",
     "_yckceo_title": "自用(11)看介绍",
     "bookSourceComment": "➠搜索三字以上",
-    "bookSourceGroup": "。。。。。。。。。。",
+    "bookSourceGroup": "。。。。。。。。。。,网络可达",
     "bookSourceName": "五二零同人°",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.txt520.com",
@@ -6443,11 +6447,12 @@
     "weight": 0,
     "customOrder": 2577,
     "respondTime": 4654,
-    "id": 0
+    "id": 0,
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "💠 微风小说🈲",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.wfxs.tw/",
@@ -6609,7 +6614,7 @@
     "_source_id": "1166bfcf6ef5782bdecc34b1d03e2dd30241799241b2d8d14b6afe225b11f952",
     "_yckceo_title": "「karin」继续合并仓库的新源，以及别人的合集re",
     "bookSourceComment": "by二月无雪\n交流群：756138903",
-    "bookSourceGroup": "通常书源",
+    "bookSourceGroup": "通常书源,网络可达",
     "bookSourceName": "无极书院",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.wjzxchina.com",
@@ -6667,7 +6672,7 @@
   {
     "bookSourceUrl": "https://www.wuxiayue.com",
     "bookSourceName": "武侠小说网 wuxiayue.com",
-    "bookSourceGroup": "自用",
+    "bookSourceGroup": "自用,网络可达",
     "bookSourceType": 0,
     "bookSourceComment": "自己维护。长章节会分成几页（标题里的「1/3」），靠 nextContentUrl 自动接上。搜索一次返回全部结果，没有翻页。",
     "enabled": true,
@@ -6717,7 +6722,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🔞特殊🔞",
+    "bookSourceGroup": "🔞特殊🔞,网络可达",
     "bookSourceName": "🧾笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.b5200.net-By Dark",
@@ -6753,7 +6758,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🎉精品",
+    "bookSourceGroup": "🎉精品,网络可达",
     "bookSourceName": "🎉 笔趣阁14",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge5200.cc-By Dark",
@@ -6789,7 +6794,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "万相书城",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.wxsck.com",
@@ -6838,7 +6843,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "优选书源by沐云风",
+    "bookSourceGroup": "优选书源by沐云风,网络可达",
     "bookSourceName": "万象书城",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.wxscs.com##细雨尘寰",
@@ -6905,7 +6910,7 @@
   },
   {
     "bookSourceName": "万象书城",
-    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说",
+    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说,网络可达",
     "bookSourceUrl": "https://www.wxscs.com细雨尘寰",
     "bookSourceType": 0,
     "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 10) Mobile Safari/537.36\"}",
@@ -6947,7 +6952,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🍺 男频",
+    "bookSourceGroup": "🍺 男频,网络可达",
     "bookSourceName": "🍺 快眼看书",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.booksky.cc",
@@ -7033,7 +7038,8 @@
     "weight": 0,
     "customOrder": 940,
     "respondTime": 2672,
-    "id": 0
+    "id": 0,
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "",
@@ -7085,7 +7091,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "奇书网包",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.xqishuta.com",
@@ -7150,7 +7156,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "-------",
+    "bookSourceGroup": "-------,网络可达",
     "bookSourceName": "夜天连看",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.yetianlian.cc#",
@@ -7200,7 +7206,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "综合",
+    "bookSourceGroup": "综合,网络可达",
     "bookSourceName": "2",
     "bookSourceType": 0,
     "bookSourceUrl": "https://yibaobang.com/",
@@ -7247,7 +7253,7 @@
   },
   {
     "bookSourceComment": "同站：\n新御书屋 https://m.eyushuwu.com \n新御宅屋 https://m.nprouwen.net\n 19书院   https://m.19shuyuan.com\n   56ms   https://m.jizai12.com",
-    "bookSourceGroup": "🚬 特殊",
+    "bookSourceGroup": "🚬 特殊,网络可达",
     "bookSourceName": "🚬 新欲望社",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.yuwangshe.net",
@@ -7302,7 +7308,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "欲望社②",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.yuwangshe.one/#🚀",
@@ -7395,7 +7401,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "通常书源 📂",
+    "bookSourceGroup": "通常书源 📂,网络异常",
     "bookSourceName": "📂漫花小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.23mhx.com/##",
@@ -7441,7 +7447,7 @@
   },
   {
     "bookSourceComment": "// Error: Timed out waiting for 20000 ms",
-    "bookSourceGroup": "校验超时",
+    "bookSourceGroup": "校验超时,网络异常",
     "bookSourceName": "♜ 若雨中文 #一程1101",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.3yt.com#yc1101",
@@ -7492,7 +7498,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "天域战歌整理",
+    "bookSourceGroup": "天域战歌整理,网络异常",
     "bookSourceName": "4020电子书",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.wsskw.com",
@@ -7529,7 +7535,7 @@
   },
   {
     "bookSourceComment": "杰奇 CMS 站，SSR 直出；搜索 /search/articlename/{key}/{page}.html，目录 /book/{id}/，正文 div#acontent。",
-    "bookSourceGroup": "通常书源 📂,已改写发现",
+    "bookSourceGroup": "通常书源 📂,已改写发现,网络可达",
     "bookSourceName": "📂51小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.51ss.com",
@@ -7576,7 +7582,7 @@
   },
   {
     "bookSourceComment": "五八书阁（m.5859ycdh.com）\n免费小说阅读网站，无需登录，无搜索次数限制。\n【技术实现】\n搜索：POST /search/（body: q={{key}}），不支持分页\n发现：分类目录（/wuba131/~139/）+ 书库 + 排行榜 + 完本\n  - 分类/书库/排行榜支持 ?page={{page}} 分页\n  - 完本不支持分页（固定100本）\n详情：/wuba/{bookId}/ CSS 选择器\n目录：/wuba/{bookId}/list.html（全量章节，无分页）\n正文：/wubashu/{bookId}/{chapterId}.html（章节内分页，#PageSet）\n【URL 规律】\n书籍详情：/wuba/{bookId}/\n章节目录：/wuba/{bookId}/list.html\n正文页面：/wubashu/{bookId}/{chapterId}.html\n正文分页：{chapterId}-{pageNum}.html\n【规则语法说明】\n- 详情页：用 Default规则语法(class.B@tag.dd.1@...) 和 CSS类选择器(span.ml, span.c)\n- 发现/搜索页：用 Default规则语法(tag.dd.1@...)，因为CSS选择器不支持数字索引\n- 发现页 dl.B（大卡片）和 dl.S（小卡片）共存，bookList 用逗号合并\n- 部分页面图片使用 data-src 懒加载，已用 || 兼容\n- 正文末尾有广告文本，已用正则清理\n- 正文有内分页，已配置 nextContentUrl\n- 编码：UTF-8",
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "五八书阁",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.5859ycdh.com",
@@ -7631,7 +7637,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "综合",
+    "bookSourceGroup": "综合,网络异常",
     "bookSourceName": "乐库小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.6lk.la/",
@@ -7683,7 +7689,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "书源12",
+    "bookSourceGroup": "书源12,网络异常",
     "bookSourceName": "💗 九五小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.95shubao.cc",
@@ -7757,7 +7763,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "疯情书库🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "http://aabook.cyou#🎃",
@@ -7814,7 +7820,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "穿越",
+    "bookSourceGroup": "穿越,网络异常",
     "bookSourceName": "顶点小说",
     "bookSourceTimeout": 329,
     "bookSourceType": 0,
@@ -7856,7 +7862,7 @@
   },
   {
     "bookSourceName": "八哥小说",
-    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说",
+    "bookSourceGroup": "✔️2025-11-2去重校验 by-coco,小说,网络可达",
     "bookSourceUrl": "https://www.bagzw.com",
     "bookSourceType": 0,
     "enabled": true,
@@ -7909,7 +7915,7 @@
   },
   {
     "bookSourceComment": "v1.0(原版·苍茫标准化)\n功能：搜索+发现+详情+目录+正文全可用\n站点：玩文学小说网 baowx.com\n特征：OG标签全覆盖、POST搜索(固定_token)、目录内嵌详情页无翻页、正文单页提取\n维护关注：搜索_token是否定期更换、正文容器class是否变化",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "玩文学小1",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.baowx.com",
@@ -7965,7 +7971,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络异常",
     "bookSourceName": "必去楼子",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.bequ6.org#",
@@ -8014,7 +8020,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "爱奇电子书",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.i7txt.cc",
@@ -8057,7 +8063,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔趣阁2345",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge2345.com",
@@ -8097,7 +8103,7 @@
   },
   {
     "bookSourceComment": "无搜索",
-    "bookSourceGroup": "书源6号",
+    "bookSourceGroup": "书源6号,网络可达",
     "bookSourceName": "笔趣阁⑭",
     "bookSourceType": 0,
     "bookSourceUrl": "https://biquge42.com",
@@ -8144,7 +8150,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquge555.net",
@@ -8193,7 +8199,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "笔趣阁类",
+    "bookSourceGroup": "笔趣阁类,网络可达",
     "bookSourceName": "笔趣阁136",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biquluo.la",
@@ -8260,7 +8266,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "笔趣阁类",
+    "bookSourceGroup": "笔趣阁类,网络可达",
     "bookSourceName": "笔趣阁142",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biqusan.com/",
@@ -8304,7 +8310,7 @@
   },
   {
     "bookSourceComment": "精准搜索",
-    "bookSourceGroup": "快速书源 ,通常书源",
+    "bookSourceGroup": "快速书源 ,通常书源,网络可达",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.biqvge99.cc/#pb1101",
@@ -8360,7 +8366,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "书源验证",
+    "bookSourceGroup": "书源验证,网络异常",
     "bookSourceName": "⚡📂无双小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.buxia.la/",
@@ -8414,7 +8420,7 @@
   },
   {
     "bookSourceComment": "-原作者：酷安 转义字符\n-雨落星辰添加发现规则\n维护搜索12-31\n书源问题反馈：961955482",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "笔下文学",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.bxsw7.com/",
@@ -8634,7 +8640,7 @@
   },
   {
     "bookSourceComment": "by:繁華落盡終成殤",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "当书网cc",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.dangshu.cc",
@@ -8690,7 +8696,7 @@
   },
   {
     "bookSourceComment": "有黄广告\n@dy_天天的鸟蛋蛋\n//这个小说网简介里面的网站基本都是同模板。\n除了分类不一样。\n如\n请看小说网：https://www.qingkan9.com/\n笔趣阁小说网：http://www.03030.cc/\n。。。\n分类1\n[{\"title\":\"玄幻\",\"url\":\"/list1/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/list2/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/list3/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/list4/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/list5/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/list6/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/list7/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/list8/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"排行\",\"url\":\"\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"周榜\",\"url\":\"/top/week_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/week_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/week_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/week_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/week_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/week_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/week_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/week_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/week_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}}\n,{\"title\":\"月榜\",\"url\":\"/top/month_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/month_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/month_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/month_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/month_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/month_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/month_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/month_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/month_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"总榜\",\"url\":\"/top/all_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/all_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/all_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/all_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/all_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/all_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/all_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/all_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/all_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"完本\",\"url\":\"/full/0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/full/1_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/full/2_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/full/3_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/full/4_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/full/5_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/full/6_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/full/7_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/full/8_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}}]\n分类二\n[{\"title\":\"玄幻\",\"url\":\"/1/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/2/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/3/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/4/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/5/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/6/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/7/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/8/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"排行\",\"url\":\"\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"周榜\",\"url\":\"/top/week_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/week_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/week_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/week_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/week_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/week_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/week_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/week_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/week_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}}\n,{\"title\":\"月榜\",\"url\":\"/top/month_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/month_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/month_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/month_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/month_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/month_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/month_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/month_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/month_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"总榜\",\"url\":\"/top/all_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/all_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/all_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/all_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/all_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/all_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/all_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/all_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/all_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"完本\",\"url\":\"/full/0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/full/1_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/full/2_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/full/3_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/full/4_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/full/5_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/full/6_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/full/7_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/full/8_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}}]",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "大唐小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.dtxsw.com",
@@ -8741,7 +8747,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "恩京书房",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.enjing.net",
@@ -8787,7 +8793,7 @@
   },
   {
     "bookSourceComment": "有黄广告",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "二三中文",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wap.ersanxs.info",
@@ -8829,7 +8835,7 @@
   },
   {
     "bookSourceComment": "点点小说 favddd.com：发现页+搜索+详情+目录（章节链接 base64 混淆，纯JS解码）+正文 AES-128-CBC 前端加密（纯JS解密），2026-12-10 制作",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "点点小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.favddd.com",
@@ -8881,7 +8887,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "疯读小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://fiction.fengduxiaoshuo.com#",
@@ -8929,7 +8935,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "书源验证",
+    "bookSourceGroup": "书源验证,网络异常",
     "bookSourceName": "鬼吹灯",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.gdbzkz.la#",
@@ -9025,7 +9031,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "²♨笔-趣-阁❆",
+    "bookSourceGroup": "²♨笔-趣-阁❆,网络异常",
     "bookSourceName": "新笔趣阁①",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.xbiquge.la",
@@ -9066,7 +9072,7 @@
   },
   {
     "bookSourceComment": "\"error:Unabletoresolvehost\"www.yjcat.com\":Noaddressassociatedwithhostname\n\"",
-    "bookSourceGroup": "²♨笔-趣-阁❆",
+    "bookSourceGroup": "²♨笔-趣-阁❆,网络异常",
     "bookSourceName": "笔趣阁㊵",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.yjcat.com",
@@ -9105,7 +9111,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络异常",
     "bookSourceName": "来读小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.ilaidudu.com/",
@@ -9157,7 +9163,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "小说源",
+    "bookSourceGroup": "小说源,网络异常",
     "bookSourceName": "醉读小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wap.imaxreader.com/#喜静",
@@ -9230,7 +9236,8 @@
     },
     "uid": "思路客_isiluke_la__www.isiluke.la",
     "enabled": true,
-    "bookSourceType": 0
+    "bookSourceType": 0,
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceUrl": "http://www.kudushu.org/",
@@ -9348,7 +9355,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索失效\n\nmitjavaz\nUID: 5208\n",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "轻之文库（发现）",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.linovel.net#mitm",
@@ -9404,7 +9411,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "涩文",
+    "bookSourceGroup": "涩文,网络异常",
     "bookSourceName": "萝莉文学",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.luoliwx.net",
@@ -9448,7 +9455,7 @@
   },
   {
     "bookSourceComment": ".book > div",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "蚂蚁阅读",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.mayitxt.org/",
@@ -9495,7 +9502,7 @@
   },
   {
     "bookSourceComment": "24.12.28 by 明月",
-    "bookSourceGroup": "通常书源 📂,快速书源 ⚡",
+    "bookSourceGroup": "通常书源 📂,快速书源 ⚡,网络异常",
     "bookSourceName": "📂梦书中文",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.mcxs.la",
@@ -9547,7 +9554,7 @@
   },
   {
     "bookSourceComment": "2024.6.3\n2024.7.1修复搜索\nby墨殇",
-    "bookSourceGroup": "通常书源 📂,快速书源 ⚡",
+    "bookSourceGroup": "通常书源 📂,快速书源 ⚡,网络异常",
     "bookSourceName": "📂梦芳小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.mengfang.net/",
@@ -9641,7 +9648,7 @@
     }
   },
   {
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "污书屋#2",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.miaoquan.com",
@@ -9735,7 +9742,7 @@
   {
     "bookSourceUrl": "http://www.paoshu8.com/",
     "bookSourceName": "泡书吧子",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "header": "{\n  \"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko, By Black Prism) Chrome/99.0 Safari/537.36\"\n}",
     "bookSourceComment": "// Error: 搜索失效",
     "searchUrl": "/modules/article/search.php?searchkey={{key}}",
@@ -9776,7 +9783,7 @@
     }
   },
   {
-    "bookSourceGroup": "书源验证",
+    "bookSourceGroup": "书源验证,网络异常",
     "bookSourceName": "平凡小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.pfwx.com",
@@ -9816,7 +9823,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索失效",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络异常",
     "bookSourceName": "读了小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.dule.cc",
@@ -9858,7 +9865,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "全本小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://quanben.io",
@@ -9922,11 +9929,12 @@
     "tocSort": "url",
     "uid": "quanbenxiaoshuo.com",
     "enabled": true,
-    "bookSourceType": 0
+    "bookSourceType": 0,
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "酷安 @吉王义昊\nGitHub：https://github.com/jiwangyihao/source-j-legado\n# 关于许可的额外声明（在线版本参见 GitHub，以在线版本为准）\n- 当许可证与本声明冲突时，以本声明为准；\n- 对于本仓库中的任意代码片段：按照 `MPL 2.0` 中有关约定执行；\n- 对于本仓库中的某一完整书源的转载或二次开发，需满足以下全部条件：\n  - 在[本仓库](https://github.com/jiwangyihao/source-j-legado)的 `issue` 中提出请求并具体说明转载地址、二次开发后的书源开源地址以及其他必要信息；\n  - 等待原作者（即本仓库的初始所有者和初始代码贡献者 [@jiwangyihao](https://github.com/jiwangyihao)）查看并通过 `issue` 或依据原作者要求更改转载方式或补充更详细的信息。\n  - 考虑到本项目弃坑的可能，新 `issue` 开启后超过 20 个工作日原作者没有回复或者原作者回复要求更改的 `issue` 在更改后超过 20 个工作日原作者没有回复即视为原作者通过该 `issue`：\n    - 此处的 `issue` 仅包括在[本仓库](https://github.com/jiwangyihao/source-j-legado)开启的，处于「开启状态」的 issue。（也就是说，请不要在已经关闭的 issue 中回复）。\n    - 对于此种方式通过的 issue，转载/二次开发者仍应当遵守本声明中已经写明的相关约定。\n  - 不得上传至源仓库或整理至`非轻小说专用`的书源合集中并应当避免其他人将转载/二次开发版本上传至源仓库或整理至`非轻小说专用`的书源合集中：\n    - 关于轻小说的定义的额外说明：不包括国内的原创网络文学作品（如 `SF 轻小说` 中的原创轻小说以及`起点中文网`中标签包含轻小说的作品）。\n    - 轻小说专用的定义：有且仅有想看轻小说的人可能会添加。\n  - 必须在转载/二次开发地址的明显位置完整包含本声明的全部内容。\n  - 必须保留源注释中原有的更改记录。",
-    "bookSourceGroup": "快速书源 ⚡,通常书源 📂",
+    "bookSourceGroup": "快速书源 ⚡,通常书源 📂,网络可达",
     "bookSourceName": "⚡📂rezero",
     "bookSourceType": 0,
     "bookSourceUrl": "https://re0zero.top",
@@ -9976,7 +9984,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "⁴☃晨光雨露᭄精品源",
+    "bookSourceGroup": "⁴☃晨光雨露᭄精品源,网络异常",
     "bookSourceName": "💯全本小说5200",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.xs5200.com/",
@@ -10034,7 +10042,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "吧书荒慌🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.shuhuanghuang.com#🎃",
@@ -10085,7 +10093,7 @@
   },
   {
     "bookSourceComment": "有些内容需要登录 才会显示",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "书荒网吧",
     "bookSourceType": 0,
     "bookSourceUrl": "https://shuhuangw.com",
@@ -10140,7 +10148,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🎃书客吧🎃#2",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.shuke8.cc#🎃",
@@ -10195,7 +10203,7 @@
   {
     "bookSourceUrl": "http://www.siluwu.com#🎃",
     "bookSourceName": "思路客",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络异常",
     "bookUrlPattern": "",
     "bookSourceComment": "// Error: timeout",
     "searchUrl": "http://www.siluwu.com/modules/article/search.php?searchkey={{key}}&action=login,{\n  \"charset\": \"utf-8\"\n}",
@@ -10228,7 +10236,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "⁹ಥ刘备入川☯",
+    "bookSourceGroup": "⁹ಥ刘备入川☯,网络可达",
     "bookSourceName": "第一版主④",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.sinodan.cc",
@@ -10273,7 +10281,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "小说源",
+    "bookSourceGroup": "小说源,网络异常",
     "bookSourceName": "爱下",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.sjwx.la#🎃",
@@ -10404,7 +10412,7 @@
     "enabled": true,
     "key": "http://www.swangwx.la/",
     "bookSourceUrl": "http://www.swangwx.la/",
-    "bookSourceGroup": "小说",
+    "bookSourceGroup": "小说,网络异常",
     "jsLib": "",
     "lastUpdateTime": 1745560313946,
     "concurrentRate": "",
@@ -10439,7 +10447,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "💵 正版",
+    "bookSourceGroup": "💵 正版,网络可达",
     "bookSourceName": "💵 塔读文学",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.tadu.com",
@@ -10505,7 +10513,7 @@
   },
   {
     "bookSourceComment": "// Error: 发现失效, 搜索失效",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络可达",
     "bookSourceName": "广安中文",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.gazww.com",
@@ -10547,7 +10555,7 @@
   },
   {
     "bookSourceComment": "天空书屋 m.tkshuw.com（移动版）书源\n\n【站点结构】\n· 搜索：GET /search.html?nf=关键词（页面表单虽写 method=post name=s，但 POST 返回 404；必须 GET nf）\n· 搜索无分页，单页最多 100 条；无结果输出「没有关于(xxx)的内容」\n· 详情：/nf_{id}/ 与 /nf_{id}.html 均可，内容一致\n· 目录：/nf_{id}/all.html 全量单页（实测 4058 章仍单页，无分页）\n· 正文：/nf_{id}/{章节序号}.html，章内分页为 {序号}_2.html、{序号}_3.html…\n· pb_next 在「章内最后一页」指向下一章、在「全书最后一章」指向详情页，\n  故 nextContentUrl 用 JS 只接受「数字_数字.html」形态，避免串章/把详情页当正文。\n· 目录里存在「无效章节,已被删除」的空章节，正文页为「章节内容加载失败」，属站点自身数据问题。\n\n【风控】\n· Cloudflare 前置（DYNAMIC，无 JS 挑战）；搜索为服务端检索，响应 1~3s。\n· concurrentRate=1/1500：全站每 1.5 秒最多 1 次请求，既压低搜索频率也保护正文抓取。\n  想更快阅读可改 1/800；想更保守可改 1/3000。切勿用脚本高频试探搜索接口。\n\n【登录】\n· 移动站无登录/注册入口（login.html、user/ 均 404），搜索/详情/目录/正文全部免登录。\n· 未写登录 UI，loginCheckJs 留空。\n\n【UA】\n· header 固定 Android Chrome 移动 UA + Referer；桌面 UA 也能取到同样结构，但本站为 m 站，移动 UA 更贴近真实访问。",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceName": "天空书屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.tkshuw.com",
@@ -10604,7 +10612,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "甜梦文库",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.tmwk.cc",
@@ -10653,7 +10661,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "⁶❀耽女︎ºั轻言",
+    "bookSourceGroup": "⁶❀耽女︎ºั轻言,网络异常",
     "bookSourceName": "溜达小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.liudatxt.com",
@@ -10711,7 +10719,7 @@
   {
     "bookSourceUrl": "http://www.txtshuku.org已整理",
     "bookSourceName": "溜达小说",
-    "bookSourceGroup": "小说 书源",
+    "bookSourceGroup": "小说 书源,网络异常",
     "bookUrlPattern": "已校验",
     "header": "",
     "bookSourceComment": "// Error: timeout",
@@ -10757,7 +10765,7 @@
   {
     "bookSourceUrl": "http://www.tycqxs.com",
     "bookSourceName": "天域小说网",
-    "bookSourceGroup": "⁴☃晨光雨露᭄精品源",
+    "bookSourceGroup": "⁴☃晨光雨露᭄精品源,网络异常",
     "bookUrlPattern": "",
     "bookSourceComment": "\"error:Failedtoconnecttowww.tycqxs.com/186.190.210.111:443\n\"",
     "exploreUrl": "玄幻::/xuanhuanxiaoshuo/\n修真::/xiuzhenxiaoshuo/\n都市::/dushixiaoshuo/\n穿越::/chuanyuexiaoshuo/\n网游::/wangyouxiaoshuo/\n科幻::/kehuanxiaoshuo/",
@@ -10802,7 +10810,7 @@
   {
     "bookSourceUrl": "http://wap.ujxsw.org/##@鱼",
     "bookSourceName": "🍺 悠久小说",
-    "bookSourceGroup": "🍺 特优",
+    "bookSourceGroup": "🍺 特优,网络异常",
     "exploreUrl": "[{\"title\":\"🍁排行榜🍁\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},{\"title\":\"点击榜\",\"url\":\"/top/allvisit_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"收藏榜\",\"url\":\"/top/goodnum_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"推荐榜\",\"url\":\"/top/allvote_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"最新小说\",\"url\":\"/top/postdate_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"最近更新\",\"url\":\"/top/lastupdate_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"字数排行\",\"url\":\"/top/size_{{page}}/\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},{\"title\":\"🍁分类🍁\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},{\"title\":\"玄幻奇幻\",\"url\":\"/xuanhuan/{{page}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}},{\"title\":\"仙侠修真\",\"url\":\"/wuxia/{{page}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}},{\"title\":\"都市青春\",\"url\":\"/dushi/{{page}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}},{\"title\":\"历史穿越\",\"url\":\"/lishi/{{page}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}},{\"title\":\"游戏动漫\",\"url\":\"/youxi/{{page}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}},{\"title\":\"科幻灵异\",\"url\":\"/kehuan/{{page}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}},{\"title\":\"全本完结\",\"url\":\"/full/{{page}}.html\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.4}}]",
     "searchUrl": "/searchbooks.php,{\n  \"body\": \"searchkey={{key}}\",\n  \"method\": \"POST\"\n}",
     "bookSourceType": 0,
@@ -10843,7 +10851,7 @@
   },
   {
     "bookSourceComment": "蚂蚁文学网（www.uufor.com，UTF-8，服务端渲染）。搜索 GET /search/?searchkey=关键词，结果项 div.item（dt a 书名+链接、dd 简介、.btm a 作者、img data-original 封面）。详情 /read/txt<id>.html：h1 书名、#info p a 作者、p.sort 类别、#intro 简介、#fmimg img[data-original] 封面、a[rel=chapter] 最新章节；整本目录在同一页 #list dl 里（最新章节块 + 全部章节块，后者含展开后的 .hc 隐藏章节），用 dt:nth-of-type(2) ~ a 只取「全部章节目录」之后的章节，避免最新章节重复。正文 SSR 在 #booktxt 的 p 段落里，长章节被拆成 /read/<bookid>/<cid>_2.html 子页，用 #next_url 且必须是 _N.html 形态才续读。全站正文匿名可读，未见 VIP/登录门禁，故不配置账号。发现页走 /html/<分类>/list_<页码>.html（每页 15 本，玄幻 5162 页）。",
-    "bookSourceGroup": "小说",
+    "bookSourceGroup": "小说,网络异常",
     "bookSourceName": "蚂蚁文学网",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.uufor.com",
@@ -10894,7 +10902,7 @@
   },
   {
     "bookSourceComment": "UU看书 www.uukan.org（原思兔小说）。搜索 /search/{关键字}.html，详情 /book/{书ID}.html，目录 /chapter/{书ID}/1.html 分 3 页每页 500 章，正文容器 div#content。",
-    "bookSourceGroup": "tickmao精选",
+    "bookSourceGroup": "tickmao精选,网络可达",
     "bookSourceName": "看书",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.uukan.org",
@@ -10942,7 +10950,7 @@
   },
   {
     "bookSourceComment": "// Error: 发现失效, 搜索失效\n\nby二月无雪\n交流群：756138903",
-    "bookSourceGroup": "1,发现失效,搜索失效",
+    "bookSourceGroup": "1,发现失效,搜索失效,网络异常",
     "bookSourceName": "八一中文",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.wangshuwx.com",
@@ -10993,7 +11001,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🐣玩文学",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.wanwx.com/##ʕ ᵔᴥᵔ ʔ喜静",
@@ -11048,7 +11056,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "📖 小说",
+    "bookSourceGroup": "📖 小说,网络异常",
     "bookSourceName": "📖 未来天王",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.weilaitianwang.com/",
@@ -11089,7 +11097,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "文桑小说（优）",
     "bookSourceTimeout": 308,
     "bookSourceType": 0,
@@ -11146,7 +11154,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "临时",
+    "bookSourceGroup": "临时,网络异常",
     "bookSourceName": "文学度网",
     "bookSourceTimeout": 343,
     "bookSourceType": 0,
@@ -11198,7 +11206,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "³۝天域整理",
+    "bookSourceGroup": "³۝天域整理,网络异常",
     "bookSourceName": "无限小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.siluks.com",
@@ -11240,7 +11248,7 @@
   },
   {
     "bookSourceComment": "//↑书源上方类型改文件可下载\n//这网站速度实在难崩，测试了好久才确定没问题，下载更加慢，非必要还是建议不要改。",
-    "bookSourceGroup": "免检",
+    "bookSourceGroup": "免检,网络异常",
     "bookSourceName": "我爱电子书",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.woaidu.cc/",
@@ -11295,7 +11303,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "无极小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://wujixiaoshuo.com",
@@ -11336,7 +11344,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "-------",
+    "bookSourceGroup": "-------,网络异常",
     "bookSourceName": "溜达小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.liudatxt.com，",
@@ -11373,7 +11381,7 @@
   {
     "bookSourceUrl": "https://www.hqrgjtcw.com#🎃",
     "bookSourceName": "笔趣阁新站",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceType": 0,
     "customOrder": 502,
     "enabled": true,
@@ -11458,7 +11466,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "¹▽置顶`ȏ´正版发现",
+    "bookSourceGroup": "¹▽置顶`ȏ´正版发现,网络异常",
     "bookSourceName": "毕曲萨阅读",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.biqusa.com",
@@ -11501,7 +11509,7 @@
   },
   {
     "bookSourceComment": "//GET搜索；发现/分类、详情、封面、静态完整目录、正文可用；xbqg77 在部分网络会解析到 127.0.0.1，主域名改用站点同源备用域名 xbqg777",
-    "bookSourceGroup": "通常书源 📂,快速书源 ⚡",
+    "bookSourceGroup": "通常书源 📂,快速书源 ⚡,网络可达",
     "bookSourceName": "📂新笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.xbqg777.com",
@@ -11554,7 +11562,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络异常",
     "bookSourceName": "黑炎小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.xheiyan.org",
@@ -11623,7 +11631,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "³۝天域整理",
+    "bookSourceGroup": "³۝天域整理,网络异常",
     "bookSourceName": "小说屋",
     "bookSourceType": 0,
     "bookSourceUrl": "http://m.xiaoshuowu.com",
@@ -11720,11 +11728,12 @@
       "content": "#chapter-content@html",
       "nextContentUrl": "a#next@href",
       "webJs": "<js>\nvar content = result;\n// 移除广告\ncontent = content.replace(/<p>如果出现文字缺失[\\s\\S]*?<\\/p>/g, '');\ncontent = content.replace(/<p>海量小说[\\s\\S]*?<\\/p>/g, '');\ncontent = content.replace(/<p>沉浸式成人有声体验[\\s\\S]*?<\\/p>/g, '');\n// 移除脚本\ncontent = content.replace(/<script[^>]*>[\\s\\S]*?<\\/script>/g, '');\n// 移除字体图片\ncontent = content.replace(/<img src=\"\\/asset\\/fonts\\/\\d+\\.png\"[^>]*>/g, '');\nresult = content;\n</js>"
-    }
+    },
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🎉 精选",
+    "bookSourceGroup": "🎉 精选,网络异常",
     "bookSourceName": "🎉 唐三中文",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.xtangsanshu.com",
@@ -11778,7 +11787,7 @@
     "key": "http://www.xuanyge.org",
     "bookSourceComment": "",
     "concurrentRate": "",
-    "bookSourceGroup": "💠 综合",
+    "bookSourceGroup": "💠 综合,网络异常",
     "customOrder": 314,
     "jsLib": "",
     "header": "",
@@ -11863,7 +11872,7 @@
       "name": "tag.td.1@tag.a@text",
       "intro": "tag.td.1@tag.a@href<js>var h='';try{h=String(java.cacheFile('https://www.yunshuzhai.com'+String(result),604800))}catch(e){}var el=org.jsoup.Jsoup.parse(h).select('#novel-intro').first();el?el.text():''</js>"
     },
-    "bookSourceGroup": "综合其他",
+    "bookSourceGroup": "综合其他,网络可达",
     "bookSourceUrl": "https://www.yunshuzhai.com",
     "providerType": 0,
     "header": "",
@@ -11894,7 +11903,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🚬 绅士",
+    "bookSourceGroup": "🚬 绅士,网络异常",
     "bookSourceName": "🚬 云中书库",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.yunxs.com",
@@ -11952,7 +11961,7 @@
   },
   {
     "bookSourceComment": "// Error: org.chromium.net.impl.NetworkExceptionImpl: Exception in CronetUrlRequest: net::ERR_CONNECTION_ABORTED, ErrorCode=11, InternalErrorCode=-103, Retryable=false",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🎃夜伴书屋🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.ybswa.com#🎃",
@@ -11999,7 +12008,7 @@
   },
   {
     "bookSourceComment": "@dy_天天的鸟蛋蛋\n//这个小说网简介里面的网站基本都是同模板。\n除了分类不一样。\n如\n请看小说网：https://www.qingkan9.com/\n笔趣阁小说网：http://www.03030.cc/\n。。。\n分类1\n[{\"title\":\"玄幻\",\"url\":\"/list1/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/list2/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/list3/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/list4/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/list5/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/list6/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/list7/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/list8/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"排行\",\"url\":\"\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"周榜\",\"url\":\"/top/week_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/week_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/week_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/week_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/week_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/week_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/week_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/week_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/week_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}}\n,{\"title\":\"月榜\",\"url\":\"/top/month_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/month_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/month_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/month_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/month_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/month_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/month_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/month_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/month_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"总榜\",\"url\":\"/top/all_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/all_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/all_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/all_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/all_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/all_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/all_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/all_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/all_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"完本\",\"url\":\"/full/0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/full/1_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/full/2_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/full/3_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/full/4_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/full/5_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/full/6_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/full/7_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/full/8_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}}]\n分类二\n[{\"title\":\"玄幻\",\"url\":\"/1/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/2/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/3/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/4/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/5/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/6/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/7/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/8/{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"排行\",\"url\":\"\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"周榜\",\"url\":\"/top/week_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/week_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/week_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/week_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/week_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/week_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/week_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/week_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/week_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}}\n,{\"title\":\"月榜\",\"url\":\"/top/month_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/month_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/month_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/month_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/month_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/month_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/month_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/month_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/month_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"总榜\",\"url\":\"/top/all_0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/top/all_1_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/top/all_2_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/top/all_3_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/top/all_4_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/top/all_5_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/top/all_6_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/top/all_7_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/top/all_8_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":0.2,\"layout_flexGrow\":1}},{\"title\":\"完本\",\"url\":\"/full/0_{{page}}.html\",\"style\":{\"layout_flexBasisPercent\":1,\"layout_flexGrow\":1}},{\"title\":\"玄幻\",\"url\":\"/full/1_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"武侠\",\"url\":\"/full/2_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"都市\",\"url\":\"/full/3_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"历史\",\"url\":\"/full/4_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"网游\",\"url\":\"/full/5_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"科幻\",\"url\":\"/full/6_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"言情\",\"url\":\"/full/7_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}},{\"title\":\"其他\",\"url\":\"/full/8_{{page}}.html\",\"style\":{\"layout_flexGrow\":1}}]",
-    "bookSourceGroup": "",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "追书网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.zhuishu.com",
