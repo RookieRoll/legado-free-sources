@@ -121,7 +121,20 @@ def check(base_dir: Path) -> dict:
                 import hashlib
                 if hashlib.sha256(export_path.read_bytes()).hexdigest() != rr["sha256"]:
                     errors.append("export SHA-256 differs from verified snapshot")
-            by_id = {e["candidate_id"]: e for e in rr.get("results", [])}
+            by_id = {}
+            raw_results = rr.get("results", [])
+            if not isinstance(raw_results, list):
+                errors.append("verification results must be a list")
+            else:
+                for e in raw_results:
+                    if not isinstance(e, dict) or not isinstance(e.get("candidate_id"), str):
+                        errors.append("verification result missing candidate_id")
+                        continue
+                    cid = e["candidate_id"]
+                    if cid in by_id:
+                        errors.append(f"duplicate verification result candidate_id: {cid}")
+                        continue
+                    by_id[cid] = e
             raw_baseline = rr.get("baseline_identities")
             if isinstance(raw_baseline, list):
                 baseline_tokens = {x for x in raw_baseline if isinstance(x, str)}
@@ -142,12 +155,19 @@ def check(base_dir: Path) -> dict:
     if len(meta_items) != len(data):
         errors.append(f"meta items {len(meta_items)} != export count {len(data)}")
     meta_by_url = {}
+    seen_meta_ids = set()
     for m in meta_items:
         if not isinstance(m, dict):
             errors.append("meta item is not an object")
             continue
         meta_by_url[(m.get("bookSourceUrl"), m.get("bookSourceName"))] = m
         cid = m.get("candidate_id")
+        if not isinstance(cid, str) or not cid:
+            errors.append("meta item missing candidate_id")
+        elif cid in seen_meta_ids:
+            errors.append(f"duplicate meta candidate_id: {cid}")
+        else:
+            seen_meta_ids.add(cid)
         rec = by_id.get(cid)
         if rec is None:
             errors.append(f"meta candidate {cid} is not a passed verification result")

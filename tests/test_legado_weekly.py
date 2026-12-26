@@ -2384,6 +2384,42 @@ class WeeklyOrchestratorTests(unittest.TestCase):
             self.assertNotIn("leak", text)
 
 
+class _DynamicWebVerifier:
+    calls = []
+
+    def __init__(self, config, http_client):
+        self.config = config
+        self.http = http_client
+
+    def verify(self, source, source_id="", source_meta=None):
+        type(self).calls.append({
+            "candidate_id": source_id, "url": source["bookSourceUrl"],
+        })
+        self.http.request_count = getattr(self.http, "request_count", 0) + 1
+        host = urlsplit(source["bookSourceUrl"]).hostname
+        return {
+            "status": "passed", "category": "ok", "reason_code": "passed",
+            "reason": "ok", "access_path": "search",
+            "evidence": {
+                "access_path": "search", "book_title": "离线测试小说",
+                "author": "测试作者", "book_url": f"https://{host}/book/1",
+                "toc_url": f"https://{host}/book/1/all", "chapter_count": 2,
+                "toc_extra_pages": 0, "sampled_indices": [0],
+                "samples": [{
+                    "chapter_index": 0, "final_url": f"https://{host}/c/1",
+                    "ok": True, "chars": 500, "cjk": 300, "sha256": "a" * 64,
+                }],
+                "sampling": {
+                    "mode": "random_one", "index": 0, "chapter_count": 2,
+                    "seed": "20261224",
+                },
+                "redirects": [],
+            },
+            "started_at": "2026-12-26T00:00:00Z", "elapsed_sec": 0.01,
+            "http_stats": {"requests": 1, "errors": 0},
+        }
+
+
 class WeeklyDefaultRetentionTests(unittest.TestCase):
     FIXTURE_FILES = {
         "dist/legado-free-text-sources.json": "legado-86-export.json",
@@ -2406,6 +2442,35 @@ class WeeklyDefaultRetentionTests(unittest.TestCase):
         tools_dir.mkdir(parents=True, exist_ok=True)
         (tools_dir / "excluded_sites.txt").write_text("", encoding="utf-8")
         return ws
+
+    def _web_fixture(self, root: Path) -> tuple[Path, Path]:
+        ws = self._workspace(root / "weekly")
+        base = self._workspace(root / "base")
+        for target in (base, ws):
+            cache = target / "cache/web"
+            cache.mkdir(parents=True, exist_ok=True)
+            write_json(cache / "web-feeds.json", [])
+            write_json(cache / "web-records.json", [])
+            write_json(cache / "miao-feeds.json", [])
+            write_json(cache / "miao-records.json", [])
+        return ws, base
+
+    def _run_web_week(self, ws: Path, source: dict, *, incremental: bool) -> tuple[dict, dict]:
+        web_url = web_sources.FEEDS[0]
+
+        def handler(url, _call):
+            if url != web_url:
+                return feed_response([])
+            return feed_response([source])
+
+        collected = web_sources.collect("web", ws, client=FeedFakeClient(handler))
+        _DynamicWebVerifier.calls = []
+        with mock.patch.object(web_sources, "Verifier", _DynamicWebVerifier):
+            verified = weekly.stage_web_verify(
+                ws, incremental=incremental, cache_max_age_hours=168.0,
+                web_workers=1, failure_threshold=3, failure_cooldown=60.0,
+            )
+        return collected, verified
 
     def _write_build_output(self, ws: Path, dropped: dict[int, str]) -> None:
         export = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
@@ -2695,6 +2760,204 @@ class WeeklyDefaultRetentionTests(unittest.TestCase):
             )
             self.assertTrue(any(s["bookSourceName"] == "周新增测试源" for s in snap))
             self.assertGreaterEqual(manifest["rejected_reasons"].get("RETAINED_EXISTING_NOT_PASSED", 0), 1)
+
+    def test_two_week_same_feed_row_site_change_gets_unique_stable_ids(self):
+        import check_output
+        import legado_candidates as candidates
+
+        with tempfile.TemporaryDirectory() as td:
+            ws, base = self._web_fixture(Path(td))
+            web_url = web_sources.FEEDS[0]
+            source_a = sample_source("第一周站", "https://weekone.example.org")
+            source_b = sample_source("第二周站", "https://weektwo.example.org")
+            old_formula = "web_" + hashlib.sha256(f"{web_url}:0".encode()).hexdigest()[:16]
+            old_cwd = os.getcwd()
+            os.chdir(ws)
+            try:
+                collected1, verified1 = self._run_web_week(ws, source_a, incremental=False)
+                self.assertEqual(collected1["records"], 1)
+                cid_a = json.loads((ws / "cache/web/web-records.json").read_text("utf-8"))[0]["candidate_id"]
+                self.assertTrue(cid_a.startswith("web_"))
+                self.assertNotEqual(cid_a, old_formula)
+                self.assertEqual(verified1["cache_reused"], 0)
+                self.assertEqual(_DynamicWebVerifier.calls, [
+                    {"candidate_id": cid_a, "url": "https://weekone.example.org"},
+                ])
+                gate1 = weekly.stage_web_gate_merge(ws)
+                self.assertEqual(gate1["approved"], 1)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(check_output.main(["--base-dir", str(ws), "--write"]), 0)
+                self.assertTrue(check_output.check(ws)["ok"])
+                pub1 = candidates.verify_default_artifacts(ws, base)
+                self.assertEqual(pub1["existing_stock_count"], 86)
+                self.assertEqual(pub1["new_source_count"], 1)
+
+                # Same feed URL and row 0, but now a different eligible site.
+                collected2, verified2 = self._run_web_week(ws, source_b, incremental=True)
+                self.assertEqual(collected2["records"], 1)
+                records2 = json.loads((ws / "cache/web/web-records.json").read_text("utf-8"))
+                cid_b = records2[0]["candidate_id"]
+                self.assertNotEqual(cid_a, cid_b)
+                # Recollecting the same source at the same row yields the same ID.
+                web_url_handler = lambda url, _call: feed_response(
+                    [source_b] if url == web_url else []
+                )
+                web_sources.collect("web", ws, client=FeedFakeClient(web_url_handler))
+                self.assertEqual(
+                    json.loads((ws / "cache/web/web-records.json").read_text("utf-8"))[0]["candidate_id"],
+                    cid_b,
+                )
+                self.assertEqual(verified2["cache_reused"], 0)
+                self.assertEqual(_DynamicWebVerifier.calls, [
+                    {"candidate_id": cid_b, "url": "https://weektwo.example.org"},
+                ])
+                gate2 = weekly.stage_web_gate_merge(ws)
+                self.assertEqual(gate2["approved"], 1)
+                exported = json.loads((ws / "dist/legado-free-text-sources.json").read_text("utf-8"))
+                meta = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+                verified = json.loads((ws / "reports/verified_sources.json").read_text("utf-8"))
+                meta_ids = [item["candidate_id"] for item in meta["items"]]
+                result_ids = [row["candidate_id"] for row in verified["results"]]
+                self.assertEqual(len(exported), 88)
+                self.assertEqual(len(meta_ids), len(set(meta_ids)))
+                self.assertEqual(len(result_ids), len(set(result_ids)))
+                self.assertEqual(meta_ids.count(cid_a), 1)
+                self.assertEqual(meta_ids.count(cid_b), 1)
+                self.assertEqual(result_ids.count(cid_a), 1)
+                self.assertEqual(result_ids.count(cid_b), 1)
+                by_id = {item["candidate_id"]: item for item in meta["items"]}
+                self.assertEqual(by_id[cid_a]["bookSourceUrl"], "https://weekone.example.org")
+                self.assertEqual(by_id[cid_b]["bookSourceUrl"], "https://weektwo.example.org")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(check_output.main(["--base-dir", str(ws), "--write"]), 0)
+                self.assertTrue(check_output.check(ws)["ok"])
+                pub2 = candidates.verify_default_artifacts(ws, base)
+                self.assertEqual(pub2["existing_stock_count"], 86)
+                self.assertEqual(pub2["new_source_count"], 2)
+
+                # Same-site alias at the changed row is still deduplicated.
+                alias = sample_source("同站别名", "https://weektwo.example.org/mirror")
+                collected3, verified3 = self._run_web_week(ws, alias, incremental=True)
+                self.assertEqual(collected3["records"], 1)
+                self.assertEqual(verified3["filtered"], 0)
+                self.assertEqual(verified3["retained"], 0)
+                self.assertEqual(_DynamicWebVerifier.calls, [])
+                gate3 = weekly.stage_web_gate_merge(ws)
+                self.assertEqual(gate3["approved"], 0)
+                self.assertEqual(len(json.loads(
+                    (ws / "dist/legado-free-text-sources.json").read_text("utf-8")
+                )), 88)
+                self.assertTrue(candidates.verify_default_artifacts(ws, base)["existing_stock_preserved"])
+            finally:
+                os.chdir(old_cwd)
+
+    def test_legacy_web_id_preserved_and_duplicate_ids_still_rejected(self):
+        import check_output
+        import legado_candidates as candidates
+
+        with tempfile.TemporaryDirectory() as td:
+            ws, base = self._web_fixture(Path(td))
+            web_url = web_sources.FEEDS[0]
+            source_a = sample_source("旧格式站点", "https://oldformat.example.org")
+            source_b = sample_source("新站", "https://newformat.example.org")
+            old_id = "web_" + hashlib.sha256(f"{web_url}:0".encode()).hexdigest()[:16]
+            old_cwd = os.getcwd()
+            os.chdir(ws)
+            try:
+                self._run_web_week(ws, source_a, incremental=False)
+                self.assertEqual(weekly.stage_web_gate_merge(ws)["approved"], 1)
+                # Convert the first-week stock to the legacy ID format produced
+                # before this fix, including its attempt-cache keys.
+                meta_path = ws / "dist/legado-free-text-sources.meta.json"
+                verified_path = ws / "reports/verified_sources.json"
+                generated_id = json.loads(meta_path.read_text("utf-8"))["items"][-1]["candidate_id"]
+                meta = json.loads(meta_path.read_text("utf-8"))
+                for item in meta["items"]:
+                    if item["candidate_id"] == generated_id:
+                        item["candidate_id"] = old_id
+                write_json(meta_path, meta)
+                verified = json.loads(verified_path.read_text("utf-8"))
+                for rec in verified["results"]:
+                    if rec["candidate_id"] == generated_id:
+                        rec["candidate_id"] = old_id
+                write_json(verified_path, verified)
+                attempts_path = ws / "cache/web/attempts.jsonl"
+                rows = []
+                for line in attempts_path.read_text("utf-8").splitlines():
+                    row = json.loads(line)
+                    rows.append({old_id if key == generated_id else key: value
+                                 for key, value in row.items()})
+                attempts_path.write_text(
+                    "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+                    encoding="utf-8",
+                )
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(check_output.main(["--base-dir", str(ws), "--write"]), 0)
+                self.assertTrue(check_output.check(ws)["ok"])
+                self.assertEqual(
+                    candidates.verify_default_artifacts(ws, base)["new_source_count"], 1
+                )
+
+                # The same feed row now changes to a new eligible site.
+                collected, verified_week2 = self._run_web_week(ws, source_b, incremental=True)
+                self.assertEqual(collected["records"], 1)
+                cid_b = json.loads(
+                    (ws / "cache/web/web-records.json").read_text("utf-8")
+                )[0]["candidate_id"]
+                self.assertNotEqual(cid_b, old_id)
+                self.assertEqual(verified_week2["cache_reused"], 0)
+                self.assertEqual(_DynamicWebVerifier.calls, [
+                    {"candidate_id": cid_b, "url": "https://newformat.example.org"},
+                ])
+                self.assertEqual(weekly.stage_web_gate_merge(ws)["approved"], 1)
+                meta = json.loads(meta_path.read_text("utf-8"))
+                verified = json.loads(verified_path.read_text("utf-8"))
+                meta_ids = [item["candidate_id"] for item in meta["items"]]
+                result_ids = [row["candidate_id"] for row in verified["results"]]
+                self.assertEqual(meta_ids.count(old_id), 1)
+                self.assertEqual(meta_ids.count(cid_b), 1)
+                self.assertEqual(result_ids.count(old_id), 1)
+                self.assertEqual(result_ids.count(cid_b), 1)
+                by_id = {item["candidate_id"]: item for item in meta["items"]}
+                self.assertEqual(by_id[old_id]["bookSourceUrl"], "https://oldformat.example.org")
+                self.assertEqual(by_id[cid_b]["bookSourceUrl"], "https://newformat.example.org")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(check_output.main(["--base-dir", str(ws), "--write"]), 0)
+                self.assertTrue(check_output.check(ws)["ok"])
+                pub = candidates.verify_default_artifacts(ws, base)
+                self.assertEqual(pub["existing_stock_count"], 86)
+                self.assertEqual(pub["new_source_count"], 2)
+
+                # Duplicate result IDs remain rejected by both gates.
+                duplicate_results = copy.deepcopy(verified)
+                duplicate_results["results"].append(copy.deepcopy(
+                    next(row for row in duplicate_results["results"]
+                         if row["candidate_id"] == cid_b)
+                ))
+                write_json(verified_path, duplicate_results)
+                dup_check = check_output.check(ws)
+                self.assertFalse(dup_check["ok"])
+                self.assertTrue(any("duplicate verification result candidate_id" in e
+                                    for e in dup_check["errors"]), dup_check)
+                with self.assertRaisesRegex(ValueError, "DEFAULT_RESULT_DUPLICATE"):
+                    candidates.verify_default_artifacts(ws, base)
+                write_json(verified_path, verified)
+
+                # Duplicate meta candidate IDs also remain rejected.
+                duplicate_meta = copy.deepcopy(meta)
+                duplicate_meta["items"][-1]["candidate_id"] = old_id
+                write_json(meta_path, duplicate_meta)
+                dup_meta_check = check_output.check(ws)
+                self.assertFalse(dup_meta_check["ok"])
+                self.assertTrue(any("duplicate meta candidate_id" in e
+                                    for e in dup_meta_check["errors"]), dup_meta_check)
+                with self.assertRaisesRegex(ValueError, "DEFAULT_META_ID_DUPLICATE"):
+                    candidates.verify_default_artifacts(ws, base)
+                write_json(meta_path, meta)
+                self.assertTrue(check_output.check(ws)["ok"])
+                self.assertTrue(candidates.verify_default_artifacts(ws, base)["existing_stock_preserved"])
+            finally:
+                os.chdir(old_cwd)
 
     def test_weekly_release_blocks_missing_result_for_retained_existing(self):
         import prepare_release

@@ -1147,6 +1147,7 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
         if cid in results_by_id:
             raise ValueError("DEFAULT_RESULT_DUPLICATE: " + cid)
         results_by_id[cid] = record
+    meta_seen: set[str] = set()
     for index, (source, item) in enumerate(zip(export, meta_items, strict=True)):
         if not isinstance(source, dict) or not isinstance(item, dict):
             raise ValueError("DEFAULT_EXPORT_META_MISMATCH")
@@ -1161,6 +1162,11 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
         if source_identity != meta_identity:
             raise ValueError("DEFAULT_EXPORT_META_ALIGNMENT_MISMATCH: " + str(index))
         cid = item.get("candidate_id")
+        if not isinstance(cid, str) or not cid:
+            raise ValueError("DEFAULT_META_ID_INVALID: " + str(index))
+        if cid in meta_seen:
+            raise ValueError("DEFAULT_META_ID_DUPLICATE: " + cid)
+        meta_seen.add(cid)
         record = results_by_id.get(cid)
         if record is None:
             raise ValueError("DEFAULT_RESULT_MISSING: " + str(cid))

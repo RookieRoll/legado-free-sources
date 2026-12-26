@@ -323,7 +323,12 @@ def collect(group, base_dir=".", *, client=None, limiter=None,
         for idx, source in enumerate(item.get("rows") or []):
             if not isinstance(source, dict):
                 continue
-            cid = "web_" + hashlib.sha256(f"{url}:{idx}".encode()).hexdigest()[:16]
+            cid_seed = json.dumps(
+                [url, idx, str(source.get("bookSourceUrl") or ""),
+                 str(source.get("bookSourceName") or "")],
+                ensure_ascii=False, separators=(",", ":"),
+            )
+            cid = "web_" + hashlib.sha256(cid_seed.encode("utf-8")).hexdigest()[:16]
             records.append(dict(candidate_id=cid, source=source, repo=urlsplit(url).hostname,
                                 source_url=safe_url, file=urlsplit(url).path, raw_index=idx,
                                 retrieved_at=ts, dedup_new=True))
