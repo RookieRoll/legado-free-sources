@@ -28,9 +28,12 @@ from legado_audit.cache import (  # noqa: E402
 )
 from legado_audit.genre_filter import apply_filter  # noqa: E402
 from legado_audit.publication import endpoints, excluded, select as publication_select  # noqa: E402
-from legado_audit.sites import site_key  # noqa: E402
+from legado_audit.sites import identity_token, site_key  # noqa: E402
 
 REFERENCE_HISTORY_METADATA_TOTAL = 110624
+RETAINED_EXISTING_STATUSES = frozenset({
+    "failed", "unsupported", "pending_review", "unverified", "duplicate", "rejected",
+})
 REFERENCE_HISTORY_STATUS_COUNTS = {
     "duplicate": 40593,
     "unsupported": 29745,
@@ -1085,8 +1088,12 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
     meta = json.loads((source_dir / DEFAULT_META).read_text("utf-8"))
     verified = json.loads((source_dir / "reports/verified_sources.json").read_text("utf-8"))
     validation = json.loads((source_dir / "reports/export_validation.json").read_text("utf-8"))
-    if not isinstance(export, list) or len(export) != meta.get("count") or len(export) != len(meta.get("items") or []):
+    meta_items = meta.get("items") if isinstance(meta, dict) else None
+    if (not isinstance(export, list) or not isinstance(meta_items, list)
+            or len(export) != meta.get("count") or len(export) != len(meta_items)):
         raise ValueError("DEFAULT_EXPORT_META_MISMATCH")
+    if not isinstance(verified, dict) or not isinstance(verified.get("results"), list):
+        raise ValueError("DEFAULT_VERIFIED_RESULTS_INVALID")
     export_sha = _sha256_bytes((source_dir / DEFAULT_EXPORT).read_bytes())
     if verified.get("sha256") != export_sha or validation.get("sha256") not in (None, export_sha):
         raise ValueError("DEFAULT_VERIFIED_SHA_MISMATCH")
@@ -1123,6 +1130,58 @@ def verify_default_artifacts(source_dir: Path, base_dir: Path) -> dict[str, Any]
         raise ValueError(
             "WEEKLY_DEFAULT_STOCK_MISSING: " + str(len(missing_stock))
         )
+    baseline_id_set = set(baseline_ids)
+    baseline_tokens = {
+        identity_token(source) for source in baseline_export if isinstance(source, dict)
+    }
+    declared_tokens = verified.get("baseline_identities")
+    if declared_tokens is not None:
+        declared = {x for x in declared_tokens if isinstance(x, str)} if isinstance(declared_tokens, list) else set()
+        if not isinstance(declared_tokens, list) or declared != baseline_tokens:
+            raise ValueError("DEFAULT_BASELINE_IDENTITIES_MISMATCH")
+    results_by_id: dict[str, dict[str, Any]] = {}
+    for record in verified.get("results") or []:
+        if not isinstance(record, dict) or not isinstance(record.get("candidate_id"), str):
+            raise ValueError("DEFAULT_VERIFIED_RESULTS_INVALID")
+        cid = record["candidate_id"]
+        if cid in results_by_id:
+            raise ValueError("DEFAULT_RESULT_DUPLICATE: " + cid)
+        results_by_id[cid] = record
+    for index, (source, item) in enumerate(zip(export, meta_items, strict=True)):
+        if not isinstance(source, dict) or not isinstance(item, dict):
+            raise ValueError("DEFAULT_EXPORT_META_MISMATCH")
+        source_identity = (
+            str(source.get("bookSourceUrl") or "").strip().lower(),
+            str(source.get("bookSourceName") or "").strip(),
+        )
+        meta_identity = (
+            str(item.get("bookSourceUrl") or "").strip().lower(),
+            str(item.get("bookSourceName") or "").strip(),
+        )
+        if source_identity != meta_identity:
+            raise ValueError("DEFAULT_EXPORT_META_ALIGNMENT_MISMATCH: " + str(index))
+        cid = item.get("candidate_id")
+        record = results_by_id.get(cid)
+        if record is None:
+            raise ValueError("DEFAULT_RESULT_MISSING: " + str(cid))
+        retained_markers = (
+            item.get("retained_existing") is True
+            or "current_status" in item
+            or record.get("retained_existing") is True
+        )
+        if retained_markers:
+            meta_status = item.get("current_status")
+            if (
+                item.get("retained_existing") is not True
+                or record.get("retained_existing") is not True
+                or meta_status not in RETAINED_EXISTING_STATUSES
+                or record.get("status") != meta_status
+            ):
+                raise ValueError("DEFAULT_RETAINED_STATUS_INCONSISTENT: " + str(cid))
+            if source_identity not in baseline_id_set:
+                raise ValueError("DEFAULT_RETAINED_NOT_BASELINE: " + str(cid))
+        elif record.get("status") != "passed":
+            raise ValueError("DEFAULT_NONPASSED_SOURCE: " + str(cid))
     return {
         "schema_version": 1,
         "kind": "legado-default-artifact-check",

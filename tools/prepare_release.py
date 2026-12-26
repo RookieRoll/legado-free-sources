@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from legado_audit.publication import endpoints, select
-from legado_audit.sites import site_key
+from legado_audit.sites import identity_token, site_key
 
 EXPORT = Path("dist/legado-free-text-sources.json")
 META = EXPORT.with_suffix(".meta.json")
@@ -150,8 +150,15 @@ def prepare(results, previous_count, baseline=None):
         items.append({k: v for k, v in m.items() if k not in ("alternatives", "duplicate_sources")})
     write(EXPORT, [source for source, _ in chosen])
     write(META, dict(generated_at=meta["generated_at"], count=len(items), items=items))
-    write(Path("reports/verified_sources.json"), {
-        "sha256": hashlib.sha256(EXPORT.read_bytes()).hexdigest(), "results": compact})
+    verified_doc = {
+        "sha256": hashlib.sha256(EXPORT.read_bytes()).hexdigest(),
+        "results": compact,
+    }
+    if baseline is not None:
+        verified_doc["baseline_identities"] = sorted({
+            identity_token(source) for source in b_export if isinstance(source, dict)
+        })
+    write(Path("reports/verified_sources.json"), verified_doc)
     Path("SITES.md").write_text(sites(items), encoding="utf8", newline="\n")
     summary = REPORT.read_text("utf8").split("## 可用站点")[0].rstrip()
     summary = summary.replace("## 统计", "## 发布筛选前的验证统计")

@@ -696,6 +696,9 @@ class LightValidationTests(unittest.TestCase):
                     items = copy.deepcopy(base_meta_items[:count])
                 else:
                     extra = copy.deepcopy(base_meta_items[0])
+                    extra["bookSourceName"] = export[-1]["bookSourceName"]
+                    extra["bookSourceUrl"] = export[-1]["bookSourceUrl"]
+                    extra["candidate_id"] = "web_fixtureappended1"
                     items = copy.deepcopy(base_meta_items) + [extra]
                 meta["count"] = count
                 meta["items"] = items
@@ -704,6 +707,15 @@ class LightValidationTests(unittest.TestCase):
                 verified_p = src / "reports/verified_sources.json"
                 verified = json.loads(verified_p.read_text("utf-8"))
                 verified["sha256"] = digest
+                if count > len(base_meta_items):
+                    verified["results"] = [
+                        r for r in verified["results"]
+                        if r["candidate_id"] != "web_fixtureappended1"
+                    ] + [{
+                        "candidate_id": "web_fixtureappended1",
+                        "access_path": "search",
+                        "status": "passed",
+                    }]
                 verified_p.write_text(json.dumps(verified, ensure_ascii=False), encoding="utf-8")
                 val_p = src / "reports/export_validation.json"
                 val = json.loads(val_p.read_text("utf-8"))

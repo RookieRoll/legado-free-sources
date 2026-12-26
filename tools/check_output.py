@@ -16,16 +16,34 @@ if str(ROOT / "tools") not in sys.path:
 from legado_audit.cache import ARTIFACT_SAFETY_FILES, artifact_safety_errors
 from legado_audit.rules import detect_js_unsupported
 from legado_audit.genre_filter import apply_filter, apply_female_filter
-from legado_audit.sites import site_key
+from legado_audit.sites import identity_token, site_key
+
+RETAINED_EXISTING_STATUSES = frozenset({
+    "failed", "unsupported", "pending_review", "unverified", "duplicate", "rejected",
+})
 
 
-def _is_retained_existing(record) -> bool:
+def _has_retained_markers(meta_item, record) -> bool:
     return (
-        isinstance(record, dict)
-        and record.get("retained_existing") is True
-        and isinstance(record.get("status"), str)
-        and record.get("status") not in ("", "passed")
+        meta_item.get("retained_existing") is True
+        or "current_status" in meta_item
+        or (isinstance(record, dict) and record.get("retained_existing") is True)
     )
+
+
+def _retained_existing_errors(meta_item, record, baseline_tokens) -> list[str]:
+    cid = meta_item.get("candidate_id")
+    errors = []
+    if meta_item.get("retained_existing") is not True or not isinstance(record, dict) or record.get("retained_existing") is not True:
+        errors.append(f"meta candidate {cid} retained_existing meta/record mismatch")
+    meta_status = meta_item.get("current_status")
+    if not isinstance(meta_status, str) or meta_status not in RETAINED_EXISTING_STATUSES:
+        errors.append(f"meta candidate {cid} retained_existing has invalid status")
+    if not isinstance(record, dict) or record.get("status") != meta_status:
+        errors.append(f"meta candidate {cid} retained_existing status mismatch")
+    if identity_token(meta_item) not in baseline_tokens:
+        errors.append(f"meta candidate {cid} retained_existing is not in original baseline")
+    return errors
 
 
 def check_snapshot(base_dir: Path) -> dict | None:
@@ -93,6 +111,7 @@ def check(base_dir: Path) -> dict:
         data = []
     keys = Counter()
     by_id = {}
+    baseline_tokens = set()
     if not results_path.exists():
         errors.append("missing verification results")
     else:
@@ -103,6 +122,9 @@ def check(base_dir: Path) -> dict:
                 if hashlib.sha256(export_path.read_bytes()).hexdigest() != rr["sha256"]:
                     errors.append("export SHA-256 differs from verified snapshot")
             by_id = {e["candidate_id"]: e for e in rr.get("results", [])}
+            raw_baseline = rr.get("baseline_identities")
+            if isinstance(raw_baseline, list):
+                baseline_tokens = {x for x in raw_baseline if isinstance(x, str)}
         except Exception as e:
             errors.append(f"verification results unreadable: {e}")
     meta = {}
@@ -129,7 +151,9 @@ def check(base_dir: Path) -> dict:
         rec = by_id.get(cid)
         if rec is None:
             errors.append(f"meta candidate {cid} is not a passed verification result")
-        elif rec.get("status") != "passed" and not _is_retained_existing(rec):
+        elif _has_retained_markers(m, rec):
+            errors.extend(_retained_existing_errors(m, rec, baseline_tokens))
+        elif rec.get("status") != "passed":
             errors.append(f"meta candidate {cid} is not a passed verification result")
         ev = m.get("evidence") or {}
         samples = ev.get("samples") or []
@@ -222,7 +246,7 @@ def check(base_dir: Path) -> dict:
             verified = by_id.get(cid)
             if verified is None:
                 errors.append(f"export[{i}] missing verification result for {cid}")
-            elif verified.get("status") != "passed" and _is_retained_existing(verified):
+            elif _has_retained_markers(mi, verified) and not _retained_existing_errors(mi, verified, baseline_tokens):
                 pass
             elif verified.get("access_path") != path:
                 errors.append(f"export[{i}] access_path differs from verification result")

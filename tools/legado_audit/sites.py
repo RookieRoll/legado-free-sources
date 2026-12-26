@@ -1,6 +1,8 @@
 """Site URL normalization and site-level deduplication."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from urllib.parse import urlsplit, urlunsplit
 
@@ -29,6 +31,16 @@ MULTI_LABEL_SUFFIXES = {
 _LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _COMMON_PREFIXES = {"www", "m", "wap"}
+
+
+def identity_token(item: object) -> str:
+    """Stable token for a source/meta identity (normalized URL + name)."""
+    if not isinstance(item, dict):
+        return ""
+    url = str(item.get("bookSourceUrl") or "").strip().lower()
+    name = str(item.get("bookSourceName") or "").strip()
+    payload = json.dumps([url, name], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def split_url_list(value: str) -> list[str]:

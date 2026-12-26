@@ -2554,6 +2554,117 @@ class WeeklyDefaultRetentionTests(unittest.TestCase):
             self.assertEqual(stock2["existing_stock_count"], 86)
             self.assertEqual(stock2["new_source_count"], 1)
 
+            saved_publish = {
+                rel: (ws / rel).read_bytes()
+                for rel in (
+                    "dist/legado-free-text-sources.json",
+                    "dist/legado-free-text-sources.meta.json",
+                    "reports/verified_sources.json",
+                    "reports/export_validation.json",
+                )
+            }
+            # A newly added non-passed item falsely marked retained_existing must not
+            # bypass check_output or the real publish entry, even with consistent digests.
+            false_source = copy.deepcopy(new_source)
+            false_source["bookSourceName"] = "误标保留新增"
+            false_source["bookSourceUrl"] = "https://fakeretained.example.org"
+            false_meta = copy.deepcopy(new_meta)
+            false_meta["bookSourceName"] = "误标保留新增"
+            false_meta["bookSourceUrl"] = "https://fakeretained.example.org"
+            false_meta["candidate_id"] = "web_fakeretained01"
+            false_meta["retained_existing"] = True
+            false_meta["current_status"] = "failed"
+            false_meta = json.loads(json.dumps(false_meta, ensure_ascii=False).replace(
+                "weeklynew.example.org", "fakeretained.example.org"))
+            false_export = copy.deepcopy(exported2) + [false_source]
+            false_meta_doc = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            false_meta_doc["items"].append(false_meta)
+            false_meta_doc["count"] = len(false_export)
+            false_verified = copy.deepcopy(verified2)
+            false_verified["results"].append({
+                "candidate_id": "web_fakeretained01",
+                "access_path": "search",
+                "status": "failed",
+                "retained_existing": True,
+            })
+            write_json(ws / "dist/legado-free-text-sources.json", false_export)
+            write_json(ws / "dist/legado-free-text-sources.meta.json", false_meta_doc)
+            false_digest = hashlib.sha256((ws / "dist/legado-free-text-sources.json").read_bytes()).hexdigest()
+            false_verified["sha256"] = false_digest
+            write_json(ws / "reports/verified_sources.json", false_verified)
+            write_json(ws / "reports/export_validation.json", {
+                "sha256": false_digest, "count": len(false_export), "errors": [],
+            })
+            bad_retained = check_output.check(ws)
+            self.assertFalse(bad_retained["ok"])
+            self.assertTrue(any(
+                "web_fakeretained01" in e and "not in original baseline" in e
+                for e in bad_retained["errors"]
+            ), bad_retained)
+            with self.assertRaisesRegex(ValueError, "DEFAULT_RETAINED_NOT_BASELINE"):
+                candidates.verify_default_artifacts(ws, base_ws)
+            import subprocess
+            proc = subprocess.run(
+                [sys.executable, "-B", "tools/legado_candidates.py", "verify-default-artifacts",
+                 "--source-dir", str(ws), "--base-dir", str(base_ws)],
+                cwd=ROOT, text=True, encoding="utf-8", capture_output=True,
+            )
+            self.assertNotEqual(proc.returncode, 0, proc.stdout)
+            self.assertIn("DEFAULT_RETAINED_NOT_BASELINE", proc.stderr)
+            for rel, data in saved_publish.items():
+                (ws / rel).write_bytes(data)
+
+            # An old retained mark must not let a recovered passed result skip checks.
+            victim_cid = baseline["items"][0]["candidate_id"]
+            stale = copy.deepcopy(verified2)
+            for rec in stale["results"]:
+                if rec["candidate_id"] == victim_cid:
+                    rec["status"] = "passed"
+            write_json(ws / "reports/verified_sources.json", stale)
+            stale_check = check_output.check(ws)
+            self.assertFalse(stale_check["ok"])
+            self.assertTrue(any(
+                victim_cid in e and ("status mismatch" in e or "retained_existing" in e)
+                for e in stale_check["errors"]
+            ), stale_check)
+            with self.assertRaisesRegex(ValueError, "DEFAULT_RETAINED_STATUS_INCONSISTENT"):
+                candidates.verify_default_artifacts(ws, base_ws)
+            for rel, data in saved_publish.items():
+                (ws / rel).write_bytes(data)
+
+            # Meta and record status/id inconsistencies are rejected, including
+            # statuses outside the retained allowlist.
+            mismatch_meta = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            for item in mismatch_meta["items"]:
+                if item["candidate_id"] == victim_cid:
+                    item["current_status"] = "unverified"
+            write_json(ws / "dist/legado-free-text-sources.meta.json", mismatch_meta)
+            mismatch_check = check_output.check(ws)
+            self.assertFalse(mismatch_check["ok"])
+            self.assertTrue(any(victim_cid in e and "status mismatch" in e for e in mismatch_check["errors"]), mismatch_check)
+            with self.assertRaisesRegex(ValueError, "DEFAULT_RETAINED_STATUS_INCONSISTENT"):
+                candidates.verify_default_artifacts(ws, base_ws)
+            for rel, data in saved_publish.items():
+                (ws / rel).write_bytes(data)
+
+            invalid = copy.deepcopy(verified2)
+            invalid_meta = json.loads((ws / "dist/legado-free-text-sources.meta.json").read_text("utf-8"))
+            for item in invalid_meta["items"]:
+                if item["candidate_id"] == victim_cid:
+                    item["current_status"] = "exception"
+            for rec in invalid["results"]:
+                if rec["candidate_id"] == victim_cid:
+                    rec["status"] = "exception"
+            write_json(ws / "reports/verified_sources.json", invalid)
+            write_json(ws / "dist/legado-free-text-sources.meta.json", invalid_meta)
+            invalid_check = check_output.check(ws)
+            self.assertFalse(invalid_check["ok"])
+            self.assertTrue(any(victim_cid in e and "invalid status" in e for e in invalid_check["errors"]), invalid_check)
+            with self.assertRaisesRegex(ValueError, "DEFAULT_RETAINED_STATUS_INCONSISTENT"):
+                candidates.verify_default_artifacts(ws, base_ws)
+            for rel, data in saved_publish.items():
+                (ws / rel).write_bytes(data)
+
             # New additions without current-round pass evidence still fail.
             bad_new = copy.deepcopy(verified2)
             for rec in bad_new["results"]:
