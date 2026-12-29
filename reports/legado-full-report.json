@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "kind": "legado-light-report",
-  "generated_at": "2026-12-27T22:58:49Z",
-  "snapshot_sha256": "f157e64244945523f0e4cc088927e99f9391070f597fe5fa528217e088d33838",
+  "generated_at": "2026-12-29T02:32:10Z",
+  "snapshot_sha256": "a21522c2f1c503592e05c0c6699de9547cfbd47d7443b50141d043e0d9fccf72",
   "upstream_commit": "8cd66ced42bb8452ae811859b49bcd8c62be4049",
   "validation_mode": "network_search_detail_toc_random_chapter",
   "lightweight_validation": {
@@ -10,7 +10,7 @@
     "no_js_execution": true,
     "no_engine_or_apk_dependency": true,
     "sampling": "network connectivity + valid search + detail + toc + one reproducible random chapter",
-    "sampling_seed": "20261228",
+    "sampling_seed": "20261229",
     "prefilter_sampling_seed": "20261224",
     "prefilter_note": "Weekly pre-screen uses fixed seed 20261224 only for candidate queue metadata; current-round fresh lightweight validation/publish uses sampling_seed (plan date YYYYMMDD).",
     "network_and_spotcheck_separated": true,
@@ -24,58 +24,62 @@
   "rejected_verified": 16,
   "batch_count": 5,
   "network_groups": {
-    "网络可达": 137,
-    "网络异常": 58,
+    "网络可达": 138,
+    "网络异常": 57,
     "未判定": 0
   },
   "verification_counts": {
-    "passed": 73,
-    "failed": 31,
-    "pending_review": 53,
+    "passed": 67,
+    "failed": 36,
+    "pending_review": 54,
     "not_run": 38
   },
   "reading_status_counts": {
-    "PASS": 73,
-    "FAIL": 31,
-    "PENDING_REVIEW": 53,
+    "PASS": 67,
+    "FAIL": 36,
+    "PENDING_REVIEW": 54,
     "NOT_RUN": 38
   },
   "classification_counts": {
-    "content_non_text": 1,
-    "empty_shell": 2,
+    "content_fetch_error": 3,
+    "content_too_short": 1,
+    "empty_shell": 1,
     "http_400": 1,
-    "http_403": 10,
-    "http_502": 1,
+    "http_403": 9,
+    "http_444": 1,
+    "http_503": 1,
     "js_unsupported": 45,
     "network": 4,
-    "ok": 73,
+    "ok": 67,
     "search_capability_missing": 4,
-    "search_empty": 14,
+    "search_empty": 17,
     "timeout": 36,
-    "unsupported_rule": 4
+    "unsupported_rule": 5
   },
   "network_reason_counts": {
-    "http_200": 119,
+    "http_200": 120,
     "http_400": 1,
     "http_403": 15,
-    "http_502": 1,
+    "http_444": 1,
     "http_503": 1,
-    "network": 8,
+    "network": 7,
     "timeout": 50
   },
   "verification_reason_counts": {
-    "content_non_text": 1,
-    "empty_shell": 2,
+    "content_fetch_error": 3,
+    "content_too_short": 1,
+    "empty_shell": 1,
     "http_400": 1,
-    "http_403": 10,
-    "http_502": 1,
+    "http_403": 9,
+    "http_444": 1,
+    "http_503": 1,
     "js_unsupported": 45,
     "network": 4,
-    "ok": 73,
+    "ok": 67,
     "search_capability_missing": 4,
-    "search_empty": 14,
+    "search_empty": 17,
     "timeout": 36,
-    "unsupported_rule": 4
+    "unsupported_rule": 5
   },
   "rejection_reason_counts": {
     "AMBIGUOUS_RULE_TOC": 1,
@@ -229,12 +233,17 @@
     {
       "snapshot_index": 161,
       "reason_code": "unsupported_rule",
-      "network_verdict": "网络异常"
+      "network_verdict": "网络可达"
     },
     {
       "snapshot_index": 168,
       "reason_code": "js_unsupported",
-      "network_verdict": "网络异常"
+      "network_verdict": "网络可达"
+    },
+    {
+      "snapshot_index": 169,
+      "reason_code": "unsupported_rule",
+      "network_verdict": "网络可达"
     },
     {
       "snapshot_index": 170,
@@ -249,7 +258,7 @@
     {
       "snapshot_index": 174,
       "reason_code": "unsupported_rule",
-      "network_verdict": "网络可达"
+      "network_verdict": "网络异常"
     },
     {
       "snapshot_index": 179,
@@ -457,23 +466,23 @@
       "state": "RAN",
       "batch_id": "light_batch_001",
       "error_kind": null,
-      "network_status": "reachable",
-      "network_verdict": "网络可达",
-      "network_reason": "http_200",
-      "verification_status": "failed",
-      "verification_reason": "empty_shell",
-      "verification_category": "empty_shell",
+      "network_status": "unreachable",
+      "network_verdict": "网络异常",
+      "network_reason": "timeout",
+      "verification_status": "not_run",
+      "verification_reason": "timeout",
+      "verification_category": "network",
       "checks": {
-        "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "failed"
+        "network": "failed",
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 3,
-      "sampling_chapter_count": 100,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 1,
@@ -493,9 +502,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 2,
+      "sampling_index": 14,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -516,9 +525,9 @@
         "toc": "ok",
         "chapter": "failed"
       },
-      "sampling_index": 10,
+      "sampling_index": 8,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -539,9 +548,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 1210,
-      "sampling_chapter_count": 1317,
-      "sampling_seed": "20261228",
+      "sampling_index": 744,
+      "sampling_chapter_count": 1318,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -585,9 +594,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 64,
+      "sampling_index": 27,
       "sampling_chapter_count": 204,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -618,9 +627,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 26,
+      "sampling_index": 29,
       "sampling_chapter_count": 40,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -723,19 +732,19 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "verification_status": "failed",
+      "verification_reason": "content_too_short",
+      "verification_category": "empty_shell",
       "checks": {
         "network": "ok",
         "search": "ok",
         "detail": "ok",
         "toc": "ok",
-        "chapter": "ok"
+        "chapter": "failed"
       },
-      "sampling_index": 10,
+      "sampling_index": 9,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -746,19 +755,19 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "verification_status": "failed",
+      "verification_reason": "content_fetch_error",
+      "verification_category": "network",
       "checks": {
         "network": "ok",
         "search": "ok",
         "detail": "ok",
         "toc": "ok",
-        "chapter": "ok"
+        "chapter": "failed"
       },
-      "sampling_index": 5,
+      "sampling_index": 12,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -779,9 +788,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 4853,
+      "sampling_index": 1122,
       "sampling_chapter_count": 6060,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -812,9 +821,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 11,
+      "sampling_index": 6,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -835,9 +844,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 23,
+      "sampling_index": 1,
       "sampling_chapter_count": 25,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -858,9 +867,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 16,
+      "sampling_index": 1,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -870,21 +879,21 @@
       "error_kind": null,
       "network_status": "reachable",
       "network_verdict": "网络可达",
-      "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "network_reason": "http_503",
+      "verification_status": "failed",
+      "verification_reason": "http_503",
+      "verification_category": "network",
       "checks": {
         "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 2955,
-      "sampling_chapter_count": 6759,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 20,
@@ -904,9 +913,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 39,
+      "sampling_index": 5,
       "sampling_chapter_count": 60,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -937,9 +946,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 1618,
+      "sampling_index": 7202,
       "sampling_chapter_count": 7662,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -960,9 +969,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 57,
+      "sampling_index": 245,
       "sampling_chapter_count": 338,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -983,9 +992,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 58,
+      "sampling_index": 91,
       "sampling_chapter_count": 99,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -995,21 +1004,21 @@
       "error_kind": null,
       "network_status": "reachable",
       "network_verdict": "网络可达",
-      "network_reason": "http_403",
-      "verification_status": "failed",
-      "verification_reason": "http_403",
-      "verification_category": "network",
+      "network_reason": "http_200",
+      "verification_status": "passed",
+      "verification_reason": "ok",
+      "verification_category": "ok",
       "checks": {
         "network": "ok",
-        "search": "failed",
-        "detail": "not_run",
-        "toc": "not_run",
-        "chapter": "not_run"
+        "search": "ok",
+        "detail": "ok",
+        "toc": "ok",
+        "chapter": "ok"
       },
-      "sampling_index": null,
-      "sampling_chapter_count": null,
-      "sampling_seed": null,
-      "access_path": null
+      "sampling_index": 12,
+      "sampling_chapter_count": 36,
+      "sampling_seed": "20261229",
+      "access_path": "search"
     },
     {
       "snapshot_index": 26,
@@ -1039,9 +1048,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 15,
+      "sampling_index": 13,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1062,9 +1071,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
+      "sampling_index": 13,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1085,9 +1094,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 368,
+      "sampling_index": 241,
       "sampling_chapter_count": 510,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1131,9 +1140,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 341,
+      "sampling_index": 752,
       "sampling_chapter_count": 1000,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1154,9 +1163,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 73,
+      "sampling_index": 1186,
       "sampling_chapter_count": 1279,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1190,20 +1199,20 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "verification_status": "failed",
+      "verification_reason": "search_empty",
+      "verification_category": "parse",
       "checks": {
         "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 1,
-      "sampling_chapter_count": 300,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 35,
@@ -1223,9 +1232,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 16,
+      "sampling_index": 28,
       "sampling_chapter_count": 30,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1256,9 +1265,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 7,
+      "sampling_index": 3,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1279,9 +1288,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 12,
-      "sampling_chapter_count": 28,
-      "sampling_seed": "20261228",
+      "sampling_index": 24,
+      "sampling_chapter_count": 29,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1302,9 +1311,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
-      "sampling_chapter_count": 28,
-      "sampling_seed": "20261228",
+      "sampling_index": 12,
+      "sampling_chapter_count": 29,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1463,9 +1472,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 71,
+      "sampling_index": 57,
       "sampling_chapter_count": 100,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1509,9 +1518,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 56,
+      "sampling_index": 66,
       "sampling_chapter_count": 100,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1522,19 +1531,19 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "verification_status": "failed",
+      "verification_reason": "timeout",
+      "verification_category": "network",
       "checks": {
         "network": "ok",
         "search": "ok",
         "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "toc": "failed",
+        "chapter": "not_run"
       },
-      "sampling_index": 1,
-      "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
       "access_path": "search"
     },
     {
@@ -1555,9 +1564,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 4,
+      "sampling_index": 6,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1578,9 +1587,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 0,
+      "sampling_index": 15,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1601,9 +1610,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 38,
+      "sampling_index": 70,
       "sampling_chapter_count": 75,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1624,9 +1633,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 19,
+      "sampling_index": 54,
       "sampling_chapter_count": 99,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1693,9 +1702,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 0,
+      "sampling_index": 6,
       "sampling_chapter_count": 9,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1808,9 +1817,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 34,
+      "sampling_index": 51,
       "sampling_chapter_count": 60,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1831,9 +1840,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 15,
+      "sampling_index": 11,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1887,9 +1896,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 0,
+      "sampling_index": 16,
       "sampling_chapter_count": 20,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1910,9 +1919,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 9,
+      "sampling_index": 128,
       "sampling_chapter_count": 413,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -1979,9 +1988,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
+      "sampling_index": 8,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2025,9 +2034,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 2,
+      "sampling_index": 13,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2038,19 +2047,19 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "verification_status": "failed",
+      "verification_reason": "content_fetch_error",
+      "verification_category": "network",
       "checks": {
         "network": "ok",
         "search": "ok",
         "detail": "ok",
         "toc": "ok",
-        "chapter": "ok"
+        "chapter": "failed"
       },
-      "sampling_index": 9,
+      "sampling_index": 12,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2058,23 +2067,23 @@
       "state": "RAN",
       "batch_id": "light_batch_002",
       "error_kind": null,
-      "network_status": "reachable",
-      "network_verdict": "网络可达",
-      "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "network_status": "unreachable",
+      "network_verdict": "网络异常",
+      "network_reason": "timeout",
+      "verification_status": "not_run",
+      "verification_reason": "timeout",
+      "verification_category": "network",
       "checks": {
-        "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "network": "failed",
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 4,
-      "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 74,
@@ -2117,9 +2126,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
+      "sampling_index": 13,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2150,14 +2159,14 @@
       "state": "RAN",
       "batch_id": "light_batch_002",
       "error_kind": null,
-      "network_status": "unreachable",
-      "network_verdict": "网络异常",
-      "network_reason": "timeout",
-      "verification_status": "not_run",
-      "verification_reason": "timeout",
-      "verification_category": "network",
+      "network_status": "reachable",
+      "network_verdict": "网络可达",
+      "network_reason": "http_200",
+      "verification_status": "failed",
+      "verification_reason": "search_empty",
+      "verification_category": "parse",
       "checks": {
-        "network": "failed",
+        "network": "ok",
         "search": "failed",
         "detail": "not_run",
         "toc": "not_run",
@@ -2186,9 +2195,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 18,
+      "sampling_index": 13,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2196,23 +2205,23 @@
       "state": "RAN",
       "batch_id": "light_batch_002",
       "error_kind": null,
-      "network_status": "reachable",
-      "network_verdict": "网络可达",
-      "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "network_status": "unreachable",
+      "network_verdict": "网络异常",
+      "network_reason": "timeout",
+      "verification_status": "not_run",
+      "verification_reason": "timeout",
+      "verification_category": "network",
       "checks": {
-        "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "network": "failed",
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 14,
-      "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 80,
@@ -2242,23 +2251,23 @@
       "state": "RAN",
       "batch_id": "light_batch_002",
       "error_kind": null,
-      "network_status": "unreachable",
-      "network_verdict": "网络异常",
-      "network_reason": "timeout",
-      "verification_status": "not_run",
-      "verification_reason": "timeout",
-      "verification_category": "network",
+      "network_status": "reachable",
+      "network_verdict": "网络可达",
+      "network_reason": "http_200",
+      "verification_status": "passed",
+      "verification_reason": "ok",
+      "verification_category": "ok",
       "checks": {
-        "network": "failed",
-        "search": "failed",
-        "detail": "not_run",
-        "toc": "not_run",
-        "chapter": "not_run"
+        "network": "ok",
+        "search": "ok",
+        "detail": "ok",
+        "toc": "ok",
+        "chapter": "ok"
       },
-      "sampling_index": null,
-      "sampling_chapter_count": null,
-      "sampling_seed": null,
-      "access_path": null
+      "sampling_index": 0,
+      "sampling_chapter_count": 19,
+      "sampling_seed": "20261229",
+      "access_path": "search"
     },
     {
       "snapshot_index": 82,
@@ -2278,9 +2287,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 9,
+      "sampling_index": 10,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2301,9 +2310,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 34,
+      "sampling_index": 13,
       "sampling_chapter_count": 88,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2313,20 +2322,20 @@
       "error_kind": null,
       "network_status": "reachable",
       "network_verdict": "网络可达",
-      "network_reason": "http_502",
-      "verification_status": "failed",
-      "verification_reason": "http_502",
-      "verification_category": "network",
+      "network_reason": "http_200",
+      "verification_status": "passed",
+      "verification_reason": "ok",
+      "verification_category": "ok",
       "checks": {
         "network": "ok",
         "search": "ok",
         "detail": "ok",
-        "toc": "failed",
-        "chapter": "not_run"
+        "toc": "ok",
+        "chapter": "ok"
       },
-      "sampling_index": null,
-      "sampling_chapter_count": null,
-      "sampling_seed": null,
+      "sampling_index": 17,
+      "sampling_chapter_count": 100,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2347,9 +2356,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 527,
+      "sampling_index": 429,
       "sampling_chapter_count": 623,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2393,9 +2402,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 5,
+      "sampling_index": 6,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2416,13 +2425,36 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 197,
+      "sampling_index": 24,
       "sampling_chapter_count": 241,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
       "snapshot_index": 89,
+      "state": "RAN",
+      "batch_id": "light_batch_002",
+      "error_kind": null,
+      "network_status": "reachable",
+      "network_verdict": "网络可达",
+      "network_reason": "http_200",
+      "verification_status": "passed",
+      "verification_reason": "ok",
+      "verification_category": "ok",
+      "checks": {
+        "network": "ok",
+        "search": "ok",
+        "detail": "ok",
+        "toc": "ok",
+        "chapter": "ok"
+      },
+      "sampling_index": 14,
+      "sampling_chapter_count": 19,
+      "sampling_seed": "20261229",
+      "access_path": "search"
+    },
+    {
+      "snapshot_index": 90,
       "state": "RAN",
       "batch_id": "light_batch_002",
       "error_kind": null,
@@ -2443,29 +2475,6 @@
       "sampling_chapter_count": null,
       "sampling_seed": null,
       "access_path": null
-    },
-    {
-      "snapshot_index": 90,
-      "state": "RAN",
-      "batch_id": "light_batch_002",
-      "error_kind": null,
-      "network_status": "reachable",
-      "network_verdict": "网络可达",
-      "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
-      "checks": {
-        "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
-      },
-      "sampling_index": 14,
-      "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
-      "access_path": "search"
     },
     {
       "snapshot_index": 91,
@@ -2508,9 +2517,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 1145,
+      "sampling_index": 261,
       "sampling_chapter_count": 1198,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2554,9 +2563,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 138,
-      "sampling_chapter_count": 342,
-      "sampling_seed": "20261228",
+      "sampling_index": 400,
+      "sampling_chapter_count": 467,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2577,9 +2586,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 35,
+      "sampling_index": 913,
       "sampling_chapter_count": 1133,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2600,9 +2609,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 19,
+      "sampling_index": 7,
       "sampling_chapter_count": 28,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2623,9 +2632,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 15,
+      "sampling_index": 8,
       "sampling_chapter_count": 24,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2669,9 +2678,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 232,
+      "sampling_index": 79,
       "sampling_chapter_count": 338,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2692,9 +2701,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 286,
-      "sampling_chapter_count": 882,
-      "sampling_seed": "20261228",
+      "sampling_index": 0,
+      "sampling_chapter_count": 580,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2705,19 +2714,19 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "failed",
-      "verification_reason": "content_non_text",
-      "verification_category": "empty_shell",
+      "verification_status": "passed",
+      "verification_reason": "ok",
+      "verification_category": "ok",
       "checks": {
         "network": "ok",
         "search": "ok",
         "detail": "ok",
         "toc": "ok",
-        "chapter": "failed"
+        "chapter": "ok"
       },
-      "sampling_index": 11,
+      "sampling_index": 3,
       "sampling_chapter_count": 16,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2761,9 +2770,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
+      "sampling_index": 13,
       "sampling_chapter_count": 40,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2784,9 +2793,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 351,
-      "sampling_chapter_count": 8189,
-      "sampling_seed": "20261228",
+      "sampling_index": 514,
+      "sampling_chapter_count": 789,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2807,9 +2816,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 7,
+      "sampling_index": 1,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2830,9 +2839,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 12,
+      "sampling_index": 13,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2853,9 +2862,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 614,
+      "sampling_index": 391,
       "sampling_chapter_count": 789,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2876,9 +2885,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 735,
+      "sampling_index": 486,
       "sampling_chapter_count": 789,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2899,9 +2908,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 57,
+      "sampling_index": 25,
       "sampling_chapter_count": 93,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2922,9 +2931,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 8,
+      "sampling_index": 203,
       "sampling_chapter_count": 204,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2945,9 +2954,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
+      "sampling_index": 17,
       "sampling_chapter_count": 22,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2978,9 +2987,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 15,
+      "sampling_index": 10,
       "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -2991,20 +3000,20 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "verification_status": "failed",
+      "verification_reason": "search_empty",
+      "verification_category": "parse",
       "checks": {
         "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 5,
-      "sampling_chapter_count": 17,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 115,
@@ -3024,9 +3033,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 39,
+      "sampling_index": 38,
       "sampling_chapter_count": 127,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -3047,9 +3056,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 14,
+      "sampling_index": 0,
       "sampling_chapter_count": 19,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -3057,23 +3066,23 @@
       "state": "RAN",
       "batch_id": "light_batch_003",
       "error_kind": null,
-      "network_status": "unreachable",
-      "network_verdict": "网络异常",
-      "network_reason": "timeout",
-      "verification_status": "not_run",
-      "verification_reason": "timeout",
+      "network_status": "reachable",
+      "network_verdict": "网络可达",
+      "network_reason": "http_200",
+      "verification_status": "failed",
+      "verification_reason": "content_fetch_error",
       "verification_category": "network",
       "checks": {
-        "network": "failed",
-        "search": "failed",
-        "detail": "not_run",
-        "toc": "not_run",
-        "chapter": "not_run"
+        "network": "ok",
+        "search": "ok",
+        "detail": "ok",
+        "toc": "ok",
+        "chapter": "failed"
       },
-      "sampling_index": null,
-      "sampling_chapter_count": null,
-      "sampling_seed": null,
-      "access_path": null
+      "sampling_index": 4,
+      "sampling_chapter_count": 19,
+      "sampling_seed": "20261229",
+      "access_path": "search"
     },
     {
       "snapshot_index": 118,
@@ -3161,7 +3170,7 @@
       "error_kind": null,
       "network_status": "reachable",
       "network_verdict": "网络可达",
-      "network_reason": "http_503",
+      "network_reason": "http_200",
       "verification_status": "pending_review",
       "verification_reason": "js_unsupported",
       "verification_category": "js_unsupported",
@@ -3333,9 +3342,9 @@
         "toc": "not_run",
         "chapter": "not_run"
       },
-      "sampling_index": 198,
-      "sampling_chapter_count": 2446,
-      "sampling_seed": "20261228",
+      "sampling_index": 2150,
+      "sampling_chapter_count": 2470,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -3402,9 +3411,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 64,
+      "sampling_index": 21,
       "sampling_chapter_count": 191,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -3869,9 +3878,9 @@
         "toc": "ok",
         "chapter": "ok"
       },
-      "sampling_index": 20,
+      "sampling_index": 1,
       "sampling_chapter_count": 82,
-      "sampling_seed": "20261228",
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -3991,14 +4000,14 @@
       "state": "RAN",
       "batch_id": "light_batch_004",
       "error_kind": null,
-      "network_status": "unreachable",
-      "network_verdict": "网络异常",
-      "network_reason": "network",
+      "network_status": "reachable",
+      "network_verdict": "网络可达",
+      "network_reason": "http_403",
       "verification_status": "pending_review",
       "verification_reason": "unsupported_rule",
       "verification_category": "unsupported",
       "checks": {
-        "network": "failed",
+        "network": "ok",
         "search": "not_run",
         "detail": "not_run",
         "toc": "not_run",
@@ -4126,14 +4135,14 @@
       "state": "RAN",
       "batch_id": "light_batch_004",
       "error_kind": null,
-      "network_status": "unreachable",
-      "network_verdict": "网络异常",
-      "network_reason": "timeout",
+      "network_status": "reachable",
+      "network_verdict": "网络可达",
+      "network_reason": "http_200",
       "verification_status": "pending_review",
       "verification_reason": "js_unsupported",
       "verification_category": "js_unsupported",
       "checks": {
-        "network": "failed",
+        "network": "ok",
         "search": "not_run",
         "detail": "not_run",
         "toc": "not_run",
@@ -4152,19 +4161,19 @@
       "network_status": "reachable",
       "network_verdict": "网络可达",
       "network_reason": "http_200",
-      "verification_status": "failed",
-      "verification_reason": "timeout",
-      "verification_category": "network",
+      "verification_status": "pending_review",
+      "verification_reason": "unsupported_rule",
+      "verification_category": "unsupported",
       "checks": {
         "network": "ok",
-        "search": "ok",
-        "detail": "failed",
+        "search": "not_run",
+        "detail": "not_run",
         "toc": "not_run",
         "chapter": "not_run"
       },
-      "sampling_index": null,
-      "sampling_chapter_count": null,
-      "sampling_seed": null,
+      "sampling_index": 14,
+      "sampling_chapter_count": 100,
+      "sampling_seed": "20261229",
       "access_path": "search"
     },
     {
@@ -4243,35 +4252,35 @@
       "error_kind": null,
       "network_status": "reachable",
       "network_verdict": "网络可达",
-      "network_reason": "http_200",
-      "verification_status": "passed",
-      "verification_reason": "ok",
-      "verification_category": "ok",
+      "network_reason": "http_444",
+      "verification_status": "failed",
+      "verification_reason": "http_444",
+      "verification_category": "network",
       "checks": {
         "network": "ok",
-        "search": "ok",
-        "detail": "ok",
-        "toc": "ok",
-        "chapter": "ok"
+        "search": "failed",
+        "detail": "not_run",
+        "toc": "not_run",
+        "chapter": "not_run"
       },
-      "sampling_index": 9,
-      "sampling_chapter_count": 59,
-      "sampling_seed": "20261228",
-      "access_path": "search"
+      "sampling_index": null,
+      "sampling_chapter_count": null,
+      "sampling_seed": null,
+      "access_path": null
     },
     {
       "snapshot_index": 174,
       "state": "RAN",
       "batch_id": "light_batch_004",
       "error_kind": null,
-      "network_status": "reachable",
-      "network_verdict": "网络可达",
-      "network_reason": "http_200",
+      "network_status": "unreachable",
+      "network_verdict": "网络异常",
+      "network_reason": "timeout",
       "verification_status": "pending_review",
       "verification_reason": "unsupported_rule",
       "verification_category": "unsupported",
       "checks": {
-        "network": "ok",
+        "network": "failed",
         "search": "not_run",
         "detail": "not_run",
         "toc": "not_run",
@@ -5100,5 +5109,5 @@
   ],
   "import_fields_preserved": true,
   "duplicate_or_missing_indices": 0,
-  "import_sha256": "a21522c2f1c503592e05c0c6699de9547cfbd47d7443b50141d043e0d9fccf72"
+  "import_sha256": "8a51a32fd8cac62f767e722f65c6649d832600a41b37a1ea3414455f8b962406"
 }
