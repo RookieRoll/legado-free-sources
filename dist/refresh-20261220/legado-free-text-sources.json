@@ -1,7 +1,7 @@
 [
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "网络异常",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "第四小说网🎃",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.04xiaoshuo.com#🎃",
@@ -4478,7 +4478,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "网络异常",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "肉肉屋🎃#3",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rourouwu5.com#🎃",
@@ -4573,11 +4573,11 @@
     "customOrder": 3270,
     "respondTime": 26842,
     "id": 0,
-    "bookSourceGroup": "网络异常"
+    "bookSourceGroup": "网络可达"
   },
   {
     "bookSourceComment": "// Error: Timed out waiting for 300000 ms\n\n同站：\n肉色屋 https://m.rousewu.in",
-    "bookSourceGroup": "③🚫  禁验,⑶🔞  束冠,网络可达",
+    "bookSourceGroup": "③🚫  禁验,⑶🔞  束冠,网络异常",
     "bookSourceName": "肉书屋①",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.roushuwu.com/#🚀",
@@ -4743,7 +4743,7 @@
   },
   {
     "bookSourceComment": "同站： https://m.rouwenwu2.com\n新御书屋 https://m.xyushuwu.me\n   BL小说 https://m.roushuwu4.com\n                https://m.xtfree1.com\n    肉书屋 https://m.roushuwu7.com\n天美小说 https://m.tianmeixs.com\n PO言情  https://m.po18yq.com",
-    "bookSourceGroup": "🚬 特殊,网络可达",
+    "bookSourceGroup": "🚬 特殊,网络异常",
     "bookSourceName": "🚬 肉文屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rouwenwu1.com",
@@ -4802,7 +4802,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🚬 特殊,网络异常",
+    "bookSourceGroup": "🚬 特殊,网络可达",
     "bookSourceName": "🚬 肉文屋",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.rouwenwu14.com",
@@ -7401,7 +7401,7 @@
     "weight": 0
   },
   {
-    "bookSourceGroup": "通常书源 📂,网络异常",
+    "bookSourceGroup": "通常书源 📂,网络可达",
     "bookSourceName": "📂漫花小说",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.23mhx.com/##",
@@ -10148,7 +10148,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "网络异常",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "🎃书客吧🎃#2",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.shuke8.cc#🎃",
@@ -10851,7 +10851,7 @@
   },
   {
     "bookSourceComment": "蚂蚁文学网（www.uufor.com，UTF-8，服务端渲染）。搜索 GET /search/?searchkey=关键词，结果项 div.item（dt a 书名+链接、dd 简介、.btm a 作者、img data-original 封面）。详情 /read/txt<id>.html：h1 书名、#info p a 作者、p.sort 类别、#intro 简介、#fmimg img[data-original] 封面、a[rel=chapter] 最新章节；整本目录在同一页 #list dl 里（最新章节块 + 全部章节块，后者含展开后的 .hc 隐藏章节），用 dt:nth-of-type(2) ~ a 只取「全部章节目录」之后的章节，避免最新章节重复。正文 SSR 在 #booktxt 的 p 段落里，长章节被拆成 /read/<bookid>/<cid>_2.html 子页，用 #next_url 且必须是 _N.html 形态才续读。全站正文匿名可读，未见 VIP/登录门禁，故不配置账号。发现页走 /html/<分类>/list_<页码>.html（每页 15 本，玄幻 5162 页）。",
-    "bookSourceGroup": "小说,网络异常",
+    "bookSourceGroup": "小说,网络可达",
     "bookSourceName": "蚂蚁文学网",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.uufor.com",
