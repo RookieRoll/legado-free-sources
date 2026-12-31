@@ -1040,7 +1040,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "🔰普通,1030,无梦解书荒,网络可达",
+    "bookSourceGroup": "🔰普通,1030,无梦解书荒,网络异常",
     "bookSourceName": "🔰 笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.biquge001.com/",
@@ -2228,7 +2228,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索目录失效, 发现目录失效\n\n网站在墙内（无法登录，部分作者的文章看不到，需要可以fq访问esjzone.cc）",
-    "bookSourceGroup": "搜索目录失效,good,发现目录失效,轻小说,网络可达",
+    "bookSourceGroup": "搜索目录失效,good,发现目录失效,轻小说,网络异常",
     "bookSourceName": "ESJ Zone@zone",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.esjzone.cc/",
@@ -2274,7 +2274,7 @@
   },
   {
     "bookSourceComment": "繁体字",
-    "bookSourceGroup": "小说源,网络可达",
+    "bookSourceGroup": "小说源,网络异常",
     "bookSourceName": "恩施轻语（优+）",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.esjzone.one",
@@ -4577,7 +4577,7 @@
   },
   {
     "bookSourceComment": "// Error: Timed out waiting for 300000 ms\n\n同站：\n肉色屋 https://m.rousewu.in",
-    "bookSourceGroup": "③🚫  禁验,⑶🔞  束冠,网络异常",
+    "bookSourceGroup": "③🚫  禁验,⑶🔞  束冠,网络可达",
     "bookSourceName": "肉书屋①",
     "bookSourceType": 0,
     "bookSourceUrl": "https://m.roushuwu.com/#🚀",
@@ -5205,7 +5205,7 @@
     "_revision": "29e42d53623fe43ff5a2ee9c3fe59b7658ee9fa42b54b7113c8bac9d8c75d9f7",
     "_source_id": "a4c09057a2217bd7f0fb6af1700a34c0919ded97395cc893476e14cdf5bd29ac",
     "_yckceo_title": "自用",
-    "bookSourceGroup": "网络可达",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "笔趣阁",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.seekchimp.com",
@@ -5575,7 +5575,7 @@
   },
   {
     "bookSourceComment": "",
-    "bookSourceGroup": "网络异常",
+    "bookSourceGroup": "网络可达",
     "bookSourceName": "搜小说网",
     "bookSourceType": 0,
     "bookSourceUrl": "https://wap.sou78.com/",
@@ -9355,7 +9355,7 @@
   },
   {
     "bookSourceComment": "// Error: 搜索失效\n\nmitjavaz\nUID: 5208\n",
-    "bookSourceGroup": "网络可达",
+    "bookSourceGroup": "网络异常",
     "bookSourceName": "轻之文库（发现）",
     "bookSourceType": 0,
     "bookSourceUrl": "https://www.linovel.net#mitm",
@@ -9554,7 +9554,7 @@
   },
   {
     "bookSourceComment": "2024.6.3\n2024.7.1修复搜索\nby墨殇",
-    "bookSourceGroup": "通常书源 📂,快速书源 ⚡,网络可达",
+    "bookSourceGroup": "通常书源 📂,快速书源 ⚡,网络异常",
     "bookSourceName": "📂梦芳小说",
     "bookSourceType": 0,
     "bookSourceUrl": "http://www.mengfang.net/",
