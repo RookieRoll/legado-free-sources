@@ -1,29 +1,29 @@
 # Legado #303 无引擎轻量验证本地合并报告
 
-- 快照 SHA-256：`a1678a41c788a57502e75d95d4df6ecd63963e1d10e003775e31c0180725c345`
+- 快照 SHA-256：`50907dddb1248ee1ca75abffe1a880352b70e3867b052abda9e93289978dcdbe`
 - 上游提交：`8cd66ced42bb8452ae811859b49bcd8c62be4049`
 - 验证模式：`network_search_detail_toc_random_chapter`（Python HTTP + 声明式规则求值；不执行 JS/不可信代码；不依赖阅读引擎/APK/模拟器/LegadoParser）
-- 总书源：211；符合规则已运行：195；规则拒绝（保留供复核）：16；批次数：5
+- 总书源：226；符合规则已运行：210；规则拒绝（保留供复核）：16；批次数：5
 - 防重漏：重复/缺失索引 0；原字段保留：True
-- 本地导入 JSON SHA-256：`5a6c7d6009c67cc827e4b32e5528d3dd2174ca60a30b3c73f5f3307a281f5614`
+- 本地导入 JSON SHA-256：`f05272f3ac768a09ca542a02fb158a2d753ab23a523db5f8c974357eeadc2854`
 - 本地导入 JSON 含原始书源规则，仅保存在本机，不进入 CI 日志或上传制品。
 
 ## 网络连通分组（与抽检结果分开；网络问题单列保留）
 
 | 网络分组 | 数量 |
 | --- | ---: |
-| 网络可达 | 139 |
-| 网络异常 | 56 |
+| 网络可达 | 160 |
+| 网络异常 | 50 |
 | 未判定 | 0 |
 
 ## 轻量抽检结果（网络连通、有效搜索、必要详情目录、随机一章有效正文）
 
 | 抽检状态 | 数量 |
 | --- | ---: |
-| passed | 67 |
-| failed | 36 |
+| passed | 81 |
+| failed | 41 |
 | pending_review | 54 |
-| not_run | 38 |
+| not_run | 34 |
 
 待复核显式保留：54 条；同步不误通过、不直接删除源。网络异常/未判定同样保留源，不追加自动网络标签。
 
@@ -49,7 +49,7 @@
 | 136 | js_unsupported | 网络可达 |
 | 137 | js_unsupported | 网络可达 |
 | 139 | js_unsupported | 网络可达 |
-| 142 | js_unsupported | 网络异常 |
+| 142 | js_unsupported | 网络可达 |
 | 143 | js_unsupported | 网络可达 |
 | 144 | js_unsupported | 网络可达 |
 | 146 | js_unsupported | 网络可达 |
@@ -59,7 +59,7 @@
 | 157 | js_unsupported | 网络异常 |
 | 159 | js_unsupported | 网络异常 |
 | 160 | js_unsupported | 网络异常 |
-| 161 | unsupported_rule | 网络异常 |
+| 161 | unsupported_rule | 网络可达 |
 | 168 | js_unsupported | 网络可达 |
 | 169 | unsupported_rule | 网络可达 |
 | 170 | js_unsupported | 网络可达 |
@@ -103,3 +103,7 @@
 | CREDENTIALS_LOGIN_JS | 1 |
 | CREDENTIALS_LOGIN_UI | 2 |
 | ENTRY_URL_OPTIONS_MALFORMED | 1 |
+
+## 当日候选增入（仅抽检通过且网络可达）
+
+- 存量：211；候选：37；增入：15；丢弃/保留记录：22
